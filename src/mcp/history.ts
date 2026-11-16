@@ -13,7 +13,7 @@ import { restoreArmature, snapshotArmature } from '../core/editing';
 import type { DbTextureAtlasData } from '../core/types';
 import type { RasterImage } from '../tools/png';
 
-export interface HistEntry { arm: string; atlas?: { tex: DbTextureAtlasData | null | undefined; page: RasterImage | null | undefined } }
+export interface HistEntry { arm: string; atlas?: { tex: DbTextureAtlasData | null | undefined; page: RasterImage | null | undefined }; paint?: string }
 export type HistItem = HistEntry | string;
 
 export interface HistState {
@@ -23,12 +23,13 @@ export interface HistState {
   undoDropped?: number;
   tex?: DbTextureAtlasData | null;
   page?: RasterImage | null;
+  paint?: unknown;
 }
 
 export const undoLimit = (): number => Math.max(1, Number(process.env.BONESTUDIO_UNDO_LIMIT) || 1000);
 export const undoBudget = (): number => Math.max(1, Number(process.env.BONESTUDIO_UNDO_MB) || 512) * 1024 * 1024;
 
-const sizeOf = (e: HistItem) => (typeof e === 'string' ? e.length : e.arm.length) * 2;
+const sizeOf = (e: HistItem) => (typeof e === 'string' ? e.length : e.arm.length + (e.paint?.length ?? 0)) * 2;
 
 export function stacksOf(state: HistState): { undo: HistItem[]; redo: HistItem[] } {
   state.undo ??= []; state.redo ??= [];
@@ -38,7 +39,9 @@ export function stacksOf(state: HistState): { undo: HistItem[]; redo: HistItem[]
 export function capture(state: HistState): HistEntry | null {
   const arm = snapshotArmature(state.player);
   if (!arm) return null;
-  return 'page' in state || 'tex' in state ? { arm, atlas: { tex: state.tex, page: state.page } } : { arm };
+  const entry: HistEntry = 'page' in state || 'tex' in state ? { arm, atlas: { tex: state.tex, page: state.page } } : { arm };
+  if ('paint' in state) entry.paint = JSON.stringify(state.paint ?? null);
+  return entry;
 }
 
 /** 压栈并按上限 / 字节预算从最旧处裁剪 */
@@ -58,11 +61,13 @@ export function restore(state: HistState, entry: HistItem): void {
   if (!state.player) return;
   const e: HistEntry = typeof entry === 'string' ? { arm: entry } : entry;
   restoreArmature(state.player, e.arm);
+  if (e.paint !== undefined) state.paint = JSON.parse(e.paint);
   if (e.atlas && (e.atlas.tex !== state.tex || e.atlas.page !== state.page)) {
     state.tex = e.atlas.tex ?? null; state.page = e.atlas.page ?? null;
     const p = state.player;
-    const anim = p.animation?.name, pos = p.position, setup = p.setupPose;
+    const anim = p.animation?.name, pos = p.position, setup = p.setupPose, skin = p.skeleton.skinName;
     const next = new Player(JSON.parse(serializeSkeletonData(p.doc)), state.tex ?? null);
+    if (skin !== undefined) next.skeleton.setSkin(skin);
     if (anim) next.setAnimation(anim);
     next.setupPose = setup; next.seek(pos);
     state.player = next;

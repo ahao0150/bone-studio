@@ -88,6 +88,8 @@ npm run build:mcp
 npm run mcp
 ```
 
+MCP 修图工具可把 AI 生成的局部 PNG 作为部件内补丁，使用笔刷蒙版调整，预览动作帧后烘焙到指定皮肤；补丁和蒙版会保留在工程的 `paint_layers.json` 中。用法见 [`docs/MCP.md`](docs/MCP.md)。
+
 ## 架构
 
 ```

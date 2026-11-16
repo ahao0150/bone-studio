@@ -560,3 +560,18 @@ AI 常把每个肢体末端画成浅色毛边，叠到 alpha 的关节圆上就�
 - **厚涂/水彩类画风与粗描边互斥**：底座 outline 建议 ≤2px 且贴近本体色；5px 深色描边 + AI 再画一遍描边 = 明显的「贴纸拼装感」。
 - **换皮的天花板是底座质量**：AI 只能改画风，不可能修正残缺的比例与解剖；底座越接近概念图，成品越高级。
 - 想再进一步：① 逐部件 img2img（部件朝向覆盖完整）；② 图版格子内把部件「画大一圈」（环绕延展），交叠区域完全被邻居覆盖；③ 头部单独二级配准（五官 landmark）解决局部错位。
+
+---
+
+## MCP 修图图层：整图换皮后的局部补全
+
+当整图投影把别的肢体纹理采进某个部件（如 `torso` 含手臂、脚部含另一只脚）时，使用**部件贴图坐标**修复；不要直接修最终动画截图。修图图层只保存在 BoneStudio 工作区工程的 `paint_layers.json`，DragonBones/Spine 导出仍使用烘焙后的普通图集。AI 生图由外部工具生成透明 PNG，MCP 负责导入、蒙版、合成、预览和烘焙。
+
+1. `paint_inspect {slot, skin?, display?, outDir?}`：查看目标部件尺寸、已有图层；传 `outDir` 导出 `base.png`、`composite.png` 及各补丁和蒙版，先看图再动手。
+2. `paint_layer_add {slot, skin?, display?, file, name?, x?, y?, mask?: "full"|"empty"}`：导入 AI 生成的透明 PNG；`x,y` 是补丁左上角在部件贴图中的像素坐标。建议从 `mask:"empty"` 开始，只刷出需要补的区域。
+3. `paint_mask_stroke {slot, skin?, display?, layer, points:[[x,y],...], radius, feather?, mode:"reveal"|"erase"}`：折线笔刷；`reveal` 显露补丁，`erase` 隐藏。`feather` 是 0..1 的羽化比例。
+4. `paint_layer_update {slot, skin?, display?, layer, x?, y?, scaleX?, scaleY?, rotation?, opacity?, visible?, fillTransparent?, index?}`：微调补丁变换和图层顺序；`fillTransparent:true` 把补丁颜色向透明区外推，防止旧贴图残影从生成图透明处透出，最终轮廓仍由原 alpha 控制。`paint_layer_remove` 可移除图层，`history_undo` 可撤销。
+5. `paint_preview {slot, skin?, display?, partOut, frameOut?, animation?, frame?, setup?, preserveAlpha?}`：输出未烘焙的部件图和可选整角色动作帧；默认保留原部件 alpha。检查绑定姿态与肢体分离的极限帧。
+6. `paint_bake {slot, skin?, display?, preserveAlpha?}`：将补丁烘焙到该皮肤、该插槽、该显示对象的独立图集区域；源图、补丁和蒙版仍保留，可继续修改后重复烘焙。默认锁定原 alpha，避免改变网格轮廓和关节锚点。
+
+**注意**：修图图层不是新骨骼或新插槽；不可把独立运动的手臂和躯干烘焙成同一运动部件。大面积被遮挡的解剖结构须用生成式补丁，普通内容识别填充只适合小块渐变或纹理延续。

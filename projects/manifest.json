@@ -34,6 +34,13 @@
    "texture": "kunge-basketball/kunge-basketball_tex.json",
    "image": "kunge-basketball/kunge-basketball_tex.png",
    "rev": 1794057664603
+  },
+  {
+   "name": "dino-2d-paintfix",
+   "skeleton": "dino-2d-paintfix/dino-2d-paintfix_ske.json",
+   "texture": "dino-2d-paintfix/dino-2d-paintfix_tex.json",
+   "image": "dino-2d-paintfix/dino-2d-paintfix_tex.png",
+   "rev": 1794855687394
   }
  ]
 }

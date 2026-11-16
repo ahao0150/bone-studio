@@ -45,7 +45,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 process.stdin.on('end', () => { shutdown(); process.exit(0); });
 
 /** 会改工程的工具：当前工程是工作区工程时，先抢写锁（被别的活会话锁住 → 报错，不改内存） */
-const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap']);
+const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
 const RENDER_TOOLS = new Set(['render_frame', 'render_animation', 'editor_url', 'editor_screenshot']);
 const workspaceProject = (): string | null => (state.name && state.autoSync ? safeName(state.name) : null);
 
@@ -183,13 +183,13 @@ const TOOLS: ToolDef[] = [
     name: 'history_undo',
     description: '撤销最近一次写操作（回到上一个 armature 快照）。',
     inputSchema: obj({}, []),
-    run: () => historyUndo(state),
+    run: () => studio.syncAfterHistory(state, historyUndo(state)),
   },
   {
     name: 'history_redo',
     description: '重做刚才被撤销的那一步。',
     inputSchema: obj({}, []),
-    run: () => historyRedo(state),
+    run: () => studio.syncAfterHistory(state, historyRedo(state)),
   },
   {
     name: 'bone_create',
@@ -329,6 +329,13 @@ const STUDIO_TOOLS: ToolDef[] = [
   { name: 'skin_set', description: '切换当前皮肤（只换插槽→显示对象映射，骨架与全部动画不动；后续 render_frame / render_animation 即用该皮肤渲染）。', inputSchema: obj({ name: str('皮肤名（默认皮肤可传空串 "" 或 "default"）') }, ['name']), run: (a) => studio.skinSet(state, a as never) },
   { name: 'skin_clone', description: '从现有皮肤深拷贝出一套新皮肤（保留全部网格顶点、UV、蒙皮权重与局部变换）并切过去；接着对各插槽调 region_swap 即可做成换装皮肤，与原皮肤共存。', inputSchema: obj({ name: str('新皮肤名'), from: str('源皮肤名（默认当前皮肤）') }, ['name']), run: (a) => studio.skinClone(state, a as never) },
   { name: 'region_swap', description: '原地换某插槽的贴图 PNG（不动骨骼、关节、网格顶点、UV、蒙皮权重与任何动画）：非默认皮肤会自动分配独立图集区域（<skin>__<slot>），不覆盖默认皮肤；keepSize=true(默认)会把新图双线性缩放到原区域尺寸，因此网格 UV 0..1 与绑定变换 100% 兼容。', inputSchema: loose({ slot: str('插槽名'), file: str('新贴图 PNG 路径'), display: { description: '显示对象下标或名字（默认当前显示）' }, skin: str('目标皮肤名（默认当前皮肤）'), keepSize: bool('缩放到原区域像素尺寸以保持网格/变换（默认 true）') }, ['slot', 'file']), run: (a) => studio.regionSwap(state, a as never) },
+  { name: 'paint_inspect', description: '查看一个插槽的修图图层；outDir 可导出原图、合成图及每层补丁/蒙版 PNG，供 AI 看图。坐标均是插槽贴图像素。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象下标或名称'), outDir: str('导出图片目录') }, ['slot']), run: (a) => studio.paintInspect(state, a as never) },
+  { name: 'paint_layer_add', description: '给插槽添加一张透明 PNG 修图补丁；只保存可编辑图层，不立即改图集。mask=empty 后可用笔刷逐步显露。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), file: str('补丁 PNG 路径'), name: str('图层名称'), x: num('左上角 x，贴图像素'), y: num('左上角 y，贴图像素'), mask: { type: 'string', enum: ['full', 'empty'] } }, ['slot', 'file']), run: (a) => studio.paintLayerAdd(state, a as never) },
+  { name: 'paint_mask_stroke', description: '在修图图层的蒙版上刷一笔；points 为贴图像素折线，reveal 显露补丁，erase 隐藏补丁。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), layer: str('图层 id'), points: arr('[[x,y],...]', { type: 'array', items: { type: 'number' } }), radius: num('笔刷半径 px'), feather: num('边缘羽化比例 0..1'), mode: { type: 'string', enum: ['reveal', 'erase'] } }, ['slot', 'layer', 'points', 'radius', 'mode']), run: (a) => studio.paintMaskStroke(state, a as never) },
+  { name: 'paint_layer_update', description: '调整补丁位置、缩放、旋转、不透明度、显隐或图层顺序；fillTransparent 可把补丁颜色外推到透明区域，避免旧残影透出，最终轮廓仍由原 alpha 控制。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), layer: str('图层 id'), name: str('名称'), x: num('左上角 x'), y: num('左上角 y'), scaleX: num('水平倍率'), scaleY: num('垂直倍率'), rotation: num('顺时针角度'), opacity: num('0..1'), visible: bool('是否显示'), fillTransparent: bool('将补丁颜色外推到透明像素后再按原 alpha 合成'), index: num('目标顺序，0 为底层') }, ['slot', 'layer']), run: (a) => studio.paintLayerUpdate(state, a as never) },
+  { name: 'paint_layer_remove', description: '移除一张修图图层，可用 history_undo 恢复。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), layer: str('图层 id') }, ['slot', 'layer']), run: (a) => studio.paintLayerRemove(state, a as never) },
+  { name: 'paint_preview', description: '输出未烘焙的部件合成 PNG；可同时输出指定动作帧的整角色预览，不修改工程。默认锁定原贴图 alpha。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), partOut: str('部件 PNG 输出路径'), frameOut: str('整角色 PNG 输出路径'), animation: str('动作'), frame: num('帧'), setup: bool('绑定姿态'), width: num('预览宽'), height: num('预览高'), preserveAlpha: bool('保留原透明度，默认 true') }, ['slot', 'partOut']), run: (a) => studio.paintPreview(state, a as never) },
+  { name: 'paint_bake', description: '将指定部件的补丁与蒙版烘焙到当前皮肤独立图集区域；paint_layers.json 保留原图和全部图层，可重做/撤销。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), preserveAlpha: bool('保留原透明度，默认 true') }, ['slot']), run: (a) => studio.paintBake(state, a as never) },
   { name: 'weld_joints', description: '关节缝隙闭合：自动找出父子骨骼关节两侧的部件。mode texture=把图片部件在关节附近的切口向外延伸 overlap 像素（最近色填充，做出重叠，要在 mesh_create 之前做）；weights=加权网格在关节带(±band px)内统一用父→子平滑权重，两侧网格同步变形像焊在一起；both(默认)两者都做。radius 关节影响半径、lateral 横向范围、exclude 排除配件插槽。', inputSchema: loose({ mode: str('texture|weights|both'), overlap: num('延伸像素'), radius: num('关节半径'), band: num('权重过渡带'), lateral: num('横向范围'), slots: { type: 'array', items: { type: 'string' } }, exclude: { type: 'array', items: { type: 'string' } } }, []), run: (a) => studio.weldJoints(state, a as never) },
   { name: 'ik_list', description: '列出 IK 约束。', inputSchema: obj({}, []), run: () => studio.ikList(state) },
   { name: 'weights_set', description: '精确设置某个顶点的权重 {骨骼名: 权重}（自动归一化）。', inputSchema: loose({ slot: str('网格插槽'), vertex: num('顶点下标'), weights: { type: 'object' } }, ['slot', 'vertex', 'weights']), run: (a) => studio.weightsSet(state, a as never) },

@@ -15,6 +15,7 @@ projects/*
 !projects/samurai-2d/
 !projects/slime-2d/
 !projects/kunge-basketball/
+!projects/dino-2d-paintfix/
 projects/**/.lock*
 .mcp.json
 .cursor/

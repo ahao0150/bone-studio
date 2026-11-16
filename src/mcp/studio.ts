@@ -6,7 +6,8 @@
  * 所有写工具都先 `checkpoint`（与 tools.ts 共用撤销栈），成功后若工程在工作区里则自动同步（编辑器 live 重载）。
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Player } from '../core/player';
@@ -31,6 +32,7 @@ import type { EditorState } from './tools';
 import { capture, pushUndo, restore, stacksOf, type HistEntry } from './history';
 import { rebaseSlotDisplays } from '../core/bindCompensate';
 import { addIkConstraint, removeIkConstraint, setIkConstraint, validateIkConstraint } from '../core/ikEdit';
+import { blankMask, composePaint, strokeMask, type PaintDocument, type PaintLayer, type PaintStack } from './paintRaster';
 
 export interface StudioState extends EditorState {
   name?: string;
@@ -39,6 +41,7 @@ export interface StudioState extends EditorState {
   /** 工程在工作区：每次写入后自动保存（编辑器 live 重载） */
   autoSync?: boolean;
   lastSync?: { dir: string; rev?: number } | null;
+  paint?: PaintDocument;
 }
 
 const need = (s: StudioState): Player => { if (!s.player) throw new Error('no project open — call project_new / project_import / project_open first'); return s.player; };
@@ -74,6 +77,10 @@ function sync(s: StudioState): { dir: string; rev?: number } {
   const p = need(s);
   if (!s.tex || !s.page) throw new Error('project has no texture atlas yet');
   const entry = saveToWorkspace(s.name ?? p.doc.name ?? 'project', serializeSkeletonData(p.doc), s.tex, encodePng(s.page));
+  const paintFile = join(entry.dir, 'paint_layers.json');
+  const pending = `${paintFile}.${process.pid}.tmp`;
+  writeFileSync(pending, JSON.stringify(s.paint ?? { version: 1, stacks: {} }));
+  renameSync(pending, paintFile);
   s.lastSync = { dir: entry.dir, rev: entry.rev };
   s.path = join(entry.dir, `${entry.name}_ske.json`);
   return s.lastSync;
@@ -83,6 +90,7 @@ function setProject(s: StudioState, name: string, ske: unknown, tex: DbTextureAt
   s.player = new Player(ske, tex);
   s.name = name; s.tex = tex; s.page = page;
   s.undo = []; s.redo = []; s.undoDropped = 0;
+  s.paint = { version: 1, stacks: {} };
 }
 
 /** 用新的图集重建 Player（保持当前动画名和位置） */
@@ -142,6 +150,12 @@ export function projectOpen(s: StudioState, args: { name?: string; file?: string
   if (args.name) {
     const w = loadFromWorkspace(args.name);
     setProject(s, args.name, w.ske, w.tex, decodePng(w.png));
+    const paintFile = join(w.dir, 'paint_layers.json');
+    if (existsSync(paintFile)) {
+      const saved = JSON.parse(readFileSync(paintFile, 'utf8')) as PaintDocument;
+      if (saved.version !== 1 || !saved.stacks || typeof saved.stacks !== 'object') throw new Error('invalid paint_layers.json');
+      s.paint = saved;
+    }
     s.autoSync = true; s.lastSync = { dir: w.dir };
     s.path = join(w.dir, `${args.name}_ske.json`);
     return summary(s);
@@ -165,6 +179,12 @@ export function projectSave(s: StudioState, args: { name?: string }): unknown {
 
 export function projectList(): unknown {
   return { dir: projectsDir(), projects: readManifest().samples };
+}
+
+export function syncAfterHistory(s: StudioState, result: unknown): unknown {
+  const changed = result as { undone?: boolean; redone?: boolean };
+  if ((changed.undone || changed.redone) && s.autoSync) sync(s);
+  return result;
 }
 
 /* ---------------- 素材 / 插槽 ---------------- */
@@ -1205,5 +1225,189 @@ export function regionSwap(s: StudioState, args: { slot: string; file: string; d
       resized: keep && (raw.width !== sub.width || raw.height !== sub.height),
       meshPreserved: d.type === 'mesh' || d.type === 2,
     };
+  });
+}
+
+/* ---------------- MCP 修图图层（工程侧车，导出只取烘焙后的图集） ---------------- */
+
+type PaintTarget = { slot: string; skin?: string; display?: number | string };
+const paintKey = (skin: string, slot: string, display: number): string => JSON.stringify([skin, slot, display]);
+const bakedPaintRegion = (key: string): string => `__paint_${createHash('sha1').update(key).digest('hex').slice(0, 16)}`;
+const imageB64 = (img: RasterImage): string => Buffer.from(encodePng(img)).toString('base64');
+const fromB64 = (value: string): RasterImage => decodePng(Buffer.from(value, 'base64'));
+
+function paintTarget(s: StudioState, args: PaintTarget) {
+  const arm = armatureOf(s);
+  const skinName = args.skin ?? need(s).skeleton.skinName ?? '';
+  const skin = arm.skin?.find((x) => (x.name ?? '') === skinName);
+  if (!skin) throw new Error(`unknown skin: ${skinName}`);
+  const slot = arm.slot.find((x) => x.name === args.slot);
+  const skinSlot = skin.slot.find((x) => x.name === args.slot);
+  if (!slot || !skinSlot) throw new Error(`unknown slot: ${args.slot}`);
+  const index = typeof args.display === 'number' ? args.display
+    : typeof args.display === 'string' ? skinSlot.display.findIndex((x) => x.name === args.display || x.path === args.display)
+    : Math.max(0, slot.displayIndex ?? 0);
+  const display = skinSlot.display[index];
+  if (!display) throw new Error(`unknown display in slot ${args.slot}: ${String(args.display ?? index)}`);
+  const region = display.path ?? display.name;
+  if (!region) throw new Error(`display ${index} has no atlas region`);
+  const displayName = display.name ?? region;
+  const sub = s.tex?.SubTexture.find((x) => x.name === region);
+  if (!sub || !s.page) throw new Error(`missing atlas region: ${region}`);
+  return { arm, skinName, skin, slot, display, displayName, index, region, sub, key: paintKey(skinName, args.slot, index) };
+}
+
+function paintStack(s: StudioState, args: PaintTarget, create = false): { target: ReturnType<typeof paintTarget>; stack: PaintStack } {
+  const target = paintTarget(s, args);
+  s.paint ??= { version: 1, stacks: {} };
+  let stack = s.paint.stacks[target.key];
+  if (!stack && create) {
+    const sub = target.sub;
+    stack = { skin: target.skinName, slot: args.slot, display: target.index,
+      displayName: target.displayName, sourceRegion: target.region,
+      base: imageB64(cropRaster(s.page!, sub.x, sub.y, sub.width, sub.height)), layers: [] };
+    s.paint.stacks[target.key] = stack;
+  }
+  if (!stack) throw new Error(`no paint layers for ${args.slot}; call paint_layer_add first`);
+  if (stack.displayName !== target.displayName) throw new Error('display changed since paint stack was created');
+  if (target.region !== stack.sourceRegion && target.region !== bakedPaintRegion(target.key)) throw new Error('atlas region changed since paint stack was created');
+  return { target, stack };
+}
+
+function paintComposed(stack: PaintStack, preserveAlpha = true): RasterImage {
+  const base = fromB64(stack.base);
+  const layers = stack.layers.map((layer) => ({ layer, patch: fromB64(layer.png), mask: fromB64(layer.mask) }));
+  for (const { mask } of layers) if (mask.width !== base.width || mask.height !== base.height) throw new Error('paint mask size differs from base');
+  return composePaint(base, layers, preserveAlpha);
+}
+
+export function paintInspect(s: StudioState, args: PaintTarget & { outDir?: string }): unknown {
+  const target = paintTarget(s, args);
+  const stack = s.paint?.stacks[target.key] ?? { skin: target.skinName, slot: args.slot, display: target.index,
+    displayName: target.displayName, sourceRegion: target.region,
+    base: imageB64(cropRaster(s.page!, target.sub.x, target.sub.y, target.sub.width, target.sub.height)), layers: [] };
+  const base = fromB64(stack.base);
+  const files: Record<string, string> = {};
+  if (args.outDir) {
+    mkdirSync(args.outDir, { recursive: true });
+    files.base = join(args.outDir, 'base.png');
+    files.composite = join(args.outDir, 'composite.png');
+    writeFileSync(files.base, encodePng(base));
+    writeFileSync(files.composite, encodePng(paintComposed(stack)));
+    for (const layer of stack.layers) {
+      const file = join(args.outDir, `${layer.id}.png`), mask = join(args.outDir, `${layer.id}_mask.png`);
+      writeFileSync(file, Buffer.from(layer.png, 'base64'));
+      writeFileSync(mask, Buffer.from(layer.mask, 'base64'));
+      files[layer.id] = file;
+      files[`${layer.id}_mask`] = mask;
+    }
+  }
+  return { skin: target.skinName, slot: args.slot, display: target.index, size: [base.width, base.height],
+    sourceRegion: stack.sourceRegion, layers: stack.layers.map(({ png: _png, mask: _mask, ...meta }) => meta), files };
+}
+
+export function paintLayerAdd(s: StudioState, args: PaintTarget & { file: string; name?: string; x?: number; y?: number; mask?: 'full' | 'empty' }): unknown {
+  const patch = decodePng(readFileSync(args.file));
+  if (patch.width < 1 || patch.height < 1 || patch.width > 4096 || patch.height > 4096) throw new Error('patch size must be 1..4096');
+  return write(s, () => {
+    const { stack } = paintStack(s, args, true);
+    const base = fromB64(stack.base);
+    const layer: PaintLayer = { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+      name: args.name ?? '补丁', png: imageB64(patch), mask: imageB64(blankMask(base.width, base.height, args.mask === 'empty' ? 0 : 255)),
+      x: args.x ?? 0, y: args.y ?? 0, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true };
+    if (![layer.x, layer.y].every(Number.isFinite)) throw new Error('bad patch position');
+    stack.layers.push(layer);
+    return { slot: args.slot, skin: stack.skin, display: stack.display, layer: layer.id,
+      patchSize: [patch.width, patch.height], baseSize: [base.width, base.height] };
+  }, { rebuild: false });
+}
+
+function findPaintLayer(stack: PaintStack, id: string): PaintLayer {
+  const layer = stack.layers.find((x) => x.id === id);
+  if (!layer) throw new Error(`unknown paint layer: ${id}`);
+  return layer;
+}
+
+export function paintMaskStroke(s: StudioState, args: PaintTarget & { layer: string; points: Array<[number, number]>; radius: number; feather?: number; mode: 'reveal' | 'erase' }): unknown {
+  if (!Array.isArray(args.points) || args.points.length > 1000 || !args.points.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) throw new Error('bad brush points');
+  if (args.mode !== 'reveal' && args.mode !== 'erase') throw new Error('mode must be reveal or erase');
+  return write(s, () => {
+    const { stack } = paintStack(s, args);
+    const layer = findPaintLayer(stack, args.layer);
+    const mask = fromB64(layer.mask);
+    const changed = strokeMask(mask, args.points, args.radius, args.feather ?? 0.3, args.mode);
+    layer.mask = imageB64(mask);
+    return { slot: args.slot, layer: args.layer, changedPixels: changed };
+  }, { rebuild: false });
+}
+
+export function paintLayerUpdate(s: StudioState, args: PaintTarget & { layer: string; name?: string; x?: number; y?: number; scaleX?: number; scaleY?: number; rotation?: number; opacity?: number; visible?: boolean; fillTransparent?: boolean; index?: number }): unknown {
+  for (const key of ['x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacity', 'index'] as const) {
+    const v = args[key]; if (v !== undefined && !Number.isFinite(v)) throw new Error(`bad ${key}`);
+  }
+  if ((args.scaleX !== undefined && args.scaleX <= 0) || (args.scaleY !== undefined && args.scaleY <= 0)) throw new Error('scale must be positive');
+  if (args.opacity !== undefined && (args.opacity < 0 || args.opacity > 1)) throw new Error('opacity must be 0..1');
+  return write(s, () => {
+    const { stack } = paintStack(s, args), layer = findPaintLayer(stack, args.layer);
+    for (const key of ['name', 'x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacity', 'visible', 'fillTransparent'] as const) {
+      const value = args[key]; if (value !== undefined) (layer as unknown as Record<string, unknown>)[key] = value;
+    }
+    if (args.index !== undefined) {
+      if (!Number.isInteger(args.index) || args.index < 0 || args.index >= stack.layers.length) throw new Error('bad layer index');
+      stack.layers.splice(stack.layers.indexOf(layer), 1);
+      stack.layers.splice(args.index, 0, layer);
+    }
+    return { slot: args.slot, layer: args.layer, index: stack.layers.indexOf(layer),
+      x: layer.x, y: layer.y, scaleX: layer.scaleX, scaleY: layer.scaleY,
+      rotation: layer.rotation, opacity: layer.opacity, visible: layer.visible, fillTransparent: layer.fillTransparent ?? false };
+  }, { rebuild: false });
+}
+
+export function paintLayerRemove(s: StudioState, args: PaintTarget & { layer: string }): unknown {
+  return write(s, () => {
+    const { stack } = paintStack(s, args);
+    const index = stack.layers.findIndex((x) => x.id === args.layer);
+    if (index < 0) throw new Error(`unknown paint layer: ${args.layer}`);
+    stack.layers.splice(index, 1);
+    return { slot: args.slot, removed: args.layer, remaining: stack.layers.length };
+  }, { rebuild: false });
+}
+
+/** 不修改工程；可以同时输出部件合成图和整角色动作帧。 */
+export function paintPreview(s: StudioState, args: PaintTarget & { partOut: string; frameOut?: string; animation?: string; frame?: number; setup?: boolean; width?: number; height?: number; preserveAlpha?: boolean }): unknown {
+  const { target, stack } = paintStack(s, args);
+  const img = paintComposed(stack, args.preserveAlpha !== false);
+  mkdirSync(dirname(args.partOut), { recursive: true });
+  writeFileSync(args.partOut, encodePng(img));
+  let frame: unknown = null;
+  if (args.frameOut) {
+    mkdirSync(dirname(args.frameOut), { recursive: true });
+    const copy = new Player(JSON.parse(serializeSkeletonData(need(s).doc)), s.tex ?? null);
+    const temp: StudioState = { player: copy, path: '', tex: s.tex ? JSON.parse(JSON.stringify(s.tex)) : null, page: s.page };
+    const copySkin = copy.skeleton.armature.skin.find((x) => (x.name ?? '') === target.skinName)!;
+    const copyDisplay = copySkin.slot.find((x) => x.name === args.slot)!.display[target.index];
+    const previewRegion = `__paint_preview_${createHash('sha1').update(target.key).digest('hex').slice(0, 12)}`;
+    addRegion(temp, previewRegion, img);
+    copyDisplay.path = previewRegion;
+    rebuildPlayer(temp);
+    temp.player!.skeleton.setSkin(target.skinName);
+    frame = renderFrame(temp, { out: args.frameOut, animation: args.animation, frame: args.frame,
+      setup: args.setup, width: args.width, height: args.height, background: 'transparent' });
+  }
+  return { slot: args.slot, skin: target.skinName, display: target.index, part: args.partOut, frame };
+}
+
+/** 烘焙到当前皮肤的独立图集区域；源图、补丁、蒙版仍留在 paint_layers.json。 */
+export function paintBake(s: StudioState, args: PaintTarget & { preserveAlpha?: boolean }): unknown {
+  return write(s, () => {
+    const { target, stack } = paintStack(s, args);
+    const img = paintComposed(stack, args.preserveAlpha !== false);
+    const region = bakedPaintRegion(target.key);
+    target.display.path = region;
+    addRegion(s, region, img);
+    rebuildPlayer(s);
+    need(s).skeleton.setSkin(target.skinName);
+    return { slot: args.slot, skin: target.skinName, display: target.index, region,
+      size: [img.width, img.height], layers: stack.layers.length, sourcePreserved: true };
   });
 }

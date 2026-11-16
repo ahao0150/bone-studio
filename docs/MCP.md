@@ -159,7 +159,12 @@ tools/call history_undo        {}          ← 撤销新建
 tools/call skeleton_export     { "out": "/tmp/out_ske.dbbin", "type": "binary" }
 ```
 
+## MCP 修图图层
+
+`paint_inspect` 可导出部件原图、合成图、补丁和蒙版；`paint_layer_add` 从本地透明 PNG 建层；`paint_mask_stroke` 用部件像素坐标刷显露/擦除蒙版；`paint_layer_update` 调整位置、缩放、旋转、不透明度、显隐和顺序，`fillTransparent:true` 可把生成补丁颜色外推到透明区域，防止旧贴图残影透出；`paint_layer_remove` 删层；`paint_preview` 输出未烘焙部件和动作帧；`paint_bake` 烘焙到该皮肤独立图集区域。编辑数据保存在工作区工程的 `paint_layers.json`，重开后可继续改；DragonBones/Spine 导出只包含普通烘焙贴图。默认保留原部件 alpha，避免改变网格轮廓。生成式补丁由外部图片工具制作，MCP 接收 PNG 文件路径。
+
 ## 已知问题
+
 
 - 编辑器原有的 `setSlotDisplayKeyframe`（`core/slotEdit.ts`）在**空时间轴**上追加时，把新值写给了「该帧之前」的区间（`frames.push({ duration: at, displayIndex })`）；
   `setSlotColorKeyframe` 追加的末帧 `duration: 1` 会让时间轴总长短于动画。MCP 的 `slot_key` 绕开它们、直接写 5.x 组件时间轴；UI 侧未改。
