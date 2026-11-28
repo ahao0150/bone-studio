@@ -6,6 +6,7 @@ import type { Locale } from '../../i18n';
 import type { PluginManifest } from '../../plugins/registry';
 import type { ExportRequest } from '../exportFormats';
 import { HeadButton } from '../chrome';
+import { installDialogDrag } from '../dialogDrag';
 import { Icon } from '../icons';
 import { AiMcpDialog } from '../AiMcpDialog';
 import { ConfirmDialog, type ConfirmRequest } from '../ConfirmDialog';
@@ -104,6 +105,8 @@ export function AppDialogs(props: AppDialogsProps) {
     onClosePrompt();
     cancel?.();
   };
+
+  useEffect(() => installDialogDrag(), []);
 
   // 按弹窗叠放优先级响应 Escape（notice z150 > symbolPicker/pasteDialog z140 > promptAsk/confirmAsk z98）
   useEffect(() => {
@@ -278,6 +281,12 @@ export function AppDialogs(props: AppDialogsProps) {
         <div className="dialog-backdrop confirm-dialog" data-ai-lock-prompt="" onClick={props.onCloseAiLockPrompt}>
           <div className="panel dialog-panel ailock-panel" role="dialog" aria-labelledby="ailock-title" onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => { if (event.key === 'Escape') props.onCloseAiLockPrompt(); }}>
+            <div className="panel-head">
+              <Icon name="alert" size={13} className="confirm-head-icon warn" />
+              <span className="panel-title">工程锁定提示</span>
+              <span className="spacer" />
+              <HeadButton icon="x" title="关闭" onClick={props.onCloseAiLockPrompt} />
+            </div>
             <div className="dialog-body">
               <div className="ailock-head">
                 <span className="ailock-icon" aria-hidden="true">🔒</span>

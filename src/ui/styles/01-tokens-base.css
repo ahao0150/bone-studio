@@ -171,11 +171,38 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
   overflow: hidden;
   animation: bs-dialog-in .16s cubic-bezier(0.16, 1, 0.3, 1);
 }
+.dialog-panel,
+.color-picker,
+[data-dialog-window] {
+  translate: var(--dialog-dx, 0px) var(--dialog-dy, 0px);
+}
 .dialog-panel > .panel-head {
   flex: 0 0 auto;
   height: 34px; padding: 0 14px;
   background: var(--bg-header);
   border-bottom: 1px solid var(--line);
+}
+.dialog-panel > .panel-head,
+.color-picker > .color-picker-head,
+[data-dialog-window] > .panel-head {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.dialog-panel > .panel-head button,
+.dialog-panel > .panel-head a,
+.color-picker > .color-picker-head button,
+[data-dialog-window] > .panel-head button {
+  cursor: pointer;
+}
+.dialog-panel > .panel-head button:disabled,
+[data-dialog-window] > .panel-head button:disabled {
+  cursor: default;
+}
+.bs-dialog-dragging,
+.bs-dialog-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
 }
 .dialog-body {
   flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px;

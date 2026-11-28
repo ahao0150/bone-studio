@@ -57,7 +57,7 @@ export function TextureViewer({ url, title, onClose }: { url: string; title: str
   return (
     <div data-texture-viewer="" onClick={(event) => { event.stopPropagation(); onClose(); }}
       style={{ position: 'fixed', inset: 0, zIndex: 96, display: 'grid', placeItems: 'center', background: 'rgba(0, 0, 0, 0.55)' }}>
-      <div className="panel" onClick={(event) => event.stopPropagation()}
+      <div className="panel" data-dialog-window="" onClick={(event) => event.stopPropagation()}
         style={{ width: '82vw', height: '82vh', display: 'grid', gridTemplateRows: 'auto 1fr auto', border: '1px solid var(--line-strong)' }}>
         <div className="panel-head">
           <span className="panel-title">{title}</span>
