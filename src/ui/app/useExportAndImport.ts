@@ -19,6 +19,7 @@ import { isSheetArmature } from '../../core/sheetEdit';
 import { addSlot, slotData } from '../../core/slotEdit';
 import type { ExportRequest } from '../exportFormats';
 import type { ImportDataCommit } from '../ImportDataDialog';
+import { validateFileBaseName, validateWorkspaceProjectName, type PromptRequest } from '../PromptDialog';
 import { loadImportPackage, mergeIncomingTextureAtlas } from '../packageImport';
 import { decodeImageFileInBrowser, encodePngInBrowser } from '../pngBrowser';
 import {
@@ -52,6 +53,7 @@ export interface UseExportAndImportParams {
   refresh: () => void;
   flash: (message: string, duration?: number) => void;
   setNotice: Dispatch<SetStateAction<string | null>>;
+  setPromptAsk: Dispatch<SetStateAction<PromptRequest | null>>;
   postWorkspaceSave: (
     name: string,
     skeleton: unknown,
@@ -69,7 +71,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData,
     setDocuments, pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
-    setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice,
+    setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
     postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
   } = params;
 
@@ -521,44 +523,54 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     }
     const workspace = workspaceRef.current;
     const suggested = workspace || projectNameRef.current || current.skeleton.armature.name || 'project';
-    const input = window.prompt(workspace ? '另存为新项目（工程名，保存到 projects/）' : '项目另存为（文件名，不含扩展名）', suggested);
-    if (!input || !input.trim()) return;
-    const name = input.trim();
-    if (workspace) {
-      void (async () => {
-        try {
-          const skeleton = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
-          const saved = await postWorkspaceSave(name, skeleton, textureData, atlasUrl, false);
-          if (!saved.ok) {
-            if (saved.reason === 'unavailable') {
-              saveProject(true, name);
-              flash(`本地 dev server 不可用，已改为下载 ${name}.dbproj`);
-              return;
+    setPromptAsk({
+      title: workspace ? '另存为新项目' : '项目另存为',
+      message: workspace ? '工程名（保存到 projects/，仅英文、数字、_ . -）' : '文件名（不含 .dbproj 扩展名）',
+      placeholder: suggested,
+      defaultValue: suggested,
+      confirmLabel: '保存',
+      icon: 'save',
+      validate: workspace ? validateWorkspaceProjectName : validateFileBaseName,
+      onSubmit: (name) => {
+        const active = playerRef.current;
+        if (!active) return;
+        if (workspace) {
+          void (async () => {
+            try {
+              const skeleton = JSON.parse(serializeSkeletonData(active.doc)) as Record<string, unknown>;
+              const saved = await postWorkspaceSave(name, skeleton, textureData, atlasUrl, false);
+              if (!saved.ok) {
+                if (saved.reason === 'unavailable') {
+                  saveProject(true, name);
+                  flash(`本地 dev server 不可用，已改为下载 ${name}.dbproj`);
+                  return;
+                }
+                noticeSaveFailure(saved);
+                return;
+              }
+              workspaceRef.current = name;
+              projectNameRef.current = name;
+              setDocuments((prev) => prev.map((doc) => (
+                doc.id === activeDocId
+                  ? { ...doc, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai' }
+                  : doc
+              )));
+              await refreshAiProjects();
+              setRecents(pushRecent(window.localStorage, { kind: 'workspace', name }));
+              flash(`已另存为项目 ${name}`);
+            } catch (error) {
+              setNotice(`另存为项目失败：${error instanceof Error ? error.message : String(error)}`);
             }
-            noticeSaveFailure(saved);
-            return;
-          }
-          workspaceRef.current = name;
-          projectNameRef.current = name;
-          setDocuments((prev) => prev.map((doc) => (
-            doc.id === activeDocId
-              ? { ...doc, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai' }
-              : doc
-          )));
-          await refreshAiProjects();
-          setRecents(pushRecent(window.localStorage, { kind: 'workspace', name }));
-          flash(`已另存为项目 ${name}`);
-        } catch (error) {
-          setNotice(`另存为项目失败：${error instanceof Error ? error.message : String(error)}`);
+          })();
+          return;
         }
-      })();
-      return;
-    }
-    projectNameRef.current = name;
-    saveProject(false, name);
+        projectNameRef.current = name;
+        saveProject(false, name);
+      },
+    });
   }, [
     activeDocId, atlasUrl, flash, noticeSaveFailure, playerRef, postWorkspaceSave, projectNameRef,
-    refreshAiProjects, saveProject, setDocuments, setNotice, setRecents, textureData, workspaceRef,
+    refreshAiProjects, saveProject, setDocuments, setNotice, setPromptAsk, setRecents, textureData, workspaceRef,
   ]);
 
   const exportProject = useCallback(async () => {

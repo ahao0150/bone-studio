@@ -8,6 +8,7 @@ import type { KeySelectionEntry } from '../../core/keyEdit';
 import type { TrackKeyRef } from '../../core/trackKeyEdit';
 import type { StageFilter } from '../../core/stageFilter';
 import type { ToolId } from '../chrome';
+import type { ConfirmRequest } from '../ConfirmDialog';
 import type { HelpTopic } from '../HelpDialog';
 import { HOTKEY_TOOL_KEYS } from './appHelpers';
 
@@ -94,6 +95,7 @@ export interface UseAppHotkeysParams {
   pushHistory: (snapshotOverride?: string | null) => void;
   refresh: () => void;
   flash: (message: string, duration?: number) => void;
+  setConfirmAsk: Dispatch<SetStateAction<ConfirmRequest | null>>;
 }
 
 export function useAppHotkeys(params: UseAppHotkeysParams) {
@@ -168,6 +170,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     pushHistory,
     refresh,
     flash,
+    setConfirmAsk,
   } = params;
 
   const bound = useCallback((id: string, keys: string) => bindingOf(id, hotkeys) === keys, [hotkeys]);
@@ -386,19 +389,32 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
           if (selectedBone && keyAtFrame) toggleKey();
           else if (selectedBone && playerRef.current) {
             const targetBone = selectedBone;
-            const current = playerRef.current;
-            if (deleteConfirmation && !window.confirm(`删除骨骼 ${targetBone}？（子级会上移到它的父级）`)) break;
-            pushHistory();
-            const removed = removeBone(current, targetBone);
-            if (removed) {
-              current.rebuildSkeleton();
-              setSelectedBone(null);
-              setSelectedSlot(null);
-              flash(`删除骨骼 ${targetBone}（子级上移到其父级）`);
-            } else {
-              setNotice('删除失败：骨架至少要保留一根骨骼');
+            const runDelete = () => {
+              const current = playerRef.current;
+              if (!current) return;
+              pushHistory();
+              const removed = removeBone(current, targetBone);
+              if (removed) {
+                current.rebuildSkeleton();
+                setSelectedBone(null);
+                setSelectedSlot(null);
+                flash(`删除骨骼 ${targetBone}（子级上移到其父级）`);
+              } else {
+                setNotice('删除失败：骨架至少要保留一根骨骼');
+              }
+              refresh();
+            };
+            if (deleteConfirmation) {
+              setConfirmAsk({
+                title: '删除骨骼',
+                message: `删除骨骼「${targetBone}」？（子级会上移到它的父级）`,
+                confirmLabel: '删除',
+                tone: 'danger',
+                onConfirm: runDelete,
+              });
+              break;
             }
-            refresh();
+            runDelete();
           } else {
             setNotice('没有可删除的骨骼（先选中一根骨骼）');
           }
@@ -416,7 +432,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     openFileDialog, openNewProject, parentPick, pasteAnyKeys, pasteTransform, playerRef, pushHistory,
     recallGroup, redo, refresh, renameSelection, requireArmatureMode, runHotkeyAction, saveProject,
     saveProjectAs, seek, selectAllBones, selectAllKeys, selectRelative, selectedBone,
-    selectedMeshVertices.size, selectedSlot, selectedTrack, setFfdMode, setFitToken, setHelpTopic,
+    selectedMeshVertices.size, selectedSlot, selectedTrack, setConfirmAsk, setFfdMode, setFitToken, setHelpTopic,
     setNotice, setParentPick, setScale, setSelectedBone, setSelectedMeshVertices, setSelectedSlot,
     setShowExport, setShowGuides, setShowSettings, setTlTab, setTool, showWelcome, stepFrames,
     storeGroup, toggleKey, togglePlay, toggleStageFilterKey, tool, trackSelection.length, undo,

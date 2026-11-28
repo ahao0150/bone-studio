@@ -21,6 +21,7 @@ import {
   setBindOrder, setZOrderKeyframe, zOrderKeyed, zOrderKeyStatus,
 } from '../../core/zorderEdit';
 import type { ToolId } from '../chrome';
+import type { ConfirmRequest } from '../ConfirmDialog';
 import { STAGE_BACKGROUNDS } from './appHelpers';
 
 export interface UseSlotAndOrderActionsParams {
@@ -60,6 +61,7 @@ export interface UseSlotAndOrderActionsParams {
   refresh: () => void;
   flash: (message: string, duration?: number) => void;
   setNotice: Dispatch<SetStateAction<string | null>>;
+  setConfirmAsk: Dispatch<SetStateAction<ConfirmRequest | null>>;
 }
 
 export function useSlotAndOrderActions({
@@ -99,6 +101,7 @@ export function useSlotAndOrderActions({
   refresh,
   flash,
   setNotice,
+  setConfirmAsk,
 }: UseSlotAndOrderActionsParams) {
   const renameSlotSelection = useCallback((next: string) => {
     const target = selectedSlot;
@@ -197,14 +200,26 @@ export function useSlotAndOrderActions({
     if (!assertWritable('deleteSlotSelection')) return;
     const target = selectedSlot;
     if (!target) { setNotice('没有可删除的槽位（先选中一个槽位）'); return; }
-    if (deleteConfirmation && !window.confirm(`删除槽位 ${target}？`)) return;
-    if (!runSlotEdit((current) => removeSlot(current, target))) {
-      setNotice('删除槽位失败：槽位不存在。');
+    const run = () => {
+      if (!runSlotEdit((current) => removeSlot(current, target))) {
+        setNotice('删除槽位失败：槽位不存在。');
+        return;
+      }
+      setSelectedSlot(null);
+      flash(`删除槽位 ${target}`);
+    };
+    if (deleteConfirmation) {
+      setConfirmAsk({
+        title: '删除插槽',
+        message: `删除槽位「${target}」？`,
+        confirmLabel: '删除',
+        tone: 'danger',
+        onConfirm: run,
+      });
       return;
     }
-    setSelectedSlot(null);
-    flash(`删除槽位 ${target}`);
-  }, [deleteConfirmation, flash, runSlotEdit, selectedSlot, setNotice, setSelectedSlot]);
+    run();
+  }, [deleteConfirmation, flash, runSlotEdit, selectedSlot, setConfirmAsk, setNotice, setSelectedSlot]);
 
   const createSlotSelection = useCallback(() => {
     const bone = selectedBone;

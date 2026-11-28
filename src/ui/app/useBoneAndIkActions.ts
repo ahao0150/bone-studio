@@ -17,6 +17,7 @@ import { readSlotDisplayTransform, setSlotDisplayTransform, slotParentWorld, slo
 import { removeSlot, renameSlot } from '../../core/slotEdit';
 import { toggleStageFilter, writeStageFilter, type StageFilter } from '../../core/stageFilter';
 import type { ToolId } from '../chrome';
+import type { ConfirmRequest } from '../ConfirmDialog';
 
 export interface UseBoneAndIkActionsParams {
   player: Player | null;
@@ -62,6 +63,7 @@ export interface UseBoneAndIkActionsParams {
   refresh: () => void;
   flash: (message: string, duration?: number) => void;
   setNotice: Dispatch<SetStateAction<string | null>>;
+  setConfirmAsk: Dispatch<SetStateAction<ConfirmRequest | null>>;
 }
 
 export function useBoneAndIkActions({
@@ -108,6 +110,7 @@ export function useBoneAndIkActions({
   refresh,
   flash,
   setNotice,
+  setConfirmAsk,
 }: UseBoneAndIkActionsParams) {
   const transformClipboard = useRef<BoneTransformValues | null>(null);
   const [groupMemory, setGroupMemory] = useState<Array<string | null>>(() => new Array(10).fill(null));
@@ -246,30 +249,42 @@ export function useBoneAndIkActions({
       return;
     }
     if (boneTargets.length > 0 && !requireArmatureMode('删除骨骼')) return;
+    const run = () => {
+      const active = playerRef.current;
+      if (!active) return;
+      pushHistory();
+      let removed = 0;
+      if (boneTargets.length > 0) {
+        for (const target of boneTargets) if (removeBone(active, target)) removed++;
+        if (removed > 0) { active.rebuildSkeleton(); setSelectedBone(null); setSelectedBones(new Set()); }
+      } else {
+        for (const target of slotTargets) if (removeSlot(active, target)) removed++;
+        if (removed > 0) { active.rebuildSkeleton(); setSelectedSlot(null); setSelectedSlots(new Set()); }
+      }
+      if (removed > 0) {
+        setModelVersion((value) => value + 1);
+        refresh();
+        flash(boneTargets.length > 1 || slotTargets.length > 1 ? `已删除 ${removed} 个对象` : `已删除 ${boneTargets[0] ?? slotTargets[0]}`);
+      } else {
+        setNotice('删除失败：对象不存在，或骨架至少要保留一根骨骼。');
+      }
+    };
     if (deleteConfirmation) {
       const what = boneTargets.length > 0 ? `骨骼 ${boneTargets.join('、')}` : `插槽 ${slotTargets.join('、')}`;
-      if (!window.confirm(`删除${what}？`)) return;
+      setConfirmAsk({
+        title: boneTargets.length > 0 ? '删除骨骼' : '删除插槽',
+        message: `删除${what}？`,
+        confirmLabel: '删除',
+        tone: 'danger',
+        onConfirm: run,
+      });
+      return;
     }
-    pushHistory();
-    let removed = 0;
-    if (boneTargets.length > 0) {
-      for (const target of boneTargets) if (removeBone(current, target)) removed++;
-      if (removed > 0) { current.rebuildSkeleton(); setSelectedBone(null); setSelectedBones(new Set()); }
-    } else {
-      for (const target of slotTargets) if (removeSlot(current, target)) removed++;
-      if (removed > 0) { current.rebuildSkeleton(); setSelectedSlot(null); setSelectedSlots(new Set()); }
-    }
-    if (removed > 0) {
-      setModelVersion((value) => value + 1);
-      refresh();
-      flash(boneTargets.length > 1 || slotTargets.length > 1 ? `已删除 ${removed} 个对象` : `已删除 ${boneTargets[0] ?? slotTargets[0]}`);
-    } else {
-      setNotice('删除失败：对象不存在，或骨架至少要保留一根骨骼。');
-    }
+    run();
   }, [
     deleteConfirmation, flash, playerRef, pushHistory, refresh, requireArmatureMode,
     selectedBone, selectedBones, selectedSlot, selectedSlots,
-    setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
+    setConfirmAsk, setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
   ]);
 
   const selectAllBones = useCallback(() => {
@@ -643,19 +658,10 @@ export function useBoneAndIkActions({
 
   const renameSelection = useCallback(() => {
     const current = playerRef.current;
-    if (!current || !selectedBone) return;
-    const next = window.prompt('重命名骨骼', selectedBone);
-    if (!next || next === selectedBone) return;
-    pushHistory();
-    if (renameBone(current, selectedBone, next)) {
-      current.rebuildSkeleton();
-      setSelectedBone(next.trim());
-      setModelVersion((value) => value + 1);
-      refresh();
-    } else {
-      setNotice('重命名失败：名称为空、与既有骨骼重名或对象不存在。');
-    }
-  }, [playerRef, pushHistory, refresh, selectedBone, setModelVersion, setNotice, setSelectedBone]);
+    if (!current) return;
+    if (selectedBone) { setRenameTarget({ kind: 'bone', name: selectedBone }); return; }
+    if (selectedSlot) { setRenameTarget({ kind: 'slot', name: selectedSlot }); }
+  }, [playerRef, selectedBone, selectedSlot, setRenameTarget]);
 
   const storeGroup = useCallback((index: number) => {
     setGroupMemory((memory) => {

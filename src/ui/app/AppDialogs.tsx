@@ -6,14 +6,16 @@ import type { Locale } from '../../i18n';
 import type { PluginManifest } from '../../plugins/registry';
 import type { ExportRequest } from '../exportFormats';
 import { HeadButton } from '../chrome';
+import { Icon } from '../icons';
 import { AiMcpDialog } from '../AiMcpDialog';
-import { ConfirmDialog } from '../ConfirmDialog';
+import { ConfirmDialog, type ConfirmRequest } from '../ConfirmDialog';
 import { ExportDialog } from '../ExportDialog';
 import { HelpDialog, type HelpTopic } from '../HelpDialog';
 import { ImportDataDialog, type ImportDataCommit } from '../ImportDataDialog';
 import { NewProjectDialog, type NewProjectKind } from '../NewProjectDialog';
 import { NewSymbolDialog } from '../NewSymbolDialog';
 import { PluginDialog } from '../PluginDialog';
+import { PromptDialog, type PromptRequest } from '../PromptDialog';
 import { RenameDialog } from '../RenameDialog';
 import { SettingsDialog } from '../SettingsDialog';
 import { SwapImageDialog } from '../SwapImageDialog';
@@ -40,8 +42,10 @@ export interface AppDialogsProps {
   renameTarget: { kind: 'bone' | 'slot'; name: string } | null;
   onCommitRename: (next: string) => void;
   onCloseRename: () => void;
-  confirmAsk: { title: string; message: string; onConfirm: () => void } | null;
+  confirmAsk: ConfirmRequest | null;
   onCloseConfirm: () => void;
+  promptAsk: PromptRequest | null;
+  onClosePrompt: () => void;
   showNewProject: boolean;
   onCreateProject: (kind: NewProjectKind) => void;
   onCloseNewProject: () => void;
@@ -87,11 +91,23 @@ export interface AppDialogsProps {
 }
 
 export function AppDialogs(props: AppDialogsProps) {
-  const { player } = props;
+  const { player, confirmAsk, promptAsk, onCloseConfirm, onClosePrompt } = props;
 
-  // 按弹窗叠放优先级响应 Escape（notice z150 > symbolPicker/pasteDialog z140 > confirmAsk z98）
+  const cancelConfirm = () => {
+    const cancel = confirmAsk?.onCancel;
+    onCloseConfirm();
+    cancel?.();
+  };
+
+  const cancelPrompt = () => {
+    const cancel = promptAsk?.onCancel;
+    onClosePrompt();
+    cancel?.();
+  };
+
+  // 按弹窗叠放优先级响应 Escape（notice z150 > symbolPicker/pasteDialog z140 > promptAsk/confirmAsk z98）
   useEffect(() => {
-    if (!props.notice && !props.symbolPicker && !props.pasteDialog && !props.confirmAsk) return;
+    if (!props.notice && !props.symbolPicker && !props.pasteDialog && !promptAsk && !confirmAsk) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
@@ -99,13 +115,14 @@ export function AppDialogs(props: AppDialogsProps) {
       if (props.notice) { props.onCloseNotice(); return; }
       if (props.symbolPicker) { props.onCloseSymbolPicker(); return; }
       if (props.pasteDialog) { props.onChangePasteDialog(null); return; }
-      if (props.confirmAsk) { props.onCloseConfirm(); }
+      if (promptAsk) { cancelPrompt(); return; }
+      if (confirmAsk) { cancelConfirm(); }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [
-    props.confirmAsk, props.notice, props.onChangePasteDialog, props.onCloseConfirm,
-    props.onCloseNotice, props.onCloseSymbolPicker, props.pasteDialog, props.symbolPicker,
+    confirmAsk, onCloseConfirm, onClosePrompt, props.notice, props.onChangePasteDialog,
+    props.onCloseNotice, props.onCloseSymbolPicker, props.pasteDialog, props.symbolPicker, promptAsk,
   ]);
 
   return (
@@ -201,12 +218,30 @@ export function AppDialogs(props: AppDialogsProps) {
         />
       )}
 
-      {props.confirmAsk && (
+      {confirmAsk && (
         <ConfirmDialog
-          title={props.confirmAsk.title}
-          message={props.confirmAsk.message}
-          onConfirm={() => { const run = props.confirmAsk!.onConfirm; props.onCloseConfirm(); run(); }}
-          onClose={props.onCloseConfirm}
+          title={confirmAsk.title}
+          message={confirmAsk.message}
+          confirmLabel={confirmAsk.confirmLabel}
+          cancelLabel={confirmAsk.cancelLabel}
+          tone={confirmAsk.tone}
+          onConfirm={() => { const run = confirmAsk.onConfirm; onCloseConfirm(); run(); }}
+          onClose={cancelConfirm}
+        />
+      )}
+
+      {promptAsk && (
+        <PromptDialog
+          title={promptAsk.title}
+          message={promptAsk.message}
+          placeholder={promptAsk.placeholder}
+          defaultValue={promptAsk.defaultValue}
+          confirmLabel={promptAsk.confirmLabel}
+          cancelLabel={promptAsk.cancelLabel}
+          icon={promptAsk.icon}
+          validate={promptAsk.validate}
+          onSubmit={(value) => { const run = promptAsk.onSubmit; onClosePrompt(); run(value); }}
+          onClose={cancelPrompt}
         />
       )}
 
@@ -341,6 +376,7 @@ export function AppDialogs(props: AppDialogsProps) {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="panel-head">
+              <Icon name="info" size={13} className="confirm-head-icon" />
               <span className="panel-title">提示</span>
               <span className="spacer" />
               <HeadButton icon="x" title="关闭" onClick={props.onCloseNotice} />

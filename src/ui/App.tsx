@@ -39,6 +39,8 @@ import {
   type GuideLine, type RecentEntry, type StudioSettings,
 } from '../core/project/settings';
 import { Viewer } from './Viewer';
+import type { ConfirmRequest } from './ConfirmDialog';
+import type { PromptRequest } from './PromptDialog';
 import {
   readonlyMenus, STAGE_BACKGROUNDS, type AiProjectState, type OpenDocument, type PendingLoad, type SampleDef,
 } from './app/appHelpers';
@@ -275,11 +277,8 @@ export function App() {
   const [showImportData, setShowImportData] = useState(false);
   const [hasAutosave, setHasAutosave] = useState<boolean>(() => typeof window !== 'undefined' && Boolean(readAutosave(window.localStorage)));
   const [showNewSymbol, setShowNewSymbol] = useState(false);
-  const [confirmAsk, setConfirmAsk] = useState<{
-    title: string;
-    message: string;
-    onConfirm: () => void;
-  } | null>(null);
+  const [confirmAsk, setConfirmAsk] = useState<ConfirmRequest | null>(null);
+  const [promptAsk, setPromptAsk] = useState<PromptRequest | null>(null);
 
   const [recents, setRecents] = useState<RecentEntry[]>(() => readRecents(window.localStorage));
   const [transformSpace, setTransformSpace] = useState<'world' | 'parent' | 'local'>('world');
@@ -550,7 +549,7 @@ export function App() {
     libraryNode, setLibraryNode, libraryHighlight, setLibraryHighlight, setLiveParams,
     setPlayer, setSelectedBone, setSelectedSlot, setHiddenSlots, setLockedBones, setLockedSlots,
     setGuides, setError, setNotice, setDecodeStats, setModelVersion, setFitToken, setHistoryState,
-    setRecents, setShowNewProject, setShowNewSymbol, setConfirmAsk, pending, projectRef,
+    setRecents, setShowNewProject, setShowNewSymbol, setConfirmAsk, setPromptAsk, pending, projectRef,
     projectNameRef, workspaceRef, history, resetTransientSelection,
     onDropImagesWhenActive: (files) => importImagesRef.current?.(files),
     closeProject, pushHistory, refresh, flash, pushEventToast,
@@ -609,7 +608,7 @@ export function App() {
     playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData, setDocuments,
     pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
-    setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice,
+    setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
     postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
   });
   importImagesRef.current = (files) => { void importAssetFiles(files, 'stage'); };
@@ -630,7 +629,7 @@ export function App() {
     setOrderDraft, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
     setHiddenBones, setHiddenSlots, setLockedSlots, setBboxMode, setTool, setFocusArea,
     setModelVersion, setVersion, requireArmatureMode, requireAnimationMode, runSlotEdit,
-    addSheetImage, pushHistory, refresh, flash, setNotice,
+    addSheetImage, pushHistory, refresh, flash, setNotice, setConfirmAsk,
   });
 
   const {
@@ -649,7 +648,7 @@ export function App() {
     setSelectedSlot, setSelectedSlots, setWeightVertex, setParentPick, setIkTargetPick,
     setRenameTarget, setStageMenu, setHiddenBones, setHiddenSlots, setLockedBones, setLockedSlots,
     setHistoryState, setModelVersion, requireArmatureMode, requireAnimationMode, runSlotEdit,
-    applyBoneTransform, pushHistory, refresh, flash, setNotice,
+    applyBoneTransform, pushHistory, refresh, flash, setNotice, setConfirmAsk,
   });
 
   const stageMenuActions = useStageMenuActions({
@@ -708,7 +707,7 @@ export function App() {
     undo, redo, copyTransform, pasteTransform, selectAllKeys, selectAllBones, changeSlotOrder,
     storeGroup, recallGroup, renameSelection, closeMeshEditor, togglePlay, seek, stepFrames,
     jumpKey, toggleKey, addTween, selectRelative, moveSelection, requireArmatureMode,
-    deleteSelectedMeshVertices, deleteTrackKeyAt, deleteSlotSelection, pushHistory, refresh, flash,
+    deleteSelectedMeshVertices, deleteTrackKeyAt, deleteSlotSelection, pushHistory, refresh, flash, setConfirmAsk,
   });
 
   const toolDef = TOOLS.find((entry) => entry.id === tool) ?? TOOLS[0];
@@ -1626,6 +1625,7 @@ export function App() {
         showNewSymbol={showNewSymbol} onCreateSymbol={createSymbol} onCloseNewSymbol={() => setShowNewSymbol(false)}
         renameTarget={renameTarget} onCommitRename={commitRename} onCloseRename={() => setRenameTarget(null)}
         confirmAsk={confirmAsk} onCloseConfirm={() => setConfirmAsk(null)}
+        promptAsk={promptAsk} onClosePrompt={() => setPromptAsk(null)}
         showNewProject={showNewProject} onCreateProject={createProject} onCloseNewProject={() => setShowNewProject(false)}
         showImportData={showImportData} onImportData={importDataCommit} onCloseImportData={() => setShowImportData(false)}
         showPlugins={showPlugins} plugins={plugins}

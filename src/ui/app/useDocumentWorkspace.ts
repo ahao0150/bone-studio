@@ -18,7 +18,9 @@ import { assertWritable, isReadonly } from '../../core/readonlyGuard';
 import { renderCover } from '../../render/coverRenderer';
 import { renderCoverAnimation, type CoverAnimation } from '../../render/coverAnimation';
 import { isImageFile } from '../fileTypes';
+import type { ConfirmRequest } from '../ConfirmDialog';
 import type { NewProjectKind } from '../NewProjectDialog';
+import { validateWorkspaceProjectName, type PromptRequest } from '../PromptDialog';
 import { loadImportPackage } from '../packageImport';
 import {
   AI_ROOT, blobToDataUrl, decodeSurfaceBones, fetchSamplePreview, rootOf,
@@ -86,7 +88,8 @@ export interface UseDocumentWorkspaceParams {
   setRecents: Dispatch<SetStateAction<RecentEntry[]>>;
   setShowNewProject: Dispatch<SetStateAction<boolean>>;
   setShowNewSymbol: Dispatch<SetStateAction<boolean>>;
-  setConfirmAsk: Dispatch<SetStateAction<{ title: string; message: string; onConfirm: () => void } | null>>;
+  setConfirmAsk: Dispatch<SetStateAction<ConfirmRequest | null>>;
+  setPromptAsk: Dispatch<SetStateAction<PromptRequest | null>>;
   pending: MutableRefObject<PendingLoad>;
   projectRef: MutableRefObject<Record<string, unknown> | null>;
   projectNameRef: MutableRefObject<string>;
@@ -155,6 +158,7 @@ export function useDocumentWorkspace({
   setShowNewProject,
   setShowNewSymbol,
   setConfirmAsk,
+  setPromptAsk,
   pending,
   projectRef,
   projectNameRef,
@@ -602,40 +606,49 @@ export function useDocumentWorkspace({
     if (!assertWritable('newFromAiProject')) return;
     const entry = aiProjects?.find((e) => e.name === name);
     if (!entry) { setNotice(`找不到 AI 工程「${name}」`); return; }
-    const input = window.prompt('新工程名称（保存到 projects/，仅英文/数字/_ . -）', `${name}-copy`);
-    const copyName = input?.trim();
-    if (!copyName) return;
-    void (async () => {
-      let payload: Awaited<ReturnType<typeof loadSamplePayload>>;
-      try {
-        payload = await loadSamplePayload(entry);
-      } catch (err) {
-        setNotice(`读取 AI 工程失败：${err instanceof Error ? err.message : String(err)}`);
-        return;
-      }
-      const skeleton = JSON.parse(JSON.stringify(payload.skeleton)) as Record<string, unknown>;
-      const imageUrl = URL.createObjectURL(payload.image);
-      const saved = await postWorkspaceSave(copyName, skeleton, payload.texture, imageUrl, false);
-      const next: PendingLoad = {
-        skeleton,
-        texture: payload.texture,
-        imageUrl,
-        projectName: copyName,
-        sampleDir: saved.ok ? copyName : undefined,
-        dirSource: saved.ok ? 'ai' : undefined,
-        workspaceName: saved.ok ? copyName : undefined,
-      };
-      pending.current = next;
-      buildPlayer(next);
-      if (!saved.ok) {
-        setNotice(`已打开临时副本，但未能保存到项目：${workspaceSaveReason(saved)}`);
-        return;
-      }
-      await refreshAiProjects();
-      setRecents(pushRecent(window.localStorage, { kind: 'workspace', name: copyName }));
-      flash(`已保存新工程「${copyName}」到项目`);
-    })();
-  }, [aiProjects, buildPlayer, flash, loadSamplePayload, pending, postWorkspaceSave, refreshAiProjects, setNotice, setRecents]);
+    const suggested = `${name}-copy`;
+    setPromptAsk({
+      title: '基于 AI 工程新建',
+      message: '新工程名称（保存到 projects/，仅英文、数字、_ . -）',
+      placeholder: suggested,
+      defaultValue: suggested,
+      confirmLabel: '创建',
+      icon: 'folder',
+      validate: validateWorkspaceProjectName,
+      onSubmit: (copyName) => {
+        void (async () => {
+          let payload: Awaited<ReturnType<typeof loadSamplePayload>>;
+          try {
+            payload = await loadSamplePayload(entry);
+          } catch (err) {
+            setNotice(`读取 AI 工程失败：${err instanceof Error ? err.message : String(err)}`);
+            return;
+          }
+          const skeleton = JSON.parse(JSON.stringify(payload.skeleton)) as Record<string, unknown>;
+          const imageUrl = URL.createObjectURL(payload.image);
+          const saved = await postWorkspaceSave(copyName, skeleton, payload.texture, imageUrl, false);
+          const next: PendingLoad = {
+            skeleton,
+            texture: payload.texture,
+            imageUrl,
+            projectName: copyName,
+            sampleDir: saved.ok ? copyName : undefined,
+            dirSource: saved.ok ? 'ai' : undefined,
+            workspaceName: saved.ok ? copyName : undefined,
+          };
+          pending.current = next;
+          buildPlayer(next);
+          if (!saved.ok) {
+            setNotice(`已打开临时副本，但未能保存到项目：${workspaceSaveReason(saved)}`);
+            return;
+          }
+          await refreshAiProjects();
+          setRecents(pushRecent(window.localStorage, { kind: 'workspace', name: copyName }));
+          flash(`已保存新工程「${copyName}」到项目`);
+        })();
+      },
+    });
+  }, [aiProjects, buildPlayer, flash, loadSamplePayload, pending, postWorkspaceSave, refreshAiProjects, setNotice, setPromptAsk, setRecents]);
 
   const deleteAiProject = useCallback((name: string) => {
     if (isReadonly()) { setNotice('只读观看模式下不能删除工程'); return; }
@@ -669,6 +682,8 @@ export function useDocumentWorkspace({
       setConfirmAsk({
         title: '删除 AI 工程',
         message: `删除工程「${name}」？磁盘上的工程目录会被永久删除，无法撤销。`,
+        confirmLabel: '删除',
+        tone: 'danger',
         onConfirm: run,
       });
       return;
@@ -892,19 +907,33 @@ export function useDocumentWorkspace({
     if (libraryNode.startsWith('arm:')) {
       const name = libraryNode.slice(4);
       if (current.doc.armatures.length <= 1) { setNotice('删除失败：工程至少要保留一个元件'); return; }
-      if (deleteConfirmation && !window.confirm(`删除元件「${name}」？它的骨骼、插槽与动画会一起消失。`)) return;
-      pushHistory();
-      if (!removeArmature(current.doc, name)) { setNotice('删除元件失败：元件不存在'); return; }
-      if (current.skeleton.armature.name === name) {
-        current.setArmature(current.doc.armatures[0].name);
-        setSelectedBone(null);
-        setSelectedSlot(null);
+      const run = () => {
+        const active = playerRef.current;
+        if (!active) return;
+        pushHistory();
+        if (!removeArmature(active.doc, name)) { setNotice('删除元件失败：元件不存在'); return; }
+        if (active.skeleton.armature.name === name) {
+          active.setArmature(active.doc.armatures[0].name);
+          setSelectedBone(null);
+          setSelectedSlot(null);
+        }
+        setLibraryNode(null);
+        setLibraryHighlight(null);
+        setModelVersion((value) => value + 1);
+        refresh();
+        flash(`已删除元件「${name}」`);
+      };
+      if (deleteConfirmation) {
+        setConfirmAsk({
+          title: '删除元件',
+          message: `删除元件「${name}」？它的骨骼、插槽与动画会一起消失。`,
+          confirmLabel: '删除',
+          tone: 'danger',
+          onConfirm: run,
+        });
+        return;
       }
-      setLibraryNode(null);
-      setLibraryHighlight(null);
-      setModelVersion((value) => value + 1);
-      refresh();
-      flash(`已删除元件「${name}」`);
+      run();
       return;
     }
     if (libraryNode.startsWith('img:')) {
@@ -914,24 +943,36 @@ export function useDocumentWorkspace({
       const atlas = current.atlas;
       if (!atlas || !textureData) { setNotice('删除失败：这个工程没有图集'); return; }
       const cited = usedRegions.has(slice);
-      if (deleteConfirmation && !window.confirm(
-        cited
-          ? `切片「${slice}」仍被显示对象引用，删除后这些引用会变成缺失。继续？`
-          : `删除切片「${slice}」？`,
-      )) return;
-      removeSubTexture(textureData, slice);
-      removeRegion(atlas, slice);
-      setLibraryNode(null);
-      if (libraryHighlight === slice) setLibraryHighlight(null);
-      setModelVersion((value) => value + 1);
-      refresh();
-      flash(`已删除切片「${slice}」${cited ? '（引用处变缺失）' : ''}`);
+      const run = () => {
+        const active = playerRef.current;
+        if (!active?.atlas || !textureData) return;
+        removeSubTexture(textureData, slice);
+        removeRegion(active.atlas, slice);
+        setLibraryNode(null);
+        if (libraryHighlight === slice) setLibraryHighlight(null);
+        setModelVersion((value) => value + 1);
+        refresh();
+        flash(`已删除切片「${slice}」${cited ? '（引用处变缺失）' : ''}`);
+      };
+      if (deleteConfirmation) {
+        setConfirmAsk({
+          title: '删除切片',
+          message: cited
+            ? `切片「${slice}」仍被显示对象引用，删除后这些引用会变成缺失。确定继续吗？`
+            : `删除切片「${slice}」？`,
+          confirmLabel: '删除',
+          tone: 'danger',
+          onConfirm: run,
+        });
+        return;
+      }
+      run();
       return;
     }
     setNotice('这个节点不能删除（元件或切片才可删）');
   }, [
     deleteConfirmation, flash, libraryHighlight, libraryNode, playerRef, pushHistory, refresh,
-    setLibraryHighlight, setLibraryNode, setModelVersion, setNotice, setSelectedBone, setSelectedSlot,
+    setConfirmAsk, setLibraryHighlight, setLibraryNode, setModelVersion, setNotice, setSelectedBone, setSelectedSlot,
     textureData, usedRegions,
   ]);
 

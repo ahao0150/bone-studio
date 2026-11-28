@@ -48,6 +48,10 @@ const PATHS: Record<string, { d: string; fill?: boolean }[]> = {
   ],
   plus: [{ d: 'M12 5v14M5 12h14' }],
   x: [{ d: 'M6 6l12 12M18 6L6 18' }],
+  alert: [
+    { d: 'M12 3.5L2.8 19.5h18.4L12 3.5z' },
+    { d: 'M12 9.5v4.5M12 16.8h.01' },
+  ],
   folder: [{ d: 'M3 6.5h6l2 2h10V20H3z' }],
   save: [{ d: 'M4 4h12l4 4v12H4zM8 4v6h8V4M8 20v-6h8v6' }],
   export: [{ d: 'M12 15.5V4M8 8l4-4 4 4M4 15.5V20h16v-4.5' }],

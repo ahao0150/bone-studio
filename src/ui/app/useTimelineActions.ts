@@ -35,6 +35,7 @@ import {
   type TrackClipboard, type TrackKeyRef,
 } from '../../core/trackKeyEdit';
 import { bindOrder, drawOrder, namesToOrder, removeZOrderKeyframe, setZOrderKeyframe, zOrderKeyed } from '../../core/zorderEdit';
+import type { ConfirmRequest } from '../ConfirmDialog';
 import type { BoneRow } from '../panels';
 
 export interface UseTimelineActionsParams {
@@ -61,7 +62,7 @@ export interface UseTimelineActionsParams {
   flash: (message: string, duration?: number) => void;
   setNotice: Dispatch<SetStateAction<string | null>>;
   setModelVersion: Dispatch<SetStateAction<number>>;
-  setConfirmAsk: Dispatch<SetStateAction<{ title: string; message: string; onConfirm: () => void } | null>>;
+  setConfirmAsk: Dispatch<SetStateAction<ConfirmRequest | null>>;
 }
 
 export function useTimelineActions(params: UseTimelineActionsParams) {
@@ -610,7 +611,13 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
       refresh();
     };
     if (deleteConfirmation) {
-      setConfirmAsk({ title: '删除动画', message: `删除动画「${name}」？`, onConfirm: run });
+      setConfirmAsk({
+        title: '删除动画',
+        message: `删除动画「${name}」？`,
+        confirmLabel: '删除',
+        tone: 'danger',
+        onConfirm: run,
+      });
       return;
     }
     run();

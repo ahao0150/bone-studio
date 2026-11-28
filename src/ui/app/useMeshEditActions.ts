@@ -16,6 +16,7 @@ import { weldAllWeights } from '../../core/snapAssemble';
 import { autoWeightMesh } from '../../core/weightsAuto';
 import { writeBoundingBox } from '../../core/bboxEdit';
 import type { ToolId } from '../chrome';
+import type { ConfirmRequest } from '../ConfirmDialog';
 import { DENSITY_THRESHOLDS, MESH_EDIT_TOOLS } from './appHelpers';
 
 export interface UseMeshEditActionsParams {
@@ -40,7 +41,7 @@ export interface UseMeshEditActionsParams {
   flash: (message: string, duration?: number) => void;
   setNotice: (message: string | null) => void;
   setModelVersion: Dispatch<SetStateAction<number>>;
-  setConfirmAsk: Dispatch<SetStateAction<{ title: string; message: string; onConfirm: () => void } | null>>;
+  setConfirmAsk: Dispatch<SetStateAction<ConfirmRequest | null>>;
 }
 
 export function useMeshEditActions(params: UseMeshEditActionsParams) {
@@ -272,18 +273,27 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     if (!region) { flash('重置网格：这个显示对象没有可用的图片区域'); return; }
     if (isDefaultRectMesh(display, region)) { flash('重置网格：已经是默认矩形'); return; }
-    if (!window.confirm('重置网格会删除当前选中图片上所有已添加的网格点，您确定要重置吗？')) return;
-    pushHistory();
-    if (!resetMeshGeometry(current.skeleton.armature, target, region)) { flash('重置网格失败（dbbin 二进制形态不支持）'); return; }
-    setSelectedMeshVertices(new Set());
-    for (const animation of current.skeleton.armature.animation ?? []) {
-      animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== target);
-    }
-    current.rebuildSkeleton();
-    setModelVersion((value) => value + 1);
-    refresh();
-    flash('已重置网格：' + target + ' → 4 个顶点 / 2 个三角形');
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setModelVersion]);
+    setConfirmAsk({
+      title: '重置网格',
+      message: '重置网格会删除当前选中图片上所有已添加的网格点，您确定要重置吗？',
+      confirmLabel: '重置',
+      tone: 'danger',
+      onConfirm: () => {
+        const active = playerRef.current;
+        if (!active) return;
+        pushHistory();
+        if (!resetMeshGeometry(active.skeleton.armature, target, region)) { flash('重置网格失败（dbbin 二进制形态不支持）'); return; }
+        setSelectedMeshVertices(new Set());
+        for (const animation of active.skeleton.armature.animation ?? []) {
+          animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== target);
+        }
+        active.rebuildSkeleton();
+        setModelVersion((value) => value + 1);
+        refresh();
+        flash('已重置网格：' + target + ' → 4 个顶点 / 2 个三角形');
+      },
+    });
+  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion]);
 
   const meshEditModeRef = useRef(meshEditMode);
   meshEditModeRef.current = meshEditMode;
@@ -305,16 +315,26 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (tool === 'meshOutline') {
       if (outlineArmedRef.current) return;
       outlineArmedRef.current = true;
-      const ok = window.confirm('重绘网格边线会删除当前选中图片上所有已添加的网格点，删除所有绑定的骨骼权重，并删除相对应的时间轴关键帧，您确定要手动重绘网格边线吗？');
-      if (!ok) { outlineArmedRef.current = false; setTool('mesh'); return; }
-      if (ffdMode) { outlineRestoreDeformRef.current = true; setFfdMode(false); }
+      setConfirmAsk({
+        title: '重绘网格边线',
+        message: '重绘网格边线会删除当前选中图片上所有已添加的网格点，删除所有绑定的骨骼权重，并删除相对应的时间轴关键帧，您确定要手动重绘网格边线吗？',
+        confirmLabel: '确定',
+        tone: 'warn',
+        onConfirm: () => {
+          if (ffdMode) { outlineRestoreDeformRef.current = true; setFfdMode(false); }
+        },
+        onCancel: () => {
+          outlineArmedRef.current = false;
+          setTool('mesh');
+        },
+      });
       return;
     }
     if (outlineArmedRef.current) {
       outlineArmedRef.current = false;
       if (outlineRestoreDeformRef.current) { outlineRestoreDeformRef.current = false; setFfdMode(true); }
     }
-  }, [tool, meshEditMode, ffdMode, setTool]);
+  }, [tool, meshEditMode, ffdMode, setConfirmAsk, setTool]);
 
   const stageHiddenSlots = useMemo(() => {
     if (!meshEditMode || ffdMode || !meshEditSlot || !player) return hiddenSlots;
@@ -369,6 +389,8 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       setConfirmAsk({
         title: '解绑骨骼',
         message: `解绑「${bone}」？它在 ${target} 上的顶点权重会被清掉，其余骨骼重新归一化。`,
+        confirmLabel: '解绑',
+        tone: 'danger',
         onConfirm: run,
       });
       return;
@@ -425,54 +447,66 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       (display.weights?.length ?? 0) > 0
       || (current.skeleton.armature.animation ?? []).some((anim) => (anim.ffd ?? []).some((t) => t.slot === target))
     );
-    if (hasWeightsOrFfd && !window.confirm(`自动生成网格边线会替换当前网格并清空已绑定的骨骼权重与 FFD 关键帧（支持 Ctrl+Z 撤销），确定继续吗？`)) return;
+    const run = async () => {
+      if (playerRef.current !== current) return;
+      const image = new Image();
+      image.src = atlasUrl;
+      try { await image.decode(); } catch { flash('自动生成边线：图集图片读不出来'); return; }
+      const canvas = document.createElement('canvas');
+      canvas.width = region.width;
+      canvas.height = region.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { flash('自动生成边线：拿不到画布上下文'); return; }
+      ctx.drawImage(image, region.x, region.y, region.width, region.height, 0, 0, region.width, region.height);
+      const rgba = ctx.getImageData(0, 0, region.width, region.height).data;
+      const alpha = new Uint8Array(region.width * region.height);
+      for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
 
-    const image = new Image();
-    image.src = atlasUrl;
-    try { await image.decode(); } catch { flash('自动生成边线：图集图片读不出来'); return; }
-    const canvas = document.createElement('canvas');
-    canvas.width = region.width;
-    canvas.height = region.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) { flash('自动生成边线：拿不到画布上下文'); return; }
-    ctx.drawImage(image, region.x, region.y, region.width, region.height, 0, 0, region.width, region.height);
-    const rgba = ctx.getImageData(0, 0, region.width, region.height).data;
-    const alpha = new Uint8Array(region.width * region.height);
-    for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
+      const points = outlineFromAlpha(alpha, region.width, region.height, DENSITY_THRESHOLDS[density - 1] ?? 0.5);
+      if (points.length < 3) { flash('自动生成边线：没有从图片里找到轮廓'); return; }
+      const built = buildMeshFromOutline(points, region, {
+        interiorDensity: meshInteriorPoints ? density : 0,
+        padding: 1.5,
+      });
+      if (built.triangles.length < 3) { flash('自动生成边线：三角化失败'); return; }
 
-    const points = outlineFromAlpha(alpha, region.width, region.height, DENSITY_THRESHOLDS[density - 1] ?? 0.5);
-    if (points.length < 3) { flash('自动生成边线：没有从图片里找到轮廓'); return; }
-    const built = buildMeshFromOutline(points, region, {
-      interiorDensity: meshInteriorPoints ? density : 0,
-      padding: 1.5,
-    });
-    if (built.triangles.length < 3) { flash('自动生成边线：三角化失败'); return; }
-
-    pushHistory();
-    display.type = 'mesh';
-    display.vertices = built.vertices;
-    display.uvs = built.uvs;
-    display.triangles = built.triangles;
-    display.edges = built.edges;
-    display.userEdges = [];
-    delete display.weights;
-    delete display.bonePose;
-    for (const animation of current.skeleton.armature.animation ?? []) {
-      animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== target);
+      pushHistory();
+      display.type = 'mesh';
+      display.vertices = built.vertices;
+      display.uvs = built.uvs;
+      display.triangles = built.triangles;
+      display.edges = built.edges;
+      display.userEdges = [];
+      delete display.weights;
+      delete display.bonePose;
+      for (const animation of current.skeleton.armature.animation ?? []) {
+        animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== target);
+      }
+      setSelectedMeshVertices(new Set());
+      current.rebuildSkeleton();
+      setModelVersion((value) => value + 1);
+      refresh();
+      if (options.openEditor) {
+        setMeshEditSlot(target);
+        setMeshEditMode(true);
+        setFfdMode(false);
+        setTool('mesh');
+      }
+      const vertCount = Math.floor(built.vertices.length / 2);
+      flash(`自动生成网格：${vertCount} 个顶点 / ${built.triangles.length / 3} 个三角形（密度 ${density}）`);
+    };
+    if (hasWeightsOrFfd) {
+      setConfirmAsk({
+        title: '自动生成网格边线',
+        message: '自动生成网格边线会替换当前网格并清空已绑定的骨骼权重与 FFD 关键帧（支持 Ctrl+Z 撤销），确定继续吗？',
+        confirmLabel: '继续',
+        tone: 'warn',
+        onConfirm: () => { void run(); },
+      });
+      return;
     }
-    setSelectedMeshVertices(new Set());
-    current.rebuildSkeleton();
-    setModelVersion((value) => value + 1);
-    refresh();
-    if (options.openEditor) {
-      setMeshEditSlot(target);
-      setMeshEditMode(true);
-      setFfdMode(false);
-      setTool('mesh');
-    }
-    const vertCount = Math.floor(built.vertices.length / 2);
-    flash(`自动生成网格：${vertCount} 个顶点 / ${built.triangles.length / 3} 个三角形（密度 ${density}）`);
-  }, [atlasUrl, flash, meshInteriorPoints, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setModelVersion, setTool]);
+    await run();
+  }, [atlasUrl, flash, meshInteriorPoints, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion, setTool]);
 
   const completeOutline = useCallback((points: Array<{ x: number; y: number }>) => {
     if (!assertWritable('completeOutline')) return;
@@ -492,42 +526,66 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     ]);
 
     if (display.type === 'boundingBox' || display.type === 3) {
-      if (!window.confirm('重绘网格边线会删除当前选中图片上所有已添加的网格点，删除所有绑定的骨骼权重，并删除相对应的时间轴关键帧，您确定要手动重绘网格边线吗？')) return;
-      pushHistory();
-      writeBoundingBox(current.skeleton.armature, selectedSlot, local.flat());
-      current.rebuildSkeleton();
-      setModelVersion((value) => value + 1);
-      refresh();
-      flash(`边界框重新画：${local.length} 个顶点`);
+      const targetSlot = selectedSlot;
+      setConfirmAsk({
+        title: '重绘边界框',
+        message: '重绘网格边线会删除当前选中图片上所有已添加的网格点，删除所有绑定的骨骼权重，并删除相对应的时间轴关键帧，您确定要手动重绘网格边线吗？',
+        confirmLabel: '确定',
+        tone: 'warn',
+        onConfirm: () => {
+          if (playerRef.current !== current) return;
+          pushHistory();
+          writeBoundingBox(current.skeleton.armature, targetSlot, local.flat());
+          current.rebuildSkeleton();
+          setModelVersion((value) => value + 1);
+          refresh();
+          flash(`边界框重新画：${local.length} 个顶点`);
+        },
+      });
       return;
     }
 
     const regionName = display.path ?? display.name;
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     if (!region) { flash('重绘网格边线：这个显示对象没有可用的图片区域'); return; }
-    if (!meshEditModeRef.current && !window.confirm('重绘网格边线会删除当前选中图片上所有已添加的网格点，删除所有绑定的骨骼权重，并删除相对应的时间轴关键帧，您确定要手动重绘网格边线吗？')) return;
 
-    const pixels: Array<[number, number]> = local.map(([lx, ly]) => [lx + region.width / 2, ly + region.height / 2]);
-    const built = buildMeshFromOutline(pixels, region);
-    if (built.triangles.length < 3) { flash('重绘网格边线：三角化失败（点太密或共线）'); return; }
+    const targetSlot = selectedSlot;
+    const commitMesh = () => {
+      if (playerRef.current !== current) return;
+      const pixels: Array<[number, number]> = local.map(([lx, ly]) => [lx + region.width / 2, ly + region.height / 2]);
+      const built = buildMeshFromOutline(pixels, region);
+      if (built.triangles.length < 3) { flash('重绘网格边线：三角化失败（点太密或共线）'); return; }
 
-    pushHistory();
-    display.type = 'mesh';
-    display.vertices = built.vertices;
-    display.uvs = built.uvs;
-    display.triangles = built.triangles;
-    display.edges = built.edges;
-    display.userEdges = [];
-    delete display.weights;
-    delete display.bonePose;
-    for (const animation of current.skeleton.armature.animation ?? []) {
-      animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== selectedSlot);
+      pushHistory();
+      display.type = 'mesh';
+      display.vertices = built.vertices;
+      display.uvs = built.uvs;
+      display.triangles = built.triangles;
+      display.edges = built.edges;
+      display.userEdges = [];
+      delete display.weights;
+      delete display.bonePose;
+      for (const animation of current.skeleton.armature.animation ?? []) {
+        animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== targetSlot);
+      }
+      current.rebuildSkeleton();
+      setModelVersion((value) => value + 1);
+      refresh();
+      flash(`重绘网格边线：${pixels.length} 个顶点 / ${built.triangles.length / 3} 个三角形`);
+    };
+
+    if (!meshEditModeRef.current) {
+      setConfirmAsk({
+        title: '重绘网格边线',
+        message: '重绘网格边线会删除当前选中图片上所有已添加的网格点，删除所有绑定的骨骼权重，并删除相对应的时间轴关键帧，您确定要手动重绘网格边线吗？',
+        confirmLabel: '确定',
+        tone: 'warn',
+        onConfirm: commitMesh,
+      });
+      return;
     }
-    current.rebuildSkeleton();
-    setModelVersion((value) => value + 1);
-    refresh();
-    flash(`重绘网格边线：${pixels.length} 个顶点 / ${built.triangles.length / 3} 个三角形`);
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setModelVersion]);
+    commitMesh();
+  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion]);
 
   const moveFfdVertex = useCallback((slot: string, vertex: number, dx: number, dy: number) => {
     if (!assertWritable('moveFfdVertex')) return;

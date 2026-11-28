@@ -1,34 +1,83 @@
 /**
- * 通用二次确认弹框（删除类操作）。
+ * 通用二次确认弹框（删除、重置、覆盖等破坏性或高风险操作）。
  *
- * 动画删除、权重骨骼解绑在执行前统一走这里：遮罩 + `.panel` 壳体 + `.chip` 按钮，
- * 按钮文案与「重新命名」窗口一致（取消 / 确定）。
- * 是否弹框由官方 `Setting.DeleteConfirmation` 决定 —— 开关关闭时调用方（`App.tsx`）
- * 直接执行，根本不会渲染这个组件。
- *
- * 这里刻意保持轻量（不入 icon、不挂键盘监听）：`verify:budget` 对入口 chunk 有
- * gzip 预算，首屏组件每多一行都会挤到别的功能。关闭方式是点「取消」或点遮罩。
+ * 统一使用 Obsidian Studio 弹窗壳体（`.dialog-backdrop` + `.panel.dialog-panel` +
+ * `.panel-head` + `.dialog-body` + `.dialog-foot`），保留 `data-confirm-*` 钩子兼容既有端到端脚本。
  */
-export interface ConfirmDialogProps {
+import { Icon } from './icons';
+
+export type ConfirmTone = 'primary' | 'danger' | 'warn';
+
+export interface ConfirmRequest {
   /** 面板标题，例如「删除动画」 */
   title: string;
   /** 正文提示，写清删的是什么、会连带什么 */
   message: string;
+  /** 确认按钮文案（默认「确定」） */
+  confirmLabel?: string;
+  /** 取消按钮文案（默认「取消」） */
+  cancelLabel?: string;
+  /** 语义色调：danger 用红色主按钮 + 垃圾桶图标，warn 用警告图标，primary 用默认强调色 */
+  tone?: ConfirmTone;
+  onConfirm: () => void;
+  onCancel?: () => void;
+}
+
+export interface ConfirmDialogProps {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: ConfirmTone;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-export function ConfirmDialog({ title, message, onConfirm, onClose }: ConfirmDialogProps) {
+export function ConfirmDialog({
+  title,
+  message,
+  confirmLabel = '确定',
+  cancelLabel = '取消',
+  tone = 'primary',
+  onConfirm,
+  onClose,
+}: ConfirmDialogProps) {
+  const iconName = tone === 'danger' ? 'trash' : tone === 'warn' ? 'alert' : 'info';
   return (
-    <div className="dialog-backdrop confirm-dialog" data-confirm-dialog="" onClick={onClose}>
-      <div className="panel dialog-panel confirm-panel" onClick={(event) => event.stopPropagation()}>
+    <div
+      className="dialog-backdrop confirm-dialog"
+      data-confirm-dialog=""
+      data-confirm-tone={tone}
+      onClick={onClose}
+    >
+      <div
+        className="panel dialog-panel confirm-panel"
+        role="alertdialog"
+        aria-modal="true"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="panel-head">
+          <Icon name={iconName} size={13} className={`confirm-head-icon ${tone}`} />
+          <span className="panel-title" data-confirm-title="">{title}</span>
+          <span className="spacer" />
+          <button type="button" className="head-btn" data-confirm-close="" title="关闭" onClick={onClose}>
+            <Icon name="x" size={13} />
+          </button>
+        </div>
         <div className="dialog-body">
-          <span className="confirm-title" data-confirm-title="">{title}</span>
-          <span className="confirm-message" data-confirm-message="">{message}</span>
+          <div className="confirm-message" data-confirm-message="">{message}</div>
         </div>
         <div className="dialog-foot">
-          <button className="btn" data-confirm-cancel="" onClick={onClose}>取消</button>
-          <button className="btn btn-primary" data-confirm-ok="" autoFocus onClick={onConfirm}>确定</button>
+          <button type="button" className="btn" data-confirm-cancel="" onClick={onClose}>{cancelLabel}</button>
+          <button
+            type="button"
+            className={tone === 'danger' ? 'btn btn-danger' : 'btn btn-primary'}
+            data-confirm-ok=""
+            autoFocus
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </button>
         </div>
       </div>
     </div>

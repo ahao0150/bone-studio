@@ -35,6 +35,17 @@ export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: R
     input.select();
   }, []);
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+
   const trimmed = name.trim();
   const empty = trimmed.length === 0;
   const unchanged = trimmed === current;
@@ -62,7 +73,7 @@ export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: R
           <span className="panel-title">重新命名</span>
           <span className="spacer" />
           <span className="muted" style={{ fontSize: 11 }}>{kind === 'slot' ? '插槽' : '骨骼'}</span>
-          <button className="head-btn" data-rename-close="" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
+          <button type="button" className="head-btn" data-rename-close="" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
         <div className="dialog-body rename-body">
           <span className="dialog-note" data-rename-hint="">请输入新的名字</span>
@@ -79,11 +90,11 @@ export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: R
               if (event.key === 'Escape') onClose();
             }}
           />
-          {conflict && <span className="rename-error" data-rename-error="">已经有同名的{kind === 'slot' ? '插槽' : '骨骼'}了！</span>}
+          {conflict && <span className="dialog-error rename-error" data-rename-error="">已经有同名的{kind === 'slot' ? '插槽' : '骨骼'}了！</span>}
         </div>
         <div className="dialog-foot">
-          <button className="btn" data-rename-cancel="" onClick={onClose}>取消</button>
-          <button className="btn btn-primary" data-rename-ok="" disabled={!canSubmit} onClick={() => onSubmit(trimmed)}>确定</button>
+          <button type="button" className="btn" data-rename-cancel="" onClick={onClose}>取消</button>
+          <button type="button" className="btn btn-primary" data-rename-ok="" disabled={!canSubmit} onClick={() => onSubmit(trimmed)}>确定</button>
         </div>
       </div>
     </div>
