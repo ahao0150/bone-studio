@@ -170,41 +170,42 @@ export function MenuBar({
 
   return (
     <div className="menubar" ref={hostRef}>
-      <span className="brand">
-        <span className="brand-mark"><Icon name="logo" size={13} /></span>
-        <span>{title}</span>
-      </span>
-      {menus.map((menu) => (
-        <div key={menu.label} className={`menu-item${open === menu.label ? ' open' : ''}`}>
-          <button
-            onClick={() => setOpen(open === menu.label ? null : menu.label)}
-            onMouseEnter={() => { if (open) setOpen(menu.label); }}
-          >
-            {t(menu.label)}
-          </button>
-          {open === menu.label && (
-            <div className="menu-pop">
-              {menu.items.map((entry, index) => entry.kind === 'sep' ? (
-                <hr key={`sep-${index}`} />
-              ) : (
-                <button
-                  key={`${entry.label ?? ''}-${index}`}
-                  className={entry.checked ? 'checked' : undefined}
-                  disabled={entry.disabled}
-                  onClick={() => { setOpen(null); entry.onSelect?.(); }}
-                >
-                  <span>{entry.checked ? '✓ ' : ''}{t(entry.label ?? '')}</span>
-                  {entry.accel && <kbd>{entry.accel}</kbd>}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      ))}
-      <div className="spacer" style={{ flex: 1 }} />
-      {showEditMode && (
-        <>
-          <div className="workbar">
+      <div className="menubar-left">
+        <span className="brand">
+          <span className="brand-mark"><Icon name="logo" size={13} /></span>
+          <span>{title}</span>
+        </span>
+        {menus.map((menu) => (
+          <div key={menu.label} className={`menu-item${open === menu.label ? ' open' : ''}`}>
+            <button
+              onClick={() => setOpen(open === menu.label ? null : menu.label)}
+              onMouseEnter={() => { if (open) setOpen(menu.label); }}
+            >
+              {t(menu.label)}
+            </button>
+            {open === menu.label && (
+              <div className="menu-pop">
+                {menu.items.map((entry, index) => entry.kind === 'sep' ? (
+                  <hr key={`sep-${index}`} />
+                ) : (
+                  <button
+                    key={`${entry.label ?? ''}-${index}`}
+                    className={entry.checked ? 'checked' : undefined}
+                    disabled={entry.disabled}
+                    onClick={() => { setOpen(null); entry.onSelect?.(); }}
+                  >
+                    <span>{entry.checked ? '✓ ' : ''}{t(entry.label ?? '')}</span>
+                    {entry.accel && <kbd>{entry.accel}</kbd>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="menubar-center">
+        {showEditMode && (
+          <div className="workbar" data-workbar="">
             {([['armature', '骨架装配'], ['animation', '动画制作']] as const)
               .filter(([id]) => allowArmatureMode || id !== 'armature')
               .map(([id, name]) => (
@@ -218,10 +219,11 @@ export function MenuBar({
               </button>
             ))}
           </div>
-          <div className="spacer" style={{ flex: 1 }} />
-        </>
-      )}
-      {right}
+        )}
+      </div>
+      <div className="menubar-right">
+        {right}
+      </div>
     </div>
   );
 }
