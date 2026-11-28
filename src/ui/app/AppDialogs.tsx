@@ -1,0 +1,302 @@
+import type { Player } from '../../core/player';
+import type { SymbolKind } from '../../core/armatureEdit';
+import type { StudioSettings } from '../../core/project/settings';
+import type { Locale } from '../../i18n';
+import type { PluginManifest } from '../../plugins/registry';
+import type { ExportRequest } from '../exportFormats';
+import { HeadButton } from '../chrome';
+import { AiMcpDialog } from '../AiMcpDialog';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { ExportDialog } from '../ExportDialog';
+import { HelpDialog, type HelpTopic } from '../HelpDialog';
+import { NewProjectDialog, type NewProjectKind } from '../NewProjectDialog';
+import { NewSymbolDialog } from '../NewSymbolDialog';
+import { PluginDialog } from '../PluginDialog';
+import { RenameDialog } from '../RenameDialog';
+import { SettingsDialog } from '../SettingsDialog';
+import { SwapImageDialog } from '../SwapImageDialog';
+import { directoryPicker, type SampleDef } from './appHelpers';
+
+export interface AppDialogsProps {
+  player: Player | null;
+  atlasUrl: string | null;
+  projectNameFallback: string;
+  symbolPicker: { slot: string; index: number } | null;
+  onCloseSymbolPicker: () => void;
+  onConvertSymbol: (picker: { slot: string; index: number }, targetArmature: string) => void;
+  pasteDialog: { parent: string; children: boolean; keyFrames: boolean } | null;
+  onChangePasteDialog: (next: { parent: string; children: boolean; keyFrames: boolean } | null) => void;
+  onConfirmPasteDialog: (dialog: { parent: string; children: boolean; keyFrames: boolean }) => void;
+  swapTarget: { slot: string; index: number } | null;
+  onPickSwapImage: (target: { slot: string; index: number }, name: string) => void;
+  onCloseSwapTarget: () => void;
+  showNewSymbol: boolean;
+  onCreateSymbol: (kind: SymbolKind, name: string) => void;
+  onCloseNewSymbol: () => void;
+  renameTarget: { kind: 'bone' | 'slot'; name: string } | null;
+  onCommitRename: (next: string) => void;
+  onCloseRename: () => void;
+  confirmAsk: { title: string; message: string; onConfirm: () => void } | null;
+  onCloseConfirm: () => void;
+  showNewProject: boolean;
+  onCreateProject: (kind: NewProjectKind) => void;
+  onCloseNewProject: () => void;
+  showPlugins: boolean;
+  plugins: PluginManifest[];
+  onInstallPluginFile: (file: File) => void;
+  onInstallPluginFromUrl: (url: string) => void;
+  onTogglePlugin: (id: string, enabled: boolean) => void;
+  onRemovePlugin: (id: string) => void;
+  onRunPlugin: (plugin: PluginManifest) => void;
+  onClosePlugins: () => void;
+  helpTopic: HelpTopic | null;
+  onHelpTopic: (topic: HelpTopic | null) => void;
+  aiLockPrompt: { sample: SampleDef; holder: string; sessionId: string } | null;
+  onCloseAiLockPrompt: () => void;
+  onNewFromAiProject: (name: string) => void;
+  onLoadSample: (sample: SampleDef) => void;
+  showAiPanel: boolean;
+  onCloseAiPanel: () => void;
+  liveSampleName: string | null;
+  readonlyMode: boolean;
+  onOpenAiProject: (name: string) => void;
+  showExport: boolean;
+  onExport: (request: ExportRequest) => Promise<boolean>;
+  onCloseExport: () => void;
+  showSettings: boolean;
+  settings: StudioSettings;
+  onChangeSettings: (patch: Partial<StudioSettings>) => void;
+  onResetSettings: () => void;
+  locale: Locale;
+  onLocaleChange: (next: Locale) => void;
+  hotkeys: Record<string, string>;
+  onHotkeyChange: (id: string, keys: string) => void;
+  onHotkeyReset: (id: string) => void;
+  onHotkeyResetAll: () => void;
+  onCloseSettings: () => void;
+  toast: string | null;
+  notice: string | null;
+  onCloseNotice: () => void;
+}
+
+export function AppDialogs(props: AppDialogsProps) {
+  const { player } = props;
+  return (
+    <>
+      {props.symbolPicker && (
+        <>
+          <div className="stage-menu-backdrop" onClick={props.onCloseSymbolPicker} />
+          <div className="paste-dialog" data-symbol-picker>
+            <h3>转换为元件</h3>
+            <div className="symbol-list">
+              {(player?.armatureNames() ?? []).filter((name) => name !== player?.skeleton.armature.name).map((name) => (
+                <button key={name} data-symbol-option={name} onClick={() => {
+                  const picker = props.symbolPicker;
+                  props.onCloseSymbolPicker();
+                  if (picker) props.onConvertSymbol(picker, name);
+                }}>{name}</button>
+              ))}
+            </div>
+            <div className="row">
+              <button data-symbol-action="cancel" onClick={props.onCloseSymbolPicker}>取消</button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {props.pasteDialog && (
+        <>
+          <div className="stage-menu-backdrop" onClick={() => props.onChangePasteDialog(null)} />
+          <div className="paste-dialog" data-paste-dialog>
+            <h3>选择粘贴内容</h3>
+            <label>
+              <input type="checkbox" data-paste-option="children" checked={props.pasteDialog.children}
+                onChange={(event) => props.pasteDialog && props.onChangePasteDialog({ ...props.pasteDialog, children: event.target.checked })} />
+              子骨骼
+            </label>
+            <label>
+              <input type="checkbox" data-paste-option="keyFrames" checked={props.pasteDialog.keyFrames}
+                onChange={(event) => props.pasteDialog && props.onChangePasteDialog({ ...props.pasteDialog, keyFrames: event.target.checked })} />
+              动画关键帧
+            </label>
+            <div className="row">
+              <button data-paste-action="cancel" onClick={() => props.onChangePasteDialog(null)}>取消</button>
+              <button data-paste-action="ok" onClick={() => {
+                if (props.pasteDialog) props.onConfirmPasteDialog(props.pasteDialog);
+              }}>确定</button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {props.swapTarget && player?.atlas && (
+        <SwapImageDialog
+          regions={player.atlas.regions.map((region) => region.name)}
+          current={(() => {
+            const skinSlot = player.skeleton.currentSkin()?.slot.find((entry) => entry.name === props.swapTarget?.slot);
+            const display = props.swapTarget ? skinSlot?.display?.[props.swapTarget.index] : undefined;
+            return display ? (display.path ?? display.name ?? null) : null;
+          })()}
+          onPick={(name) => {
+            if (props.swapTarget) props.onPickSwapImage(props.swapTarget, name);
+          }}
+          onClose={props.onCloseSwapTarget}
+        />
+      )}
+
+      {props.showNewSymbol && (
+        <NewSymbolDialog
+          existing={player?.armatureNames() ?? []}
+          onCreate={props.onCreateSymbol}
+          onClose={props.onCloseNewSymbol}
+        />
+      )}
+
+      {props.renameTarget && player && (
+        <RenameDialog
+          kind={props.renameTarget.kind}
+          current={props.renameTarget.name}
+          taken={props.renameTarget.kind === 'bone'
+            ? (player.skeleton.armature.bone ?? []).map((entry) => entry.name)
+            : (player.skeleton.armature.slot ?? []).map((entry) => entry.name)}
+          onSubmit={props.onCommitRename}
+          onClose={props.onCloseRename}
+        />
+      )}
+
+      {props.confirmAsk && (
+        <ConfirmDialog
+          title={props.confirmAsk.title}
+          message={props.confirmAsk.message}
+          onConfirm={() => { const run = props.confirmAsk!.onConfirm; props.onCloseConfirm(); run(); }}
+          onClose={props.onCloseConfirm}
+        />
+      )}
+
+      {props.showNewProject && (
+        <NewProjectDialog onPick={props.onCreateProject} onClose={props.onCloseNewProject} />
+      )}
+
+      {props.showPlugins && (
+        <PluginDialog
+          plugins={props.plugins}
+          onInstallFile={props.onInstallPluginFile}
+          onInstallUrl={props.onInstallPluginFromUrl}
+          onToggle={props.onTogglePlugin}
+          onRemove={props.onRemovePlugin}
+          onRun={props.onRunPlugin}
+          onClose={props.onClosePlugins}
+        />
+      )}
+
+      {props.helpTopic && (
+        <HelpDialog topic={props.helpTopic} onTopic={props.onHelpTopic} onClose={() => props.onHelpTopic(null)} />
+      )}
+
+      {props.aiLockPrompt && (
+        <div className="confirm-dialog" data-ai-lock-prompt="" onClick={props.onCloseAiLockPrompt}>
+          <div className="panel ailock-panel" role="dialog" aria-labelledby="ailock-title" onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => { if (event.key === 'Escape') props.onCloseAiLockPrompt(); }}>
+            <div className="ailock-head">
+              <span className="ailock-icon" aria-hidden="true">🔒</span>
+              <div className="ailock-headtext">
+                <span id="ailock-title" className="ailock-title">工程正被 agent 编辑</span>
+                <span className="ailock-sub">为避免和 agent 的写入冲突，请选择打开方式</span>
+              </div>
+            </div>
+            <div className="ailock-info confirm-message">
+              <div className="ailock-kv"><span className="ailock-k">工程</span><span className="ailock-v" title={props.aiLockPrompt.sample.name}>{props.aiLockPrompt.sample.name}</span></div>
+              <div className="ailock-kv"><span className="ailock-k">持锁 agent</span><span className="ailock-v" title={props.aiLockPrompt.holder}><span className="ailock-dot" />{props.aiLockPrompt.holder}</span></div>
+            </div>
+            <div className="ailock-actions">
+              <button className="ailock-opt primary" data-ai-lock-watch="" autoFocus onClick={() => {
+                const { sample: entry, sessionId } = props.aiLockPrompt!;
+                props.onCloseAiLockPrompt();
+                window.open(`/?aiproject=${encodeURIComponent(entry.name)}&live=1&readonly=1&agent=${encodeURIComponent(sessionId)}`, '_blank');
+              }}>
+                <span className="ailock-opt-icon">👁</span>
+                <span className="ailock-opt-text"><span className="ailock-opt-label">只读观看（新标签页）</span><span className="ailock-opt-desc">实时看 agent 的编辑，不会影响它（推荐）</span></span>
+              </button>
+              <button className="ailock-opt" data-ai-lock-new="" onClick={() => {
+                const name = props.aiLockPrompt!.sample.name;
+                props.onCloseAiLockPrompt();
+                props.onNewFromAiProject(name);
+              }}>
+                <span className="ailock-opt-icon">＋</span>
+                <span className="ailock-opt-text"><span className="ailock-opt-label">基于它新建</span><span className="ailock-opt-desc">复制当前已保存的版本，保存为 projects/ 里的独立新工程</span></span>
+              </button>
+              <button className="ailock-opt warn" data-ai-lock-open="" onClick={() => {
+                const entry = props.aiLockPrompt!.sample;
+                props.onCloseAiLockPrompt();
+                props.onLoadSample(entry);
+              }}>
+                <span className="ailock-opt-icon">⚠</span>
+                <span className="ailock-opt-text"><span className="ailock-opt-label">仍然打开编辑</span><span className="ailock-opt-desc">只是本地副本，不写回工作区，可能很快与 agent 不一致</span></span>
+              </button>
+            </div>
+            <div className="ailock-foot">
+              <button className="ailock-cancel" data-ai-lock-cancel="" onClick={props.onCloseAiLockPrompt}>取消</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {props.showAiPanel && (
+        <AiMcpDialog
+          onClose={props.onCloseAiPanel}
+          sampleName={props.liveSampleName}
+          onOpenProject={props.readonlyMode ? undefined : (name) => { props.onCloseAiPanel(); props.onOpenAiProject(name); }}
+        />
+      )}
+
+      {props.showExport && player && (
+        <ExportDialog
+          armatureName={player.skeleton.armature.name || 'armature'}
+          projectName={props.projectNameFallback || player.doc.name || player.skeleton.armature.name || 'project'}
+          atlasUrl={props.atlasUrl}
+          canPickDirectory={directoryPicker() !== null}
+          onExport={props.onExport}
+          onClose={props.onCloseExport}
+        />
+      )}
+
+      {props.showSettings && (
+        <SettingsDialog
+          settings={props.settings}
+          onChange={props.onChangeSettings}
+          onReset={props.onResetSettings}
+          locale={props.locale}
+          onLocaleChange={props.onLocaleChange}
+          hotkeys={props.hotkeys}
+          onHotkeyChange={props.onHotkeyChange}
+          onHotkeyReset={props.onHotkeyReset}
+          onHotkeyResetAll={props.onHotkeyResetAll}
+          onClose={props.onCloseSettings}
+        />
+      )}
+
+      {props.toast && (
+        <div className="toast" data-toast={props.toast} role="status">{props.toast}</div>
+      )}
+
+      {props.notice && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'grid', placeItems: 'center', zIndex: 60 }}
+          onClick={props.onCloseNotice}
+        >
+          <div
+            style={{ width: 460, background: 'var(--bg-panel)', border: '1px solid var(--line-strong)', borderRadius: 4, boxShadow: '0 22px 60px rgba(0,0,0,.6)' }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="panel-head">
+              <span className="panel-title">提示</span>
+              <span className="spacer" />
+              <HeadButton icon="x" title="关闭" onClick={props.onCloseNotice} />
+            </div>
+            <div data-notice="" style={{ padding: 14, lineHeight: 1.8, whiteSpace: 'pre-wrap', color: 'var(--text-dim)' }}>{props.notice}</div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

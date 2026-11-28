@@ -1,0 +1,964 @@
+import { useCallback, useEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { Player } from '../../core/player';
+import type { DbTextureAtlasData } from '../../core/types';
+import { describeAutosaveAge, readAutosave } from '../../core/project/autosave';
+import { coverKey, writeCover } from '../../core/project/covers';
+import { pushRecent, type GuideLine, type RecentEntry } from '../../core/project/settings';
+import { parseDbproj, unwrapProjectSkeleton } from '../../core/project/dbproj';
+import { emptySheetSkeleton, emptySkeleton } from '../../core/project/newProject';
+import { closeOne, closeOthers, nextActiveAfterClose } from '../../core/documents';
+import { classifyJsonFile } from '../../core/import/spineDetect';
+import { decodeDbbin } from '../../core/parse/dbbinDecode';
+import { parseTextureAtlas } from '../../core/parse/texture';
+import { serializeSkeletonData } from '../../core/parse/ske';
+import { snapshotArmature } from '../../core/editing';
+import { addArmature, removeArmature, type SymbolKind } from '../../core/armatureEdit';
+import { removeRegion, removeSubTexture } from '../../core/textureEdit';
+import { slotDisplayUsage } from '../../core/library';
+import { isSheetArmature } from '../../core/sheetEdit';
+import { assertWritable, isReadonly } from '../../core/readonlyGuard';
+import { renderCover } from '../../render/coverRenderer';
+import { renderCoverAnimation, type CoverAnimation } from '../../render/coverAnimation';
+import type { NewProjectKind } from '../NewProjectDialog';
+import {
+  AI_ROOT, blobToDataUrl, decodeSurfaceBones, fetchSamplePreview, rootOf,
+  uniqueProjectName, workspaceSaveReason,
+  type AiProjectState, type OpenDocument, type PendingLoad, type SampleDef, type WorkspaceSaveResult,
+} from './appHelpers';
+import type { LiveParamsState } from './useLiveWatch';
+
+export interface UseDocumentWorkspaceParams {
+  player: Player | null;
+  playerRef: MutableRefObject<Player | null>;
+  documents: OpenDocument[];
+  setDocuments: Dispatch<SetStateAction<OpenDocument[]>>;
+  activeDocId: string | null;
+  setActiveDocId: Dispatch<SetStateAction<string | null>>;
+  setWelcomeActive: Dispatch<SetStateAction<boolean>>;
+  docSeq: MutableRefObject<number>;
+  atlasUrl: string | null;
+  setAtlasUrl: Dispatch<SetStateAction<string | null>>;
+  textureData: DbTextureAtlasData | null;
+  setTextureData: Dispatch<SetStateAction<DbTextureAtlasData | null>>;
+  samples: SampleDef[];
+  setSamples: Dispatch<SetStateAction<SampleDef[]>>;
+  samplesReady: boolean;
+  setSamplesReady: Dispatch<SetStateAction<boolean>>;
+  aiProjects: SampleDef[] | null;
+  setAiProjects: Dispatch<SetStateAction<SampleDef[] | null>>;
+  aiState: Record<string, AiProjectState>;
+  setAiState: Dispatch<SetStateAction<Record<string, AiProjectState>>>;
+  setAiLockPrompt: Dispatch<SetStateAction<{ sample: SampleDef; holder: string; sessionId: string } | null>>;
+  covers: Record<string, string>;
+  setCovers: Dispatch<SetStateAction<Record<string, string>>>;
+  coverTargetRef: MutableRefObject<string | null>;
+  speed: number;
+  editModeRef: MutableRefObject<'armature' | 'animation'>;
+  changeEditMode: (mode: 'armature' | 'animation') => void;
+  modelVersion: number;
+  deleteConfirmation: boolean;
+  libraryNode: string | null;
+  setLibraryNode: Dispatch<SetStateAction<string | null>>;
+  libraryHighlight: string | null;
+  setLibraryHighlight: Dispatch<SetStateAction<string | null>>;
+  setLiveParams: Dispatch<SetStateAction<LiveParamsState>>;
+  setPlayer: Dispatch<SetStateAction<Player | null>>;
+  setSelectedBone: Dispatch<SetStateAction<string | null>>;
+  setSelectedSlot: Dispatch<SetStateAction<string | null>>;
+  setHiddenSlots: Dispatch<SetStateAction<Set<string>>>;
+  setLockedBones: Dispatch<SetStateAction<Set<string>>>;
+  setLockedSlots: Dispatch<SetStateAction<Set<string>>>;
+  setGuides: Dispatch<SetStateAction<GuideLine[]>>;
+  setError: Dispatch<SetStateAction<string | null>>;
+  setNotice: Dispatch<SetStateAction<string | null>>;
+  setDecodeStats: Dispatch<SetStateAction<{ surfaces: number; pending: string[] } | null>>;
+  setModelVersion: Dispatch<SetStateAction<number>>;
+  setFitToken: Dispatch<SetStateAction<number>>;
+  setHistoryState: Dispatch<SetStateAction<{ canUndo: boolean; canRedo: boolean }>>;
+  setRecents: Dispatch<SetStateAction<RecentEntry[]>>;
+  setShowNewProject: Dispatch<SetStateAction<boolean>>;
+  setShowNewSymbol: Dispatch<SetStateAction<boolean>>;
+  setConfirmAsk: Dispatch<SetStateAction<{ title: string; message: string; onConfirm: () => void } | null>>;
+  pending: MutableRefObject<PendingLoad>;
+  projectRef: MutableRefObject<Record<string, unknown> | null>;
+  projectNameRef: MutableRefObject<string>;
+  workspaceRef: MutableRefObject<string>;
+  history: MutableRefObject<{ stack: string[]; index: number }>;
+  closeProject: () => void;
+  pushHistory: (snapshotOverride?: string | null) => void;
+  refresh: () => void;
+  flash: (message: string, duration?: number) => void;
+  pushEventToast: (text: string) => void;
+}
+
+export function useDocumentWorkspace({
+  player,
+  playerRef,
+  documents,
+  setDocuments,
+  activeDocId,
+  setActiveDocId,
+  setWelcomeActive,
+  docSeq,
+  atlasUrl,
+  setAtlasUrl,
+  textureData,
+  setTextureData,
+  samples,
+  setSamples,
+  samplesReady,
+  setSamplesReady,
+  aiProjects,
+  setAiProjects,
+  aiState,
+  setAiState,
+  setAiLockPrompt,
+  covers,
+  setCovers,
+  coverTargetRef,
+  speed,
+  editModeRef,
+  changeEditMode,
+  modelVersion,
+  deleteConfirmation,
+  libraryNode,
+  setLibraryNode,
+  libraryHighlight,
+  setLibraryHighlight,
+  setLiveParams,
+  setPlayer,
+  setSelectedBone,
+  setSelectedSlot,
+  setHiddenSlots,
+  setLockedBones,
+  setLockedSlots,
+  setGuides,
+  setError,
+  setNotice,
+  setDecodeStats,
+  setModelVersion,
+  setFitToken,
+  setHistoryState,
+  setRecents,
+  setShowNewProject,
+  setShowNewSymbol,
+  setConfirmAsk,
+  pending,
+  projectRef,
+  projectNameRef,
+  workspaceRef,
+  history,
+  closeProject,
+  pushHistory,
+  refresh,
+  flash,
+  pushEventToast,
+}: UseDocumentWorkspaceParams) {
+
+  const activateDocument = useCallback((id: string) => {
+    setWelcomeActive(false);
+    if (id === activeDocId) return;
+    const doc = documents.find((entry) => entry.id === id);
+    if (!doc) return;
+    setDocuments((prev) => prev.map((entry) => (entry.id === activeDocId ? { ...entry, history: history.current } : entry)));
+    history.current = doc.history;
+    setHistoryState({ canUndo: doc.history.stack.length > 1, canRedo: false });
+    playerRef.current = doc.player;
+    projectRef.current = doc.project ?? null;
+    projectNameRef.current = doc.projectName ?? '';
+    workspaceRef.current = doc.workspaceName ?? '';
+    setPlayer(doc.player);
+    setActiveDocId(doc.id);
+    setAtlasUrl(doc.atlasUrl);
+    setTextureData(doc.texture);
+    setSelectedBone(null);
+    setSelectedSlot(null);
+    setModelVersion((value) => value + 1);
+    setFitToken((value) => value + 1);
+    refresh();
+  }, [
+    activeDocId, documents, history, playerRef, projectNameRef, projectRef, refresh,
+    setActiveDocId, setAtlasUrl, setDocuments, setFitToken, setHistoryState, setModelVersion,
+    setPlayer, setSelectedBone, setSelectedSlot, setTextureData, setWelcomeActive, workspaceRef,
+  ]);
+
+  const closeDocumentById = useCallback((id: string) => {
+    const remaining = closeOne(documents, id);
+    if (id !== activeDocId) {
+      setDocuments(remaining);
+      return;
+    }
+    if (remaining.length === 0) {
+      closeProject();
+      return;
+    }
+    const nextId = nextActiveAfterClose(documents, id);
+    const target = remaining.find((entry) => entry.id === nextId) ?? remaining[0];
+    history.current = target.history;
+    setHistoryState({ canUndo: target.history.stack.length > 1, canRedo: false });
+    playerRef.current = target.player;
+    setPlayer(target.player);
+    setActiveDocId(target.id);
+    setAtlasUrl(target.atlasUrl);
+    setTextureData(target.texture);
+    setSelectedBone(null);
+    setSelectedSlot(null);
+    setDocuments(remaining);
+    setModelVersion((value) => value + 1);
+    setFitToken((value) => value + 1);
+    refresh();
+  }, [
+    activeDocId, closeProject, documents, history, playerRef, refresh, setActiveDocId, setAtlasUrl,
+    setDocuments, setFitToken, setHistoryState, setModelVersion, setPlayer, setSelectedBone,
+    setSelectedSlot, setTextureData,
+  ]);
+
+  const closeOtherDocuments = useCallback((id: string) => {
+    if (id !== activeDocId) activateDocument(id);
+    setDocuments((prev) => closeOthers(prev, id));
+    flash('已关闭其他文档');
+  }, [activateDocument, activeDocId, flash, setDocuments]);
+
+  const revealDocumentFolder = useCallback((id: string) => {
+    const doc = documents.find((entry) => entry.id === id);
+    if (!doc) return;
+    const source = doc.dirSource === 'ai' ? 'ai' : 'samples';
+    if (!doc.sampleDir && source !== 'ai') {
+      flash('这份文档没有磁盘目录。从本机文件打开时，浏览器不提供路径');
+      return;
+    }
+    void fetch('/api/reveal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source, dir: doc.sampleDir ?? '' }),
+    }).then((response) => {
+      if (response.ok) return;
+      flash(response.status === 404 ? '找不到项目所在文件夹' : '打不开项目所在文件夹');
+    }).catch(() => flash('打不开项目所在文件夹'));
+  }, [documents, flash]);
+
+  const closeAllDocuments = useCallback(() => {
+    closeProject();
+  }, [closeProject]);
+
+  const refreshAiProjects = useCallback(async () => {
+    try {
+      const response = await fetch(`${AI_ROOT}/manifest.json`, { cache: 'no-store' });
+      const data = (response.ok ? await response.json() : { samples: [] }) as { samples?: SampleDef[] };
+      setAiProjects((data.samples ?? []).map((entry) => ({ ...entry, root: AI_ROOT })));
+    } catch {
+      setAiProjects([]);
+    }
+  }, [setAiProjects]);
+
+  useEffect(() => {
+    fetch('/dbsamples/manifest.json')
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`manifest ${response.status}`))))
+      .then((data) => setSamples(data.samples ?? []))
+      .catch(() => setSamples([]))
+      .finally(() => setSamplesReady(true));
+    void refreshAiProjects();
+  }, [refreshAiProjects, setSamples, setSamplesReady]);
+
+  const revokeAtlas = useCallback(() => {
+    setAtlasUrl((current) => {
+      if (current?.startsWith('blob:')) URL.revokeObjectURL(current);
+      return null;
+    });
+  }, [setAtlasUrl]);
+
+  const buildPlayer = useCallback((next: PendingLoad) => {
+    if (!next.skeleton) return;
+    try {
+      const instance = new Player(next.skeleton, next.texture ?? null, {
+        onAction: (action) => {
+          const item = action as { name?: string; gotoAndPlay?: string };
+          const label = item.name ?? item.gotoAndPlay ?? 'action';
+          pushEventToast((item.gotoAndPlay ? '⚡ 跳转：' : '⚡ 事件：') + label);
+        },
+      });
+      instance.speed = speed;
+      instance.playing = false;
+      instance.setupPose = true;
+      instance.position = 0;
+      instance.applyPose();
+      changeEditMode('armature');
+      setPlayer(instance);
+      setAtlasUrl(next.imageUrl ?? null);
+      setTextureData(next.texture ?? null);
+      setSelectedBone(null);
+      setSelectedSlot(null);
+      setHiddenSlots(new Set());
+      setLockedBones(new Set());
+      setLockedSlots(new Set());
+      setError(null);
+      projectRef.current = next.project ?? null;
+      projectNameRef.current = next.projectName ?? '';
+      workspaceRef.current = next.workspaceName ?? '';
+      if (next.workspaceName) coverTargetRef.current = coverKey('workspace', next.workspaceName);
+      const baseline = snapshotArmature(instance);
+      history.current = baseline ? { stack: [baseline], index: 0 } : { stack: [], index: -1 };
+      setHistoryState({ canUndo: false, canRedo: false });
+      const docId = `doc-${++docSeq.current}`;
+      setDocuments((prev) => [
+        ...prev,
+        {
+          id: docId,
+          name: next.projectName || instance.doc.name || `未命名文档 ${docSeq.current}`,
+          player: instance,
+          atlasUrl: next.imageUrl ?? null,
+          texture: next.texture ?? null,
+          history: history.current,
+          sampleDir: next.sampleDir,
+          dirSource: next.dirSource,
+          project: next.project,
+          projectName: next.projectName,
+          workspaceName: next.workspaceName,
+        },
+      ]);
+      setActiveDocId(docId);
+      setWelcomeActive(false);
+      setFitToken((value) => value + 1);
+      refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [
+    changeEditMode, coverTargetRef, docSeq, history, projectNameRef, projectRef, pushEventToast,
+    refresh, setActiveDocId, setAtlasUrl, setDocuments, setError, setFitToken, setHiddenSlots,
+    setHistoryState, setLockedBones, setLockedSlots, setPlayer, setSelectedBone, setSelectedSlot,
+    setTextureData, setWelcomeActive, speed, workspaceRef,
+  ]);
+
+  const restoreAutosave = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const record = readAutosave(window.localStorage);
+    if (!record) {
+      setNotice('没有可恢复的自动保存');
+      return;
+    }
+    setNotice('恢复自动保存（' + describeAutosaveAge(record) + '）');
+    buildPlayer({ skeleton: record.doc });
+  }, [buildPlayer, setNotice]);
+
+  const publishDecode = useCallback((decoded: ReturnType<typeof decodeDbbin>) => {
+    setDecodeStats({ surfaces: decoded.stats.surfaces, pending: decoded.stats.pending });
+    if (import.meta.env.DEV) {
+      (window as unknown as Record<string, unknown>).__boneStudioDecode = {
+        surfaces: decoded.stats.surfaces,
+        pending: decoded.stats.pending,
+        surfaceBones: decodeSurfaceBones(decoded.json),
+      };
+    }
+    return decoded.json;
+  }, [setDecodeStats]);
+
+  const postWorkspaceSave = useCallback(async (
+    name: string,
+    skeleton: unknown,
+    texture: DbTextureAtlasData | null,
+    imageUrl: string | null,
+    overwrite: boolean,
+  ): Promise<WorkspaceSaveResult> => {
+    const image = imageUrl ? await blobToDataUrl(imageUrl) : null;
+    let response: Response;
+    try {
+      response = await fetch('/api/projects/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, skeleton, texture: texture ?? undefined, image: image ?? undefined, overwrite }),
+      });
+    } catch {
+      return { ok: false, reason: 'unavailable' };
+    }
+    if (response.status === 404) return { ok: false, reason: 'unavailable' };
+    if (response.ok) return { ok: true, name };
+    const detail = await response.json().catch(() => null) as { error?: string; holder?: { displayName?: string } } | null;
+    if (response.status === 409) {
+      return detail?.error === 'exists'
+        ? { ok: false, reason: 'exists' }
+        : { ok: false, reason: 'locked', detail: detail?.holder?.displayName ?? 'agent' };
+    }
+    if (response.status === 400) return { ok: false, reason: 'invalid' };
+    return { ok: false, reason: 'error', detail: detail?.error ?? `HTTP ${response.status}` };
+  }, []);
+
+  const noticeSaveFailure = useCallback((result: Extract<WorkspaceSaveResult, { ok: false }>) => {
+    if (result.reason === 'exists') setNotice('同名工程已存在，换一个名字再保存');
+    else if (result.reason === 'locked') setNotice(`工程正被 ${result.detail ?? 'agent'} 编辑，等它结束再保存`);
+    else if (result.reason === 'invalid') setNotice('工程名只能用英文、数字、下划线、点或连字符');
+    else if (result.reason === 'unavailable') setNotice('保存到项目需要本地 dev server（npm run dev）；可用「项目另存为…」下载 .dbproj');
+    else setNotice(`保存到项目失败：${result.detail ?? '未知错误'}`);
+  }, [setNotice]);
+
+  const loadSamplePayload = useCallback(async (sample: SampleDef) => {
+    const binary = sample.skeleton.toLowerCase().endsWith('.dbbin');
+    const [skeleton, texture, image] = await Promise.all([
+      binary
+        ? fetch(`${rootOf(sample)}/${sample.skeleton}`, { cache: 'no-store' })
+          .then((response) => response.arrayBuffer())
+          .then((buffer) => publishDecode(decodeDbbin(buffer)))
+        : fetch(`${rootOf(sample)}/${sample.skeleton}`).then((response) => response.json()),
+      fetch(`${rootOf(sample)}/${sample.texture}`).then((response) => response.json()),
+      fetch(`${rootOf(sample)}/${sample.image}`).then((response) => response.blob()),
+    ]);
+    return { skeleton, texture: texture as DbTextureAtlasData, image };
+  }, [publishDecode]);
+
+  const loadSample = useCallback(async (sample: SampleDef) => {
+    try {
+      const { skeleton, texture, image } = await loadSamplePayload(sample);
+      if (!sample.root && !isReadonly()) setRecents(pushRecent(window.localStorage, { kind: 'sample', name: sample.name }));
+      revokeAtlas();
+      const url = URL.createObjectURL(image);
+      const sampleDir = sample.skeleton.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
+      const dirSource: 'samples' | 'ai' = sample.root === AI_ROOT ? 'ai' : 'samples';
+      coverTargetRef.current = coverKey(dirSource === 'ai' ? 'workspace' : 'sample', sample.name);
+      const next: PendingLoad = {
+        skeleton,
+        texture,
+        imageUrl: url,
+        sampleDir,
+        dirSource,
+        workspaceName: dirSource === 'ai' ? sample.name : undefined,
+      };
+      pending.current = next;
+      buildPlayer(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [buildPlayer, coverTargetRef, loadSamplePayload, pending, revokeAtlas, setError, setRecents]);
+
+  const onOpenFiles = useCallback(async (files: FileList | null) => {
+    if (!assertWritable('onOpenFiles')) return;
+    if (!files) return;
+    const next: PendingLoad = { ...pending.current, sampleDir: undefined, dirSource: undefined, workspaceName: undefined };
+    const list = Array.from(files);
+    let dbJson: unknown = null;
+    let textureJson: DbTextureAtlasData | null = null;
+    let spineFile: File | null = null;
+    const images: File[] = [];
+    let openedDirect = false;
+
+    for (const file of list) {
+      if (/.(png|jpg|jpeg|webp)$/i.test(file.name)) { images.push(file); continue; }
+      if (/.(atlas|dbbin|dbproj|json)$/i.test(file.name) === false) continue;
+      if (/.atlas$/i.test(file.name)) continue;
+      if (/.dbbin$/i.test(file.name)) {
+        next.skeleton = publishDecode(decodeDbbin(await file.arrayBuffer()));
+        openedDirect = true;
+        continue;
+      }
+      if (/.dbproj$/i.test(file.name)) {
+        try {
+          const result = parseDbproj(new Uint8Array(await file.arrayBuffer()));
+          const project = result.data as Record<string, unknown> | undefined;
+          const skeleton = project ? unwrapProjectSkeleton(project) : null;
+          if (!project || !skeleton) {
+            setError(`${file.name}: 工程里没有可用的骨架（dragonBones.armature 缺失）`);
+            continue;
+          }
+          next.skeleton = skeleton;
+          next.project = project;
+          next.projectName = file.name.replace(/.dbproj$/i, '');
+          openedDirect = true;
+          if (result.format === 'amf3' && result.complete === false) {
+            setNotice('警告：这个 AMF3 工程只解出一部分，请另存为新工程');
+          }
+        } catch (err) {
+          setError(`${file.name}: .dbproj 解析失败（${err instanceof Error ? err.message : String(err)}）`);
+        }
+        continue;
+      }
+      const text = await file.text();
+      try {
+        const json = JSON.parse(text);
+        const kind = classifyJsonFile(json);
+        if (kind === 'dragonbones') dbJson = json;
+        else if (kind === 'texture') textureJson = json as DbTextureAtlasData;
+        else if (kind === 'spine') spineFile = file;
+      } catch {
+        setError(`${file.name}: JSON 解析失败`);
+      }
+    }
+
+    if (!openedDirect && dbJson) {
+      next.skeleton = dbJson;
+      if (textureJson) next.texture = textureJson;
+      if (images.length) {
+        if (next.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(next.imageUrl);
+        next.imageUrl = URL.createObjectURL(images[images.length - 1]);
+      }
+    } else if (!openedDirect && spineFile) {
+      setNotice(`正在导入 Spine 工程 ${spineFile.name}…`);
+      try {
+        const { importSpineFiles } = await import('../spineFileImport');
+        const result = await importSpineFiles(spineFile, list, {
+          name: spineFile.name.replace(/.json$/i, ''),
+          onProgress: (done, total) => setNotice(`正在烘焙 Spine 动画 ${done}/${total}…`),
+        });
+        if (next.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(next.imageUrl);
+        next.skeleton = result.skeleton;
+        next.texture = result.texture;
+        next.imageUrl = result.imageUrl;
+        next.projectName = result.name;
+        next.source = 'spine';
+        setNotice(result.warnings.length
+          ? `已导入 ${result.name}（${result.warnings.join('；')}）`
+          : `已导入 Spine 工程 ${result.name}：${result.regions} 个切片 / ${result.animations} 条动画`);
+        if (import.meta.env.DEV) {
+          (window as unknown as Record<string, unknown>).__boneStudioLastOpen = {
+            kind: 'spine',
+            name: result.name,
+            bones: result.skeleton.armature?.[0]?.bone?.length ?? 0,
+            animations: result.animations,
+            frames: result.frames,
+            regions: result.regions,
+            warnings: result.warnings,
+          };
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(`${spineFile.name}: Spine 导入失败（${message}）`);
+        setNotice(`Spine 导入失败：${message}`);
+        return;
+      }
+    } else if (!openedDirect && images.length) {
+      if (next.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(next.imageUrl);
+      next.imageUrl = URL.createObjectURL(images[images.length - 1]);
+    }
+
+    pending.current = next;
+    const skeletonFile = list.find((file) => /.(dbproj|dbbin|json)$/i.test(file.name) && !/_tex.json$/i.test(file.name));
+    const recentName = next.projectName || skeletonFile?.name.replace(/(_ske)?.(json|dbbin|dbproj)$/i, '');
+    if (next.skeleton && recentName) {
+      setRecents(pushRecent(window.localStorage, { kind: 'file', name: recentName }));
+      coverTargetRef.current = coverKey('file', recentName);
+    }
+    buildPlayer(next);
+  }, [buildPlayer, coverTargetRef, pending, publishDecode, setError, setNotice, setRecents]);
+
+  const deepLinkDone = useRef(false);
+  useEffect(() => {
+    if (deepLinkDone.current || playerRef.current || !samplesReady || aiProjects === null) return;
+    deepLinkDone.current = true;
+    const q = new URLSearchParams(window.location.search);
+    const ai = q.get('aiproject');
+    if (ai) {
+      const entry = aiProjects.find((e) => e.name === ai);
+      if (entry) void loadSample(entry);
+      else setNotice(`找不到 AI 工程「${ai}」`);
+      return;
+    }
+    const wanted = q.get('sample');
+    if (!wanted) return;
+    const needle = wanted.toLowerCase();
+    const sample = wanted === 'first'
+      ? samples[0]
+      : samples.find((entry) => entry.name.toLowerCase() === needle)
+        ?? samples.find((entry) => entry.name.toLowerCase().includes(needle));
+    if (sample) { void loadSample(sample); return; }
+    const legacy = aiProjects.find((e) => e.name === wanted);
+    if (legacy) {
+      q.delete('sample');
+      q.set('aiproject', legacy.name);
+      window.history.replaceState(null, '', `${window.location.pathname}?${q}`);
+      setLiveParams((p) => ({ ...p, name: legacy.name, root: AI_ROOT }));
+      void loadSample(legacy);
+    }
+  }, [samples, samplesReady, aiProjects, loadSample, playerRef, setLiveParams, setNotice]);
+
+  useEffect(() => {
+    if (player) return;
+    let alive = true;
+    const pull = () => fetch('/api/agents', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { projects?: Array<{ name: string } & AiProjectState> } | null) => {
+        if (!alive || !d?.projects) return;
+        setAiState(Object.fromEntries(d.projects.map((p) => [p.name, { thumb: p.thumb, lockedBy: p.lockedBy }])));
+      })
+      .catch(() => undefined);
+    void pull();
+    const t = window.setInterval(pull, 5000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [player, setAiState]);
+
+  const openAiProject = useCallback(async (name: string) => {
+    const entry = aiProjects?.find((e) => e.name === name);
+    if (!entry) { setNotice(`找不到 AI 工程「${name}」`); return; }
+    const fresh = await fetch('/api/agents', { cache: 'no-store' }).then((r) => r.json()).catch(() => null) as { projects?: Array<{ name: string } & AiProjectState> } | null;
+    const lock = fresh?.projects?.find((p) => p.name === name)?.lockedBy ?? null;
+    if (lock) { setAiLockPrompt({ sample: entry, holder: lock.displayName, sessionId: lock.sessionId }); return; }
+    void loadSample(entry);
+  }, [aiProjects, loadSample, setAiLockPrompt, setNotice]);
+
+  const newFromAiProject = useCallback((name: string) => {
+    const entry = aiProjects?.find((e) => e.name === name);
+    if (!entry) { setNotice(`找不到 AI 工程「${name}」`); return; }
+    const input = window.prompt('新工程名称（保存到 projects/，仅英文/数字/_ . -）', `${name}-copy`);
+    const copyName = input?.trim();
+    if (!copyName) return;
+    void (async () => {
+      let payload: Awaited<ReturnType<typeof loadSamplePayload>>;
+      try {
+        payload = await loadSamplePayload(entry);
+      } catch (err) {
+        setNotice(`读取 AI 工程失败：${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      const skeleton = JSON.parse(JSON.stringify(payload.skeleton)) as Record<string, unknown>;
+      const imageUrl = URL.createObjectURL(payload.image);
+      const saved = await postWorkspaceSave(copyName, skeleton, payload.texture, imageUrl, false);
+      revokeAtlas();
+      const next: PendingLoad = {
+        skeleton,
+        texture: payload.texture,
+        imageUrl,
+        projectName: copyName,
+        sampleDir: saved.ok ? copyName : undefined,
+        dirSource: saved.ok ? 'ai' : undefined,
+        workspaceName: saved.ok ? copyName : undefined,
+      };
+      pending.current = next;
+      buildPlayer(next);
+      if (!saved.ok) {
+        setNotice(`已打开临时副本，但未能保存到项目：${workspaceSaveReason(saved)}`);
+        return;
+      }
+      await refreshAiProjects();
+      setRecents(pushRecent(window.localStorage, { kind: 'workspace', name: copyName }));
+      flash(`已保存新工程「${copyName}」到项目`);
+    })();
+  }, [aiProjects, buildPlayer, flash, loadSamplePayload, pending, postWorkspaceSave, refreshAiProjects, revokeAtlas, setNotice, setRecents]);
+
+  const deleteAiProject = useCallback((name: string) => {
+    if (isReadonly()) { setNotice('只读观看模式下不能删除工程'); return; }
+    const entry = aiProjects?.find((item) => item.name === name);
+    if (!entry) { setNotice(`找不到 AI 工程「${name}」`); return; }
+    const holder = aiState[name]?.lockedBy;
+    if (holder) { setNotice(`「${name}」正被 ${holder.displayName} 编辑，等它结束再删`); return; }
+    const run = () => {
+      void fetch('/api/projects/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      }).then(async (response) => {
+        if (!response.ok) {
+          const detail = await response.json().catch(() => null) as { error?: string; holder?: { displayName?: string } } | null;
+          if (response.status === 409) setNotice(`「${name}」正被 ${detail?.holder?.displayName ?? 'agent'} 编辑，未删除`);
+          else setNotice(`删除 AI 工程失败：${detail?.error ?? `HTTP ${response.status}`}`);
+          return;
+        }
+        setAiProjects((prev) => (prev ? prev.filter((item) => item.name !== name) : prev));
+        setAiState((prev) => {
+          if (!(name in prev)) return prev;
+          const next = { ...prev };
+          delete next[name];
+          return next;
+        });
+        flash(`已删除 AI 工程「${name}」`);
+      }).catch(() => setNotice('删除 AI 工程失败：连不上本地服务'));
+    };
+    if (deleteConfirmation) {
+      setConfirmAsk({
+        title: '删除 AI 工程',
+        message: `删除工程「${name}」？磁盘上的工程目录会被永久删除，无法撤销。`,
+        onConfirm: run,
+      });
+      return;
+    }
+    run();
+  }, [aiProjects, aiState, deleteConfirmation, flash, setAiProjects, setAiState, setConfirmAsk, setNotice]);
+
+  useEffect(() => {
+    const key = coverTargetRef.current;
+    if (!player || !key) return;
+    coverTargetRef.current = null;
+    let cancelled = false;
+    void renderCover(player, atlasUrl).then((url) => {
+      if (!cancelled && url) setCovers(writeCover(window.localStorage, key, url));
+    });
+    return () => { cancelled = true; };
+  }, [player, atlasUrl, coverTargetRef, setCovers]);
+
+  useEffect(() => {
+    const missing = samples.filter((sample) => !covers[coverKey('sample', sample.name)]);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const sample of missing) {
+        if (cancelled) return;
+        let imageUrl: string | null = null;
+        try {
+          const source = await fetchSamplePreview(sample);
+          imageUrl = source.imageUrl;
+          const url = await renderCover(source.player, imageUrl);
+          if (!cancelled && url) setCovers(writeCover(window.localStorage, coverKey('sample', sample.name), url));
+        } catch {
+          // ignore per-sample cover error
+        } finally {
+          if (imageUrl) URL.revokeObjectURL(imageUrl);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [samples]);
+
+  const previewCache = useRef(new Map<string, Promise<CoverAnimation | null>>());
+  const previewAnimation = useCallback((kind: 'sample' | 'file' | 'workspace', name: string): Promise<CoverAnimation | null> => {
+    const key = coverKey(kind, name);
+    const cached = previewCache.current.get(key);
+    if (cached) return cached;
+    const job = (async (): Promise<CoverAnimation | null> => {
+      if (kind === 'sample' || kind === 'workspace') {
+        const list = kind === 'sample' ? samples : (aiProjects ?? []);
+        const sample = list.find((item) => item.name === name);
+        if (!sample) return null;
+        const source = await fetchSamplePreview(sample);
+        try {
+          return await renderCoverAnimation(source.player, source.imageUrl);
+        } finally {
+          URL.revokeObjectURL(source.imageUrl);
+        }
+      }
+      const open = documents.find((doc) => doc.name === name);
+      if (!open) return null;
+      const copy = new Player(JSON.parse(serializeSkeletonData(open.player.doc)), open.texture);
+      return renderCoverAnimation(copy, open.atlasUrl);
+    })().catch(() => null);
+    previewCache.current.set(key, job);
+    if (kind === 'file') void job.then((result) => { if (!result) previewCache.current.delete(key); });
+    return job;
+  }, [documents, samples, aiProjects]);
+
+  useEffect(() => {
+    if (!player) return;
+    const params = new URLSearchParams(window.location.search);
+    const frame = Number(params.get('frame'));
+    const wantedSkin = params.get('skin');
+    if (wantedSkin !== null) player.setSkin(wantedSkin);
+    const wantedAnim = params.get('anim');
+    if (wantedAnim && player.animationNames().includes(wantedAnim)) {
+      player.setAnimation(wantedAnim);
+      changeEditMode('animation');
+      window.setTimeout(() => {
+        player.setupPose = false;
+        if (Number.isFinite(frame) && frame > 0) player.seek(Math.round(frame));
+        else player.applyPose();
+        if (params.get('play') === '1') player.play();
+        refresh();
+      }, 0);
+    } else if (Number.isFinite(frame) && frame > 0) player.seek(Math.round(frame));
+    const wanted = params.get('select');
+    if (wanted) {
+      const match = wanted === 'first-with-keys'
+        ? player.boneTree().find((entry) => player.animation?.bone?.some((t) => t.name === entry.name))?.name ?? null
+        : (player.skeleton.boneIndexByName.has(wanted) ? wanted : null);
+      if (match) setSelectedBone(match);
+    }
+    setFitToken((value) => value + 1);
+    refresh();
+  }, [player, refresh, changeEditMode, setFitToken, setSelectedBone]);
+
+  const openNewProject = useCallback(() => {
+    if (assertWritable('openNewProject')) setShowNewProject(true);
+  }, [setShowNewProject]);
+
+  const createProject = useCallback((kind: NewProjectKind) => {
+    const sheet = kind === 'sheet';
+    const skeleton = sheet ? emptySheetSkeleton() : emptySkeleton();
+    const hint = sheet
+      ? '已新建序列帧工程：底部「序列帧」面板可排帧'
+      : '已新建工程：1 根 root 骨骼，可直接创建骨骼 / 插槽';
+    setShowNewProject(false);
+    void (async () => {
+      const name = uniqueProjectName('NewProject', aiProjects ?? []);
+      const saved = await postWorkspaceSave(name, skeleton, null, null, false);
+      projectRef.current = null;
+      const next: PendingLoad = {
+        skeleton,
+        projectName: saved.ok ? name : 'NewProject',
+        sampleDir: saved.ok ? name : undefined,
+        dirSource: saved.ok ? 'ai' : undefined,
+        workspaceName: saved.ok ? name : undefined,
+      };
+      pending.current = next;
+      buildPlayer(next);
+      if (!saved.ok) {
+        flash(`${hint}；未能保存到项目：${workspaceSaveReason(saved)}`);
+        return;
+      }
+      await refreshAiProjects();
+      setRecents(pushRecent(window.localStorage, { kind: 'workspace', name }));
+      flash(`${hint}；已保存到项目 ${name}`);
+    })();
+  }, [aiProjects, buildPlayer, flash, pending, postWorkspaceSave, projectRef, refreshAiProjects, setRecents, setShowNewProject]);
+
+  const createSymbol = useCallback((kind: SymbolKind, name: string) => {
+    const current = playerRef.current;
+    if (!current) return;
+    pushHistory();
+    const created = addArmature(current.doc, kind, name);
+    current.setArmature(created);
+    setShowNewSymbol(false);
+    setSelectedBone(null);
+    setSelectedSlot(null);
+    setModelVersion((value) => value + 1);
+    refresh();
+    flash(`已新建元件「${created}」（${kind === 'sheet' ? '序列帧' : '骨架'}）`);
+  }, [flash, playerRef, pushHistory, refresh, setModelVersion, setSelectedBone, setSelectedSlot, setShowNewSymbol]);
+
+  const libraryArmatures = useMemo(
+    () => (player?.doc.armatures ?? []).map((arm) => ({ name: arm.name, sheet: isSheetArmature(arm) })),
+    [player, modelVersion],
+  );
+  const atlasLabel = useMemo(() => {
+    const path = player?.atlas?.imagePath ?? '';
+    if (!path) return null;
+    const base = path.split(/[/\\]/).pop() ?? path;
+    return base.replace(/\.(png|jpg|jpeg|webp)$/i, '') || base;
+  }, [player]);
+  const atlasRegionNames = useMemo(
+    () => player?.atlas?.regions.map((region) => region.name) ?? [],
+    [player, modelVersion],
+  );
+  const atlasRegionRects = useMemo(() => {
+    const out: Record<string, { x: number; y: number; width: number; height: number }> = {};
+    for (const region of player?.atlas?.regions ?? []) {
+      out[region.name] = { x: region.x, y: region.y, width: region.width, height: region.height };
+    }
+    return out;
+  }, [player, modelVersion]);
+  const usedRegions = useMemo(
+    () => new Set(slotDisplayUsage(player?.skeleton.currentSkin()?.slot ?? []).keys()),
+    [player, modelVersion],
+  );
+
+  const selectLibraryArmature = useCallback((name: string) => {
+    const current = playerRef.current;
+    if (!current) return;
+    const target = current.doc.armatures.find((entry) => entry.name === name);
+    if (current.skeleton.armature.name !== name) {
+      current.setArmature(name);
+      current.playing = false;
+      setSelectedBone(null);
+      setSelectedSlot(null);
+    }
+    if (target && isSheetArmature(target)) {
+      current.setupPose = false;
+      current.applyPose();
+      if (editModeRef.current !== 'animation') changeEditMode('animation');
+      setFitToken((value) => value + 1);
+    }
+    setModelVersion((value) => value + 1);
+    refresh();
+  }, [changeEditMode, editModeRef, playerRef, refresh, setFitToken, setModelVersion, setSelectedBone, setSelectedSlot]);
+
+  const refreshLibrary = useCallback(async () => {
+    const current = playerRef.current;
+    if (!current) { setNotice('刷新：先打开一个工程'); return; }
+    if (textureData) current.atlases = [parseTextureAtlas(textureData)];
+    setModelVersion((value) => value + 1);
+    refresh();
+    if (!atlasUrl) {
+      flash(textureData ? '已刷新资源（这个工程没有贴图文件）' : '刷新：这个工程没有图集');
+      return;
+    }
+    try {
+      const response = await fetch(atlasUrl, { cache: 'reload' });
+      if (!response.ok) throw new Error(`贴图 ${response.status}`);
+      const blob = await response.blob();
+      const nextUrl = URL.createObjectURL(blob);
+      setAtlasUrl(nextUrl);
+      setDocuments((prev) => prev.map((entry) => (entry.id === activeDocId ? { ...entry, atlasUrl: nextUrl } : entry)));
+      setModelVersion((value) => value + 1);
+      refresh();
+      flash('已刷新所有资源');
+    } catch (err) {
+      setNotice(`刷新失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [activeDocId, atlasUrl, flash, playerRef, refresh, setAtlasUrl, setDocuments, setModelVersion, setNotice, textureData]);
+
+  const deleteLibrarySelection = useCallback(() => {
+    const current = playerRef.current;
+    if (!current || !libraryNode) { setNotice('先在资源树中选择一个元件或切片'); return; }
+    if (libraryNode.startsWith('arm:')) {
+      const name = libraryNode.slice(4);
+      if (current.doc.armatures.length <= 1) { setNotice('删除失败：工程至少要保留一个元件'); return; }
+      if (deleteConfirmation && !window.confirm(`删除元件「${name}」？它的骨骼、插槽与动画会一起消失。`)) return;
+      pushHistory();
+      if (!removeArmature(current.doc, name)) { setNotice('删除元件失败：元件不存在'); return; }
+      if (current.skeleton.armature.name === name) {
+        current.setArmature(current.doc.armatures[0].name);
+        setSelectedBone(null);
+        setSelectedSlot(null);
+      }
+      setLibraryNode(null);
+      setLibraryHighlight(null);
+      setModelVersion((value) => value + 1);
+      refresh();
+      flash(`已删除元件「${name}」`);
+      return;
+    }
+    if (libraryNode.startsWith('img:')) {
+      const rest = libraryNode.slice(4);
+      const sep = rest.lastIndexOf(':');
+      const slice = sep >= 0 ? rest.slice(sep + 1) : rest;
+      const atlas = current.atlas;
+      if (!atlas || !textureData) { setNotice('删除失败：这个工程没有图集'); return; }
+      const cited = usedRegions.has(slice);
+      if (deleteConfirmation && !window.confirm(
+        cited
+          ? `切片「${slice}」仍被显示对象引用，删除后这些引用会变成缺失。继续？`
+          : `删除切片「${slice}」？`,
+      )) return;
+      removeSubTexture(textureData, slice);
+      removeRegion(atlas, slice);
+      setLibraryNode(null);
+      if (libraryHighlight === slice) setLibraryHighlight(null);
+      setModelVersion((value) => value + 1);
+      refresh();
+      flash(`已删除切片「${slice}」${cited ? '（引用处变缺失）' : ''}`);
+      return;
+    }
+    setNotice('这个节点不能删除（元件或切片才可删）');
+  }, [
+    deleteConfirmation, flash, libraryHighlight, libraryNode, playerRef, pushHistory, refresh,
+    setLibraryHighlight, setLibraryNode, setModelVersion, setNotice, setSelectedBone, setSelectedSlot,
+    textureData, usedRegions,
+  ]);
+
+  return {
+    activateDocument,
+    closeDocumentById,
+    closeOtherDocuments,
+    revealDocumentFolder,
+    closeAllDocuments,
+    refreshAiProjects,
+    revokeAtlas,
+    buildPlayer,
+    restoreAutosave,
+    publishDecode,
+    postWorkspaceSave,
+    noticeSaveFailure,
+    loadSamplePayload,
+    loadSample,
+    onOpenFiles,
+    openAiProject,
+    newFromAiProject,
+    deleteAiProject,
+    previewAnimation,
+    openNewProject,
+    createProject,
+    createSymbol,
+    libraryArmatures,
+    atlasLabel,
+    atlasRegionNames,
+    atlasRegionRects,
+    usedRegions,
+    selectLibraryArmature,
+    refreshLibrary,
+    deleteLibrarySelection,
+  };
+}
