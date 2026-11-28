@@ -159,6 +159,7 @@ export function SheetPanel(props: SheetPanelProps) {
               <span className="sf-name">{label}</span>
               {/* 官方 `_13216._4197`：`delAnimation.png`，top 2 / right 2，`SheetEvent.DELETE_FRAME` */}
               <button
+                type="button"
                 className="sf-del"
                 data-sheet-frame-remove={index}
                 title={`删除该帧（官方 ScenePanel.removeBtn.tooltip）`}
@@ -207,18 +208,18 @@ export function SheetToolbar(props: SheetToolbarProps) {
   );
   return (
     <div className="sheet-headcluster" data-sheet-toolbar="">
-      <button className="chip" data-sheet-sort-asc="" title="按名称升序排列帧" onClick={() => onSort(true)}><Icon name="sortUp" size={12} /></button>
-      <button className="chip" data-sheet-sort-desc="" title="按名称降序排列帧" onClick={() => onSort(false)}><Icon name="sortDown" size={12} /></button>
+      <button type="button" className="chip" data-sheet-sort-asc="" title="按名称升序排列帧" onClick={() => onSort(true)}><Icon name="sortUp" size={12} /></button>
+      <button type="button" className="chip" data-sheet-sort-desc="" title="按名称降序排列帧" onClick={() => onSort(false)}><Icon name="sortDown" size={12} /></button>
       <span className="tl-headgap" />
-      <button className={'chip' + (onionPrev ? ' on' : '')} data-sheet-onion-prev="" title="前一帧洋葱皮" onClick={() => onOnionPrev(!onionPrev)}><Icon name="onionPrev" size={12} /></button>
-      <button className={'chip' + (onionNext ? ' on' : '')} data-sheet-onion-next="" title="后一帧洋葱皮" onClick={() => onOnionNext(!onionNext)}><Icon name="onionNext" size={12} /></button>
-      <button className="chip" data-sheet-remove="" title="删除该帧" disabled={total <= 1} onClick={() => onRemove(current)}><Icon name="x" size={12} /></button>
+      <button type="button" className={'chip' + (onionPrev ? ' on' : '')} data-sheet-onion-prev="" title="前一帧洋葱皮" onClick={() => onOnionPrev(!onionPrev)}><Icon name="onionPrev" size={12} /></button>
+      <button type="button" className={'chip' + (onionNext ? ' on' : '')} data-sheet-onion-next="" title="后一帧洋葱皮" onClick={() => onOnionNext(!onionNext)}><Icon name="onionNext" size={12} /></button>
+      <button type="button" className="chip" data-sheet-remove="" title="删除该帧" disabled={total <= 1} onClick={() => onRemove(current)}><Icon name="x" size={12} /></button>
       <span className="tl-headgap" />
-      <button className="chip" data-sheet-first="" title="回到第一帧" onClick={() => onSeek(0)}><Icon name="toStart" size={12} /></button>
-      <button className="chip" data-sheet-prev="" title="上一帧" onClick={() => onStep(-1)}><Icon name="prevKey" size={12} /></button>
-      <button className={'chip' + (playing ? ' on' : '')} data-sheet-play="" title={playing ? '暂停' : '播放'} onClick={onTogglePlay}><Icon name={playing ? 'pause' : 'play'} size={12} /></button>
-      <button className="chip" data-sheet-next="" title="下一帧" onClick={() => onStep(1)}><Icon name="nextKey" size={12} /></button>
-      <button className="chip" data-sheet-last="" title="回到最后一帧" onClick={() => onSeek(Math.max(0, total - 1))}><Icon name="toEnd" size={12} /></button>
+      <button type="button" className="chip" data-sheet-first="" title="回到第一帧" onClick={() => onSeek(0)}><Icon name="toStart" size={12} /></button>
+      <button type="button" className="chip" data-sheet-prev="" title="上一帧" onClick={() => onStep(-1)}><Icon name="prevKey" size={12} /></button>
+      <button type="button" className={'chip' + (playing ? ' on' : '')} data-sheet-play="" title={playing ? '暂停' : '播放'} onClick={onTogglePlay}><Icon name={playing ? 'pause' : 'play'} size={12} /></button>
+      <button type="button" className="chip" data-sheet-next="" title="下一帧" onClick={() => onStep(1)}><Icon name="nextKey" size={12} /></button>
+      <button type="button" className="chip" data-sheet-last="" title="回到最后一帧" onClick={() => onSeek(Math.max(0, total - 1))}><Icon name="toEnd" size={12} /></button>
       <span className="tl-headgap" />
       <span className="lab">帧:</span>
       <span className="tl-readout" data-sheet-frame-count="">{total === 0 ? '0/0' : `${current + 1}/${total}`}</span>

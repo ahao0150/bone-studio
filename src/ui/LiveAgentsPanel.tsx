@@ -61,9 +61,9 @@ export function LiveAgentsPanel({ onOpenProject }: { onOpenProject?: (name: stri
   const open = (project: string, id?: string) => window.open(watchUrl(project, id), '_blank');
   return (
     <div style={{ display: 'grid', gap: 8 }} data-live-panel="">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <input data-live-filter="" placeholder="过滤：agent / 客户端 / 工程 / 工具" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ flex: 1 }} />
-        <span className="muted" style={{ fontSize: 11 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <input className="dialog-input" data-live-filter="" placeholder="过滤：agent / 客户端 / 工程 / 工具" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ flex: 1 }} />
+        <span className="muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
           {snap ? `活动 ${snap.counts.active ?? 0} · 空闲 ${snap.counts.idle ?? 0} · 失联 ${snap.counts.stale ?? 0}` : '…'} · {sse ? 'SSE 实时' : '轮询'}
         </span>
       </div>

@@ -26,11 +26,12 @@ export function SwapImageDialog({ regions, current, onPick, onClose }: SwapImage
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   return (
     <div
+      className="dialog-backdrop"
       data-swap-image=""
       onClick={onClose}
-      style={{ position: 'fixed', inset: 0, zIndex: 95, display: 'grid', placeItems: 'center', background: 'rgba(0, 0, 0, 0.45)' }}
+      style={{ zIndex: 95 }}
     >
-      <div onClick={stop} className="panel" style={{ minWidth: 380, maxWidth: 460, border: '1px solid var(--line-strong)' }}>
+      <div onClick={stop} className="panel dialog-panel" style={{ width: 420 }}>
         <div className="panel-head">
           <Icon name="image" size={13} />
           <span className="panel-title">替换图片</span>
@@ -38,28 +39,31 @@ export function SwapImageDialog({ regions, current, onPick, onClose }: SwapImage
           <span className="muted" style={{ fontSize: 11 }}>{regions.length} 张</span>
           <button className="head-btn" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
-        <div className="panel-body" style={{ padding: 10, display: 'grid', gap: 8 }}>
+        <div className="dialog-body">
           <input
             autoFocus
+            className="dialog-input"
             data-swap-search=""
             placeholder="搜索当前图集的图片…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <div style={{ maxHeight: 300, overflow: 'auto', display: 'grid', gap: 4 }}>
+          <div className="swap-list">
             {list.map((name) => (
               <button
                 key={name}
-                className={`chip${name === current ? ' on' : ''}`}
+                className={`btn swap-item${name === current ? ' on' : ''}`}
                 data-swap-region={name}
-                style={{ justifyContent: 'flex-start', width: '100%' }}
                 onClick={() => onPick(name)}
               >
                 {name}
               </button>
             ))}
-            {list.length === 0 && <span className="muted" style={{ fontSize: 11 }}>没有匹配的图片</span>}
+            {list.length === 0 && <span className="dialog-note" style={{ textAlign: 'center', padding: '12px 0' }}>没有匹配的图片</span>}
           </div>
+        </div>
+        <div className="dialog-foot">
+          <button className="btn" onClick={onClose}>取消</button>
         </div>
       </div>
     </div>

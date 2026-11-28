@@ -50,13 +50,13 @@ export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: R
 
   return (
     <div
-      className="rename-dialog"
+      className="dialog-backdrop rename-dialog"
       data-rename-dialog=""
       data-rename-kind={kind}
       onClick={onClose}
-      style={{ position: 'fixed', inset: 0, zIndex: 97, display: 'grid', placeItems: 'center', background: 'rgba(0, 0, 0, 0.45)' }}
+      style={{ zIndex: 97 }}
     >
-      <div onClick={stop} className="panel rename-panel" style={{ width: 360, border: '1px solid var(--line-strong)' }}>
+      <div onClick={stop} className="panel dialog-panel rename-panel">
         <div className="panel-head">
           <Icon name={kind === 'slot' ? 'layers' : 'bone'} size={13} />
           <span className="panel-title">重新命名</span>
@@ -64,10 +64,11 @@ export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: R
           <span className="muted" style={{ fontSize: 11 }}>{kind === 'slot' ? '插槽' : '骨骼'}</span>
           <button className="head-btn" data-rename-close="" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
-        <div className="panel-body rename-body" style={{ padding: 12, display: 'grid', gap: 10 }}>
-          <span className="muted" data-rename-hint="" style={{ fontSize: 11 }}>请输入新的名字</span>
+        <div className="dialog-body rename-body">
+          <span className="dialog-note" data-rename-hint="">请输入新的名字</span>
           <input
             ref={inputRef}
+            className="dialog-input"
             data-rename-input=""
             type="text"
             autoFocus
@@ -79,10 +80,10 @@ export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: R
             }}
           />
           {conflict && <span className="rename-error" data-rename-error="">已经有同名的{kind === 'slot' ? '插槽' : '骨骼'}了！</span>}
-          <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
-            <button className="chip" data-rename-cancel="" onClick={onClose}>取消</button>
-            <button className="chip" data-rename-ok="" disabled={!canSubmit} onClick={() => onSubmit(trimmed)}>确定</button>
-          </div>
+        </div>
+        <div className="dialog-foot">
+          <button className="btn" data-rename-cancel="" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" data-rename-ok="" disabled={!canSubmit} onClick={() => onSubmit(trimmed)}>确定</button>
         </div>
       </div>
     </div>

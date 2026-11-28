@@ -8,10 +8,6 @@ import { Icon } from './icons';
 import { TextureViewer } from './TextureViewer';
 import { EXPORT_DATA_TYPES, exportFileNames, type ExportDataType, type ExportRequest } from './exportFormats';
 
-const ROW: React.CSSProperties = { display: 'grid', gridTemplateColumns: '68px 1fr', alignItems: 'center', gap: 6, minHeight: 24 };
-const SECTION: React.CSSProperties = { display: 'grid', gap: 4, padding: '6px 0', borderTop: '1px solid var(--line)' };
-const HEAD: React.CSSProperties = { fontSize: 11, color: 'var(--text-dim)' };
-
 export function ExportDialog({ armatureName, projectName, atlasUrl, canPickDirectory, onExport, onClose }: {
   armatureName: string;
   projectName: string;
@@ -43,76 +39,84 @@ export function ExportDialog({ armatureName, projectName, atlasUrl, canPickDirec
     if (ok) onClose();
   };
   return (
-    <div data-export-dialog="" onClick={onClose}
-      style={{ position: 'fixed', inset: 0, zIndex: 95, display: 'grid', placeItems: 'center', background: 'rgba(0, 0, 0, 0.45)' }}>
-      <div className="panel" onClick={(event) => event.stopPropagation()}
-        style={{ width: 460, maxWidth: '96vw', border: '1px solid var(--line-strong)', fontSize: 12 }}>
+    <div className="dialog-backdrop" data-export-dialog="" onClick={onClose} style={{ zIndex: 95 }}>
+      <div className="panel dialog-panel" onClick={(event) => event.stopPropagation()} style={{ width: 480 }}>
         <div className="panel-head">
-          <Icon name="menu" size={13} />
+          <Icon name="export" size={13} />
           <span className="panel-title">导出</span>
           <span className="spacer" />
           <button className="head-btn" title="取消" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
-        <div className="panel-body" style={{ padding: '8px 12px', display: 'grid', gap: 2 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 2, marginBottom: 4 }}>
-            <button className="chip on" data-export-tab="data">动画数据+纹理</button>
-            <button className="chip" data-export-tab="image" disabled title="后续支持（官方 Export.superType.image：序列帧 / GIF / 纹理图）">图片</button>
-            <button className="chip" data-export-tab="html" disabled title="后续支持（官方 Export.superType.webpage）">HTML</button>
+        <div className="dialog-body">
+          <div className="seg-control export-tabs">
+            <button className="seg-btn on" data-export-tab="data">动画数据+纹理</button>
+            <button className="seg-btn" data-export-tab="image" disabled title="后续支持（官方 Export.superType.image：序列帧 / GIF / 纹理图）">图片</button>
+            <button className="seg-btn" data-export-tab="html" disabled title="后续支持（官方 Export.superType.webpage）">HTML</button>
           </div>
-          <div style={ROW}><span>目标：</span><span data-export-target="">{armatureName}</span></div>
-          <div style={SECTION}>
-            <span style={HEAD}>数据设置</span>
-            <label style={ROW}><span>数据类型：</span>
+          <div className="dialog-row">
+            <span className="dialog-row-label">目标</span>
+            <span className="export-target-pill" data-export-target="">{armatureName}</span>
+          </div>
+          <div className="dialog-section">
+            <span className="dialog-section-head">数据设置</span>
+            <label className="dialog-row">
+              <span className="dialog-row-label">数据类型</span>
               <select data-export-type="" value={type} onChange={(event) => setType(event.target.value as ExportDataType)}>
                 {EXPORT_DATA_TYPES.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
               </select>
             </label>
             {def.versions && (
-              <label style={ROW}><span>数据版本：</span>
+              <label className="dialog-row">
+                <span className="dialog-row-label">数据版本</span>
                 <select data-export-version="" value={version} key={def.id} onChange={(event) => setVersionByType((prev) => ({ ...prev, [type]: event.target.value }))}>
                   {def.versions.map((v) => <option key={v.id} value={v.id} disabled={v.disabled}>{v.label}</option>)}
                 </select>
               </label>
             )}
           </div>
-          <div style={SECTION}>
-            <span style={HEAD}>纹理设置</span>
-            <div style={ROW}><span>纹理类型：</span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                纹理集 · 100 %
+          <div className="dialog-section">
+            <span className="dialog-section-head">纹理设置</span>
+            <div className="dialog-row">
+              <span className="dialog-row-label">纹理类型</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span>纹理集 · 100 %</span>
                 {hasTexture
-                  ? <button className="chip" data-export-view-texture="" onClick={() => setViewing(true)}>查看…</button>
-                  : <span style={HEAD}>（当前工程没有纹理）</span>}
+                  ? <button className="chip" data-export-view-texture="" onClick={() => setViewing(true)}><Icon name="image" size={11} />查看…</button>
+                  : <span className="dialog-note">（当前工程没有纹理）</span>}
               </span>
             </div>
           </div>
-          <div style={SECTION}>
-            <label style={ROW}><span>导出到：</span>
+          <div className="dialog-section">
+            <span className="dialog-section-head">输出设置</span>
+            <label className="dialog-row">
+              <span className="dialog-row-label">导出到</span>
               <select data-export-dest="" value={toDirectory ? 'dir' : 'download'} onChange={(event) => setToDirectory(event.target.value === 'dir')}>
                 <option value="download">浏览器下载</option>
                 <option value="dir" disabled={!canPickDirectory}>选择文件夹…{canPickDirectory ? '' : '（当前浏览器不支持）'}</option>
               </select>
             </label>
-            <label style={ROW}><span>项目名：</span>
+            <label className="dialog-row">
+              <span className="dialog-row-label">项目名</span>
               <input data-export-name="" value={name} onChange={(event) => setName(event.target.value)} />
             </label>
-            <div style={{ ...ROW, alignItems: 'start' }}><span style={{ lineHeight: '20px' }}>生成：</span>
-              <div style={{ display: 'grid', gap: 2 }}>
-                <div style={{ display: 'flex', gap: 12, minHeight: 20, alignItems: 'center' }}>
+            <div className="dialog-row" style={{ alignItems: 'start' }}>
+              <span className="dialog-row-label" style={{ lineHeight: '24px' }}>生成</span>
+              <div>
+                <div style={{ display: 'flex', gap: 14, minHeight: 24, alignItems: 'center' }}>
                   <label className="checkbox"><input type="checkbox" data-export-data="" checked={data} onChange={(e) => setData(e.target.checked)} />数据</label>
                   <label className="checkbox"><input type="checkbox" data-export-texture="" checked={texture} disabled={!hasTexture} onChange={(e) => setTexture(e.target.checked)} />纹理</label>
                   {def.zip && <label className="checkbox"><input type="checkbox" data-export-zip="" checked={zip} onChange={(e) => setZip(e.target.checked)} />打包zip</label>}
                 </div>
-                <div data-export-files="" style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text-dim)', wordBreak: 'break-all' }}>
+                <div className="export-files-box" data-export-files="">
                   {files.length > 0 ? files.map((file) => <div key={file}>{file}</div>) : <div>（没有要生成的文件）</div>}
                 </div>
               </div>
             </div>
           </div>
         </div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '6px 12px 10px', borderTop: '1px solid var(--line)' }}>
-          <button className="chip on" data-export-ok="" disabled={!canExport} onClick={() => { void submit(); }}>{busy ? '导出中…' : '完成'}</button>
-          <button className="chip" data-export-cancel="" onClick={onClose}>取消</button>
+        <div className="dialog-foot">
+          <button className="btn" data-export-cancel="" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" data-export-ok="" disabled={!canExport} onClick={() => { void submit(); }}>{busy ? '导出中…' : '完成'}</button>
         </div>
       </div>
       {viewing && atlasUrl && <TextureViewer url={atlasUrl} title={`纹理预览 · ${name.trim() || projectName}`} onClose={() => setViewing(false)} />}

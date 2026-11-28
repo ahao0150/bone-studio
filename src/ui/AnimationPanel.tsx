@@ -90,7 +90,7 @@ export function AnimationPanel(props: AnimationPanelProps) {
       <div className="anim-head">
         <input
           className="anim-search"
-          placeholder="请输入名称！"
+          placeholder="新建动画名称…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

@@ -20,15 +20,15 @@ export interface ConfirmDialogProps {
 
 export function ConfirmDialog({ title, message, onConfirm, onClose }: ConfirmDialogProps) {
   return (
-    <div className="confirm-dialog" data-confirm-dialog="" onClick={onClose}>
-      <div className="panel confirm-panel" onClick={(event) => event.stopPropagation()}>
-        <div className="confirm-body">
+    <div className="dialog-backdrop confirm-dialog" data-confirm-dialog="" onClick={onClose}>
+      <div className="panel dialog-panel confirm-panel" onClick={(event) => event.stopPropagation()}>
+        <div className="dialog-body">
           <span className="confirm-title" data-confirm-title="">{title}</span>
           <span className="confirm-message" data-confirm-message="">{message}</span>
-          <div className="row">
-            <button className="chip" data-confirm-cancel="" onClick={onClose}>取消</button>
-            <button className="chip" data-confirm-ok="" autoFocus onClick={onConfirm}>确定</button>
-          </div>
+        </div>
+        <div className="dialog-foot">
+          <button className="btn" data-confirm-cancel="" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" data-confirm-ok="" autoFocus onClick={onConfirm}>确定</button>
         </div>
       </div>
     </div>

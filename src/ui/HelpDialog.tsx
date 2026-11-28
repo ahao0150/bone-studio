@@ -55,70 +55,80 @@ export function HelpDialog({
   ];
   return (
     <div
+      className="dialog-backdrop"
       data-help-dialog=""
       onClick={onClose}
-      style={{ position: 'fixed', inset: 0, zIndex: 95, display: 'grid', placeItems: 'center', background: 'rgba(0, 0, 0, 0.45)' }}
+      style={{ zIndex: 95 }}
     >
-      <div onClick={stop} className="panel" style={{ minWidth: 520, maxWidth: 680, border: '1px solid var(--line-strong)' }}>
+      <div onClick={stop} className="panel dialog-panel" style={{ width: 600 }}>
         <div className="panel-head">
           <Icon name="info" size={13} />
           <span className="panel-title">帮助</span>
           <span className="spacer" />
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              className={`chip${tab.id === topic ? ' on' : ''}`}
-              onClick={() => onTopic(tab.id)}
-            >
-              {tab.label}
-            </button>
-          ))}
           <button className="head-btn" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
-        <div className="panel-body" style={{ padding: 10, display: 'grid', gap: 8, maxHeight: '60vh', overflow: 'auto' }}>
+        <div className="dialog-body">
+          <div className="seg-control" style={{ width: 'fit-content' }}>
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                className={`seg-btn${tab.id === topic ? ' on' : ''}`}
+                onClick={() => onTopic(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           {topic === 'shortcuts' && (
             <>
-              <div className="muted" style={{ fontSize: 11 }}>
-                与官方 `hotkeys.txt` 对齐（同一张表也写在 docs/DBPRO-SPEC.md §7）。
+              <div className="dialog-note">
+                与官方 <code>hotkeys.txt</code> 对齐（同一张表也写在 docs/DBPRO-SPEC.md §7）。
               </div>
-              {SHORTCUTS.map(([keys, what]) => (
-                <div className="prop-row" key={keys} style={{ gridTemplateColumns: '190px 1fr' }}>
-                  <span className="label" style={{ fontFamily: 'var(--mono)' }}>{keys}</span>
-                  <span className="muted">{what}</span>
-                </div>
-              ))}
+              <div className="help-table">
+                {SHORTCUTS.map(([keys, what]) => (
+                  <div className="help-row" key={keys} style={{ gridTemplateColumns: '190px minmax(0, 1fr)' }}>
+                    <kbd className="help-kbd">{keys}</kbd>
+                    <span className="muted">{what}</span>
+                  </div>
+                ))}
+              </div>
             </>
           )}
           {topic === 'learn' && (
             <>
-              <div className="muted" style={{ fontSize: 11, lineHeight: 1.7 }}>
-                官方「学习 DragonBones」指向在线教程 —— 离线版本没有对应服务端，因此这里给出**本地规格与文档索引**：
+              <div className="dialog-note">
+                官方「学习 DragonBones」指向在线教程 —— 离线版本没有对应服务端，因此这里给出本地规格与文档索引：
                 它们记录了本项目的格式验证过程、数据格式与行为对照，等价于这个复刻版的"说明书"。
               </div>
-              {DOCS.map(([path, what]) => (
-                <div className="prop-row" key={path} style={{ gridTemplateColumns: '230px 1fr' }}>
-                  <span className="label" style={{ fontFamily: 'var(--mono)' }}>{path}</span>
-                  <span className="muted">{what}</span>
-                </div>
-              ))}
+              <div className="help-table">
+                {DOCS.map(([path, what]) => (
+                  <div className="help-row" key={path} style={{ gridTemplateColumns: '220px minmax(0, 1fr)' }}>
+                    <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--text-bright)' }}>{path}</span>
+                    <span className="muted">{what}</span>
+                  </div>
+                ))}
+              </div>
             </>
           )}
           {topic === 'about' && (
-            <>
-              <div className="prop-row" style={{ gridTemplateColumns: '150px 1fr' }}>
-                <span className="label">版本</span>
-                <span className="muted">BoneStudio v0.2</span>
+            <div className="help-table">
+              <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
+                <span className="muted">版本</span>
+                <span>BoneStudio v0.2</span>
               </div>
-              <div className="prop-row" style={{ gridTemplateColumns: '150px 1fr' }}>
-                <span className="label">方式</span>
-                <span className="muted">独立实现：不搬运任何第三方实现代码</span>
+              <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
+                <span className="muted">方式</span>
+                <span>独立实现：不搬运任何第三方实现代码</span>
               </div>
-              <div className="prop-row" style={{ gridTemplateColumns: '150px 1fr' }}>
-                <span className="label">兼容</span>
-                <span className="muted">DragonBones 5.x 骨架 / dbbin / 图集 / .dbproj</span>
+              <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
+                <span className="muted">兼容</span>
+                <span>DragonBones 5.x 骨架 / dbbin / 图集 / .dbproj</span>
               </div>
-            </>
+            </div>
           )}
+        </div>
+        <div className="dialog-foot">
+          <button className="btn" onClick={onClose}>关闭</button>
         </div>
       </div>
     </div>

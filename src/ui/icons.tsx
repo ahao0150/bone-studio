@@ -71,7 +71,8 @@ const PATHS: Record<string, { d: string; fill?: boolean }[]> = {
   sortUp: [{ d: 'M12 5v14M6.5 10.5L12 5l5.5 5.5' }],
   // 序列帧帧编辑条的翻转（官方 /assets/button/flipX.png、flipY.png）
   // 舞台过滤器条「继承控制」列（官方 /assets/stageIcon/control.png）
-  control: [{ d: 'M5 4.5h5v5H5zM14 14.5h5v5h-5zM10 7h4.5a2 2 0 0 1 2 2v5.5' }],  flipX: [{ d: 'M12 4v16M8.5 8.5L5 12l3.5 3.5M15.5 8.5L19 12l-3.5 3.5' }],
+  control: [{ d: 'M5 4.5h5v5H5zM14 14.5h5v5h-5zM10 7h4.5a2 2 0 0 1 2 2v5.5' }],
+  flipX: [{ d: 'M12 4v16M8.5 8.5L5 12l3.5 3.5M15.5 8.5L19 12l-3.5 3.5' }],
   flipY: [{ d: 'M4 12h16M8.5 8.5L12 5l3.5 3.5M8.5 15.5L12 19l3.5-3.5' }],
   sortDown: [{ d: 'M12 19V5M6.5 13.5L12 19l5.5-5.5' }],
   /** 序列帧洋葱皮（官方 /assets/frames/onionPrev | onionNext）：睁眼 + 顶上一枚指向箭头 */
@@ -159,7 +160,7 @@ export function Icon({ name, size = 14, className }: { name: IconName; size?: nu
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.6}
+      strokeWidth={1.65}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

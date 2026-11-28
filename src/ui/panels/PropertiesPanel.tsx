@@ -85,12 +85,13 @@ export function PropertiesPanel({
           <Icon name="move" size={12} />
           <span>变换坐标系</span>
         </div>
-        <div className="prop-row" style={{ gridTemplateColumns: '1fr' }}>
-          <div className="row" style={{ gap: 4 }}>
+        <div className="prop-row prop-row-seg">
+          <div className="seg-control seg-full" role="group" aria-label="变换坐标系">
             {([['world', '世界'], ['parent', '父'], ['local', '本地']] as const).map(([id, label]) => (
               <button
                 key={id}
-                className={'chip' + ((transformSpace ?? 'world') === id ? ' on' : '')}
+                type="button"
+                className={'seg-btn' + ((transformSpace ?? 'world') === id ? ' on' : '')}
                 title={`官方 TransformPanel 的${label}坐标系（影响拖动时按哪个轴移动）`}
                 onClick={() => onTransformSpace?.(id)}
               >
@@ -267,7 +268,7 @@ export function PropertiesPanel({
           </div>
         ))}
         {transformLocked && (
-          <div className="hint" data-ik-chain-lock="" style={{ paddingTop: 2, color: '#ff9a9a' }}>
+          <div className="hint" data-ik-chain-lock="" style={{ paddingTop: 2, color: 'var(--rec)' }}>
             该骨骼在 IK 约束链内（{ik?.name ?? 'IK'} → 目标 {ik?.target ?? '—'}），姿态由约束求解决定，不能直接改；
             请改「目标」骨骼，或先删除这条约束。
           </div>

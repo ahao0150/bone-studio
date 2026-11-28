@@ -25,7 +25,7 @@ export function BoneFramePanel({ bone, tween, rotate, onTween, onRotate }: BoneF
         <Icon name="key" size={12} />
         <span>骨骼关键帧</span>
         <span className="spacer" />
-        <span className="muted">{bone}</span>
+        <span className="bone-frame-pill">{bone}</span>
       </div>
       <div className="prop-row" style={{ gridTemplateColumns: '64px 1fr' }}>
         <span className="label">补间</span>

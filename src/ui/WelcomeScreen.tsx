@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { RecentEntry } from '../core/project/settings';
 import { coverKey } from '../core/project/covers';
+import { Icon } from './icons';
 
 export interface WelcomeSample {
   name: string;
@@ -88,7 +89,7 @@ function Card({ kind, name, cover, tag, data, onOpen, onRemove, onPreview }: {
       </div>
       {onRemove && (
         <button className="wl-remove" title="从列表移除（不删除文件）" data-welcome-remove=""
-          onClick={(event) => { event.stopPropagation(); onRemove(); }}>×</button>
+          onClick={(event) => { event.stopPropagation(); onRemove(); }}><Icon name="x" size={11} /></button>
       )}
     </div>
   );
@@ -117,78 +118,102 @@ export function WelcomeScreen({
 }) {
   return (
     <div data-welcome="" className="wl-root">
-      <header className="wl-hero">
-        <div>
-          <div className="wl-title">BoneStudio</div>
-          <div className="wl-sub">DragonBones 5.x 兼容的骨骼动画编辑器</div>
-        </div>
-        <span style={{ flex: 1 }} />
-        <button className="wl-btn primary" data-welcome-new="" onClick={onNewProject}>新建项目</button>
-        <button className="wl-btn" data-welcome-open="" onClick={onOpenFiles}>打开项目…</button>
-      </header>
-
-      <section className="wl-section">
-        <div className="wl-head">项目<span className="wl-count">{recents.length}</span></div>
-        <div className="wl-grid">
-          <button className="wl-card wl-new" data-welcome-card="new" onClick={onNewProject}>
-            <div className="wl-cover"><span className="wl-plus">＋</span></div>
-            <div className="wl-meta"><span className="wl-name">新建项目</span><span className="wl-tag">空白骨架</span></div>
-          </button>
-          {recents.map((entry) => (
-            <Card key={coverKey(entry.kind, entry.name)} kind={entry.kind} name={entry.name} data="recent"
-              cover={covers[coverKey(entry.kind, entry.name)] ?? (entry.kind === 'workspace' ? `/api/thumb/${encodeURIComponent(entry.name)}.png` : undefined)}
-              tag={`${entry.kind === 'sample' ? '示例' : entry.kind === 'workspace' ? '项目' : '本地'} · ${ago(entry.at)}`}
-              onOpen={() => onLoadRecent(entry)} onRemove={() => onRemoveRecent(entry)} onPreview={onPreviewAnimation} />
-          ))}
-        </div>
-      </section>
-
-      {aiProjects && aiProjects.length > 0 && (
-        <section className="wl-section" data-welcome-ai="">
-          <div className="wl-head">AI 工程<span className="wl-count">{aiProjects.length}</span>
-            <span className="wl-tag" style={{ marginLeft: 8 }}>agent 通过 MCP 写入的工作区（BONESTUDIO_PROJECTS，默认仓库 projects/）</span>
+      <div className="wl-inner">
+        <header className="wl-hero">
+          <div className="wl-brand">
+            <span className="wl-brand-mark" aria-hidden="true"><Icon name="logo" size={20} /></span>
+            <div>
+              <div className="wl-title">BoneStudio</div>
+              <div className="wl-sub">DragonBones 5.x 兼容的 2D 骨骼动画工作室</div>
+            </div>
           </div>
+          <div className="wl-actions">
+            <button className="btn btn-primary" data-welcome-new="" onClick={onNewProject}>
+              <Icon name="plus" size={14} />新建项目
+            </button>
+            <button className="btn" data-welcome-open="" onClick={onOpenFiles}>
+              <Icon name="folder" size={14} />打开项目…
+            </button>
+          </div>
+        </header>
+
+        <section className="wl-section">
+          <div className="wl-head">项目<span className="wl-count">{recents.length}</span></div>
           <div className="wl-grid">
-            {aiProjects.map((project) => (
-              <div key={project.name} className="wl-card" role="button" tabIndex={0} data-welcome-card="ai" data-welcome-name={project.name}
-                onClick={() => onOpenAiProject?.(project.name)}
-                onKeyDown={(event) => { if (event.key === 'Enter') onOpenAiProject?.(project.name); }}>
-                <div className="wl-cover">{project.thumb ? <img src={project.thumb} alt={project.name} style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : null}</div>
-                <div className="wl-meta">
-                  <span className="wl-name" title={project.name}>{project.name}</span>
-                  <span className="wl-tag">{project.lockedBy ? `🔒 ${project.lockedBy} 编辑中` : 'AI · MCP'}</span>
-                  {onNewFromAiProject && (
-                    <button className="wl-ai-new" data-welcome-ai-new={project.name} title="基于它新建独立工程"
-                      onClick={(event) => { event.stopPropagation(); onNewFromAiProject(project.name); }}
-                      onKeyDown={(event) => event.stopPropagation()}>＋ 基于它新建</button>
-                  )}
-                </div>
-                {onDeleteAiProject && (
-                  <button className="wl-remove" data-welcome-ai-delete={project.name} title="删除工程（磁盘目录一起删除）"
-                    onClick={(event) => { event.stopPropagation(); onDeleteAiProject(project.name); }}
-                    onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter') onDeleteAiProject(project.name); }}>×</button>
-                )}
-              </div>
+            <button className="wl-card wl-new" data-welcome-card="new" onClick={onNewProject}>
+              <div className="wl-cover"><span className="wl-plus"><Icon name="plus" size={18} /></span></div>
+              <div className="wl-meta"><span className="wl-name">新建项目</span><span className="wl-tag">空白骨架 / 序列帧</span></div>
+            </button>
+            {recents.map((entry) => (
+              <Card key={coverKey(entry.kind, entry.name)} kind={entry.kind} name={entry.name} data="recent"
+                cover={covers[coverKey(entry.kind, entry.name)] ?? (entry.kind === 'workspace' ? `/api/thumb/${encodeURIComponent(entry.name)}.png` : undefined)}
+                tag={`${entry.kind === 'sample' ? '示例' : entry.kind === 'workspace' ? '项目' : '本地'} · ${ago(entry.at)}`}
+                onOpen={() => onLoadRecent(entry)} onRemove={() => onRemoveRecent(entry)} onPreview={onPreviewAnimation} />
             ))}
           </div>
         </section>
-      )}
 
-      <section className="wl-section">
-        <div className="wl-head">示例<span className="wl-count">{samples.length}</span></div>
-        {samples.length > 0 ? (
-          <div className="wl-grid">
-            {samples.map((sample) => (
-              <Card key={sample.name} kind="sample" name={sample.name} data="sample"
-                cover={covers[coverKey('sample', sample.name)]}
-                tag={/\.dbbin$/i.test(sample.skeleton) ? '二进制 dbbin' : 'JSON'}
-                onOpen={() => onLoadSample(sample)} onPreview={onPreviewAnimation} />
-            ))}
-          </div>
-        ) : (
-          <div className="wl-empty">没有发现本地示例（用 BONESTUDIO_SAMPLES 指定目录）</div>
+        {aiProjects && aiProjects.length > 0 && (
+          <section className="wl-section" data-welcome-ai="">
+            <div className="wl-head">
+              AI 工程
+              <span className="wl-count">{aiProjects.length}</span>
+              <span
+                className="wl-head-hint"
+                title="agent 通过 MCP 写入的工作区（环境变量 BONESTUDIO_PROJECTS，默认仓库 projects/）"
+              >
+                MCP 工作区
+              </span>
+            </div>
+            <div className="wl-grid">
+              {aiProjects.map((project) => (
+                <div key={project.name} className="wl-card wl-card-ai" role="button" tabIndex={0} data-welcome-card="ai" data-welcome-name={project.name}
+                  onClick={() => onOpenAiProject?.(project.name)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') onOpenAiProject?.(project.name); }}>
+                  <div className="wl-cover">{project.thumb ? <img src={project.thumb} alt={project.name} /> : <span className="wl-cover-wait">暂无缩略图</span>}</div>
+                  <div className="wl-meta">
+                    <span className="wl-name" title={project.name}>{project.name}</span>
+                    <span className={`wl-status${project.lockedBy ? ' locked' : ''}`}>
+                      <span className="wl-status-dot" />
+                      {project.lockedBy ? `${project.lockedBy} 编辑中` : 'AI · MCP'}
+                    </span>
+                    {onNewFromAiProject && (
+                      <button className="wl-ai-new" data-welcome-ai-new={project.name} title="基于它新建独立工程"
+                        onClick={(event) => { event.stopPropagation(); onNewFromAiProject(project.name); }}
+                        onKeyDown={(event) => event.stopPropagation()}>
+                        <Icon name="plus" size={11} />基于它新建
+                      </button>
+                    )}
+                  </div>
+                  {onDeleteAiProject && (
+                    <button className="wl-remove" data-welcome-ai-delete={project.name} title="删除工程（磁盘目录一起删除）"
+                      onClick={(event) => { event.stopPropagation(); onDeleteAiProject(project.name); }}
+                      onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter') onDeleteAiProject(project.name); }}>
+                      <Icon name="x" size={11} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
         )}
-      </section>
+
+        <section className="wl-section">
+          <div className="wl-head">示例<span className="wl-count">{samples.length}</span></div>
+          {samples.length > 0 ? (
+            <div className="wl-grid">
+              {samples.map((sample) => (
+                <Card key={sample.name} kind="sample" name={sample.name} data="sample"
+                  cover={covers[coverKey('sample', sample.name)]}
+                  tag={/\.dbbin$/i.test(sample.skeleton) ? '二进制 dbbin' : 'JSON'}
+                  onOpen={() => onLoadSample(sample)} onPreview={onPreviewAnimation} />
+              ))}
+            </div>
+          ) : (
+            <div className="wl-empty">没有发现本地示例（用 BONESTUDIO_SAMPLES 指定目录）</div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

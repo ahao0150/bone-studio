@@ -19,8 +19,8 @@ export function PreviewPanel({
   const cached = Math.round(((player?.position ?? 0) / Math.max(1, duration)) * 100);
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px 4px' }}>
-        <div className="transport">
+      <div className="preview-transport-row">
+        <div className="transport preview-transport">
           <button title="回到起点" disabled={!player} onClick={onToStart}><Icon name="toStart" size={12} /></button>
           <button title="上一帧" disabled={!player} onClick={() => onStep(-1)}><Icon name="prevKey" size={12} /></button>
           <button title="播放 / 暂停（空格）" disabled={!player} onClick={onTogglePlay}>

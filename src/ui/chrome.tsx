@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icons';
 import { t } from '../i18n';
 
@@ -51,6 +51,9 @@ export interface ToolLock {
   reason: string;
 }
 
+/** 在这些工具前插入逻辑分组分隔线：选择/姿态/骨骼/权重 | 平移/旋转/缩放/自由变换 | 网格工具组 | 抓手 | 适应窗口 */
+const RAIL_SEP_BEFORE = new Set<ToolId>(['move', 'mesh', 'pan']);
+
 export function ToolRail({
   tool, onTool, onFit, locks,
 }: {
@@ -71,18 +74,20 @@ export function ToolRail({
       {TOOLS.map((entry) => {
         const reason = reasonFor(entry.id);
         return (
-        <button
-          key={entry.id}
-          data-tool={entry.id}
-          className={entry.id === tool ? 'active' : ''}
-          disabled={reason !== undefined}
-          title={reason
-            ? `${t(entry.name)} (${entry.key}) — ${reason}`
-            : `${t(entry.name)} (${entry.key}) — ${t(entry.hint)}`}
-          onClick={() => { if (!reason) onTool(entry.id); }}
-        >
-          <Icon name={entry.icon} size={15} />
-        </button>
+          <Fragment key={entry.id}>
+            {RAIL_SEP_BEFORE.has(entry.id) && <div className="rail-sep" />}
+            <button
+              data-tool={entry.id}
+              className={entry.id === tool ? 'active' : ''}
+              disabled={reason !== undefined}
+              title={reason
+                ? `${t(entry.name)} (${entry.key}) — ${reason}`
+                : `${t(entry.name)} (${entry.key}) — ${t(entry.hint)}`}
+              onClick={() => { if (!reason) onTool(entry.id); }}
+            >
+              <Icon name={entry.icon} size={15} />
+            </button>
+          </Fragment>
         );
       })}
       <div className="rail-sep" />
@@ -133,7 +138,10 @@ export function MenuBar({
 
   return (
     <div className="menubar" ref={hostRef}>
-      <span className="brand"><Icon name="logo" size={15} />{title}</span>
+      <span className="brand">
+        <span className="brand-mark"><Icon name="logo" size={13} /></span>
+        <span>{title}</span>
+      </span>
       {menus.map((menu) => (
         <div key={menu.label} className={`menu-item${open === menu.label ? ' open' : ''}`}>
           <button
@@ -149,6 +157,7 @@ export function MenuBar({
               ) : (
                 <button
                   key={entry.label}
+                  className={entry.checked ? 'checked' : undefined}
                   disabled={entry.disabled}
                   onClick={() => { setOpen(null); entry.onSelect?.(); }}
                 >
@@ -238,14 +247,13 @@ export function HeadButton({
 }) {
   return (
     <button
-      className="head-btn"
+      className={`head-btn${active ? ' on' : ''}`}
       data-head-btn={dataHook}
       data-pressed={pressed === undefined ? undefined : (pressed ? 'on' : 'off')}
       aria-pressed={pressed}
       title={title}
       disabled={disabled}
       onClick={onClick}
-      style={active ? { color: '#cfe3ff', background: '#1a3c66' } : undefined}
     >
       <Icon name={icon} size={13} />
     </button>

@@ -91,115 +91,127 @@ export function AiMcpDialog({ onClose, sampleName, onOpenProject }: { onClose: (
     { id: 'status', label: '服务状态' }, { id: 'live', label: '实时预览' }, { id: 'config', label: '配置指南' }, { id: 'skill', label: 'Skill 下载' }, { id: 'prompt', label: 'Agent 提示词' },
   ];
   const row = (label: string, value: React.ReactNode) => (
-    <div className="prop-row" style={{ gridTemplateColumns: '120px 1fr' }}>
-      <span className="label">{label}</span>
-      <span style={{ fontFamily: 'var(--mono)', fontSize: 11, wordBreak: 'break-all' }}>{value}</span>
+    <div className="dialog-row" style={{ gridTemplateColumns: '110px minmax(0, 1fr)' }}>
+      <span className="dialog-row-label">{label}</span>
+      <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, wordBreak: 'break-all' }}>{value}</span>
     </div>
   );
   return (
-    <div data-ai-dialog="" onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 95, display: 'grid', placeItems: 'center', background: 'rgba(0, 0, 0, 0.45)' }}>
-      <div onClick={(e) => e.stopPropagation()} className="panel" style={{ width: 760, maxWidth: '94vw', border: '1px solid var(--line-strong)' }}>
+    <div className="dialog-backdrop" data-ai-dialog="" onClick={onClose} style={{ zIndex: 95 }}>
+      <div onClick={(e) => e.stopPropagation()} className="panel dialog-panel" style={{ width: 780 }}>
         <div className="panel-head">
           <Icon name="control" size={13} />
           <span className="panel-title">AI · MCP 服务</span>
           <span className="spacer" />
-          {tabs.map((t) => (
-            <button key={t.id} data-ai-tab={t.id} className={`chip${t.id === tab ? ' on' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>
-          ))}
           <button className="head-btn" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
-        <div className="panel-body" style={{ padding: 10, display: 'grid', gap: 10, maxHeight: '72vh', overflow: 'auto' }}>
-          {error && <div className="muted" style={{ fontSize: 11, color: 'var(--warn, #e0b050)' }}>{error}</div>}
+        <div className="dialog-body">
+          <div className="seg-control" style={{ width: 'fit-content', flexWrap: 'wrap' }}>
+            {tabs.map((t) => (
+              <button key={t.id} data-ai-tab={t.id} className={`seg-btn${t.id === tab ? ' on' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>
+            ))}
+          </div>
+          {error && <div className="dialog-note" style={{ color: 'var(--warn)' }}>{error}</div>}
           {tab === 'live' && <LiveAgentsPanel onOpenProject={onOpenProject} />}
           {tab === 'status' && (
             <>
-              <div className="muted" style={{ fontSize: 11, lineHeight: 1.7 }}>
+              <div className="dialog-note">
                 BoneStudio 把编辑内核暴露成一个 stdio MCP server：外部 agent（Cursor / Claude Code / Codex…）可以导入角色、绑骨、打关键帧、渲染预览并导出 Spine 4.2 / DragonBones。
                 agent 写入的工程保存在工作区，编辑器打开下面的「实时链接」就会自动刷新。
               </div>
-              {row('构建状态', !info ? '…'
-                : info.buildState === 'ok' || (info.buildState === undefined && info.built)
-                  ? <span data-mcp-built="yes" style={{ color: 'var(--ok, #6cc070)' }}>已构建 · {fmtTime(info.builtAt)}</span>
-                  : (
-                    <span data-mcp-built={info.built ? 'stale' : 'no'} style={{ color: 'var(--warn, #e0b050)', display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      {info.built ? '需要重新构建' : '未构建'}：npm run build:mcp
-                      {info.buildReason && <span className="muted" style={{ fontSize: 11 }}>（{info.buildReason}）</span>}
-                      <button className="chip on" data-mcp-rebuild="" disabled={rebuilding} onClick={rebuildNow}>{rebuilding ? '构建中…' : '立即构建'}</button>
-                    </span>
-                  ))}
-              {rebuildLog && <pre data-mcp-rebuild-log="" style={{ whiteSpace: 'pre-wrap', fontSize: 11, color: 'var(--warn, #e0b050)', maxHeight: 160, overflow: 'auto', margin: 0 }}>{rebuildLog}</pre>}
-              {row('启动命令', `node ${root}/dist-mcp/server.js`)}
-              {row('工作区', (
-                <span data-mcp-workspace="" style={{ display: 'grid', gap: 2 }}>
-                  <span style={{ fontFamily: 'var(--mono)' }}>{info?.projectsDir ?? `${root}/projects`}</span>
-                  {info?.projectsSource && <span className="muted" style={{ fontSize: 11 }}>{SOURCE_LABEL[info.projectsSource]} · {info.projectCount ?? 0} 个工程</span>}
-                  {info?.projectsHint && <span className="muted" style={{ fontSize: 11 }}>{info.projectsHint}</span>}
-                  {info?.legacySamplesEnv && info.legacySamplesEnv === info.projectsDir.replace(/[\\/]+$/, '') && (
-                    <span style={{ fontSize: 11, color: 'var(--warn, #e0b050)' }}>BONESTUDIO_SAMPLES 也指向这个目录：它现在只表示内置示例目录，AI 工程请改用 BONESTUDIO_PROJECTS（或不设，默认 projects/）。</span>
-                  )}
-                </span>
-              ))}
-              {row('实时链接', <a href={liveUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>{liveUrl}</a>)}
-              {row('运行环境', info ? `${info.platform} · node ${info.node}` : '—')}
+              <div className="dialog-section">
+                {row('构建状态', !info ? '…'
+                  : info.buildState === 'ok' || (info.buildState === undefined && info.built)
+                    ? <span data-mcp-built="yes" style={{ color: 'var(--ok)' }}>已构建 · {fmtTime(info.builtAt)}</span>
+                    : (
+                      <span data-mcp-built={info.built ? 'stale' : 'no'} style={{ color: 'var(--warn)', display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        {info.built ? '需要重新构建' : '未构建'}：npm run build:mcp
+                        {info.buildReason && <span className="muted" style={{ fontSize: 11 }}>（{info.buildReason}）</span>}
+                        <button className="chip on" data-mcp-rebuild="" disabled={rebuilding} onClick={rebuildNow}>{rebuilding ? '构建中…' : '立即构建'}</button>
+                      </span>
+                    ))}
+                {rebuildLog && <pre data-mcp-rebuild-log="" style={{ whiteSpace: 'pre-wrap', fontSize: 11, color: 'var(--warn)', maxHeight: 160, overflow: 'auto', margin: 0 }}>{rebuildLog}</pre>}
+                {row('启动命令', `node ${root}/dist-mcp/server.js`)}
+                {row('工作区', (
+                  <span data-mcp-workspace="" style={{ display: 'grid', gap: 2 }}>
+                    <span style={{ fontFamily: 'var(--mono)' }}>{info?.projectsDir ?? `${root}/projects`}</span>
+                    {info?.projectsSource && <span className="muted" style={{ fontSize: 11 }}>{SOURCE_LABEL[info.projectsSource]} · {info.projectCount ?? 0} 个工程</span>}
+                    {info?.projectsHint && <span className="muted" style={{ fontSize: 11 }}>{info.projectsHint}</span>}
+                    {info?.legacySamplesEnv && info.legacySamplesEnv === info.projectsDir.replace(/[\\/]+$/, '') && (
+                      <span style={{ fontSize: 11, color: 'var(--warn)' }}>BONESTUDIO_SAMPLES 也指向这个目录：它现在只表示内置示例目录，AI 工程请改用 BONESTUDIO_PROJECTS（或不设，默认 projects/）。</span>
+                    )}
+                  </span>
+                ))}
+                {row('实时链接', <a href={liveUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-soft)' }}>{liveUrl}</a>)}
+                {row('运行环境', info ? `${info.platform} · node ${info.node}` : '—')}
+              </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span className="label" style={{ fontWeight: 600 }}>工具（{info?.tools.length ?? 0}）</span>
                 <span className="spacer" style={{ flex: 1 }} />
                 <button className="chip" onClick={reload}><Icon name="refresh" size={11} /> 刷新</button>
               </div>
-              <div data-mcp-tools="" style={{ display: 'grid', gap: 2, maxHeight: 260, overflow: 'auto', border: '1px solid var(--line-soft)', borderRadius: 'var(--radius)', padding: 6 }}>
+              <div data-mcp-tools="" style={{ display: 'grid', gap: 2, maxHeight: 240, overflow: 'auto', background: 'var(--bg-sunken)', border: '1px solid var(--line)', borderRadius: 'var(--radius)', padding: 6 }}>
                 {(info?.tools ?? []).map((t) => (
-                  <div key={t.name} className="prop-row" style={{ gridTemplateColumns: '170px 1fr' }}>
+                  <div key={t.name} className="mcp-tool-row">
                     <span className="label" style={{ fontFamily: 'var(--mono)' }}>{t.name}</span>
                     <span className="muted" style={{ fontSize: 11 }}>{t.description}</span>
                   </div>
                 ))}
                 {info && info.tools.length === 0 && (info.toolsError
-                  ? <pre data-mcp-tools-error="" style={{ whiteSpace: 'pre-wrap', fontSize: 11, color: 'var(--warn, #e0b050)', margin: 0 }}>读取工具清单失败：{info.toolsError}</pre>
+                  ? <pre data-mcp-tools-error="" style={{ whiteSpace: 'pre-wrap', fontSize: 11, color: 'var(--warn)', margin: 0 }}>读取工具清单失败：{info.toolsError}</pre>
                   : <span className="muted">{info.built ? '工具清单为空' : '构建后可见：npm run build:mcp'}</span>)}
               </div>
             </>
           )}
           {tab === 'config' && (
             <>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                <span className="label">客户端</span>
-                {([['cursor', 'Cursor'], ['claude', 'Claude Code'], ['codex', 'Codex / 通用']] as Array<[ClientId, string]>).map(([id, label]) => (
-                  <button key={id} data-ai-client={id} className={`chip${client === id ? ' on' : ''}`} onClick={() => setClient(id)}>{label}</button>
-                ))}
-                <span style={{ width: 16 }} />
-                <span className="label">系统</span>
-                {([['windows', 'Windows'], ['unix', 'macOS / Linux']] as Array<[OsId, string]>).map(([id, label]) => (
-                  <button key={id} data-ai-os={id} className={`chip${os === id ? ' on' : ''}`} onClick={() => setOs(id)}>{label}</button>
-                ))}
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span className="dialog-row-label">客户端</span>
+                <div className="seg-control">
+                  {([['cursor', 'Cursor'], ['claude', 'Claude Code'], ['codex', 'Codex / 通用']] as Array<[ClientId, string]>).map(([id, label]) => (
+                    <button key={id} data-ai-client={id} className={`seg-btn${client === id ? ' on' : ''}`} onClick={() => setClient(id)}>{label}</button>
+                  ))}
+                </div>
+                <span className="dialog-row-label" style={{ marginLeft: 6 }}>系统</span>
+                <div className="seg-control">
+                  {([['windows', 'Windows'], ['unix', 'macOS / Linux']] as Array<[OsId, string]>).map(([id, label]) => (
+                    <button key={id} data-ai-os={id} className={`seg-btn${os === id ? ' on' : ''}`} onClick={() => setOs(id)}>{label}</button>
+                  ))}
+                </div>
               </div>
-              <div className="muted" style={{ fontSize: 11 }}>路径：<span style={{ fontFamily: 'var(--mono)' }}>{root}</span>{root === PLACEHOLDER[os] ? '（占位，请替换成你的仓库路径）' : '（本机仓库绝对路径）'}</div>
+              <div className="dialog-note">路径：<code>{root}</code>{root === PLACEHOLDER[os] ? '（占位，请替换成你的仓库路径）' : '（本机仓库绝对路径）'}</div>
               {snippets.map((s) => <CopyBlock key={s.id} id={s.id} title={s.title} text={s.text} file={s.file} note={s.note} />)}
             </>
           )}
           {tab === 'skill' && (
             <>
-              <div className="muted" style={{ fontSize: 11, lineHeight: 1.7 }}>
+              <div className="dialog-note">
                 Skill 教 agent 怎么用这些 MCP 工具做骨骼动画（坐标约定、绑定/动画/预览/导出流程、自检方法）。下载后放到对应客户端的 skills 目录，文件夹名 <code>bonestudio-mcp</code>，文件名 <code>SKILL.md</code>。
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <a className="chip" data-download="md" href="/api/mcp/skill.md" download="SKILL.md"><Icon name="export" size={11} /> 下载 SKILL.md</a>
-                <a className="chip" data-download="zip" href="/api/mcp/skill.zip" download="bonestudio-mcp.zip"><Icon name="export" size={11} /> 下载 bonestudio-mcp.zip</a>
+                <a className="btn" data-download="md" href="/api/mcp/skill.md" download="SKILL.md"><Icon name="export" size={12} /> 下载 SKILL.md</a>
+                <a className="btn btn-primary" data-download="zip" href="/api/mcp/skill.zip" download="bonestudio-mcp.zip"><Icon name="export" size={12} /> 下载 bonestudio-mcp.zip</a>
               </div>
-              {skillTargets(os).map((t) => (
-                <div key={t.client} className="prop-row" style={{ gridTemplateColumns: '120px 1fr' }}>
-                  <span className="label">{t.client}</span>
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 11 }}>{t.path}</span>
-                </div>
-              ))}
+              <div className="help-table">
+                {skillTargets(os).map((t) => (
+                  <div key={t.client} className="help-row" style={{ gridTemplateColumns: '120px 1fr' }}>
+                    <span className="muted">{t.client}</span>
+                    <span style={{ fontFamily: 'var(--mono)', fontSize: 11 }}>{t.path}</span>
+                  </div>
+                ))}
+              </div>
               <CopyBlock id="skill-oneclick" title="一键安装（Skill + MCP + 自检）" text={`cd ${os === 'windows' ? `"${root}"` : root}\nnpm run install:ai -- --client ${client}`} note="--client 可选 cursor / claude / codex；加 --global 装到用户目录，--dry-run 只打印不写入。" />
             </>
           )}
           {tab === 'prompt' && (
             <>
-              <div className="muted" style={{ fontSize: 11 }}>把下面整段粘进外部 agent（Cursor / Claude Code / Codex），它会自己安装 Skill、注册 MCP 并用 project_list / skeleton_summary 自检。</div>
+              <div className="dialog-note">把下面整段粘进外部 agent（Cursor / Claude Code / Codex），它会自己安装 Skill、注册 MCP 并用 project_list / skeleton_summary 自检。</div>
               <CopyBlock id="agent-prompt" title="Agent 提示词" text={prompt} />
             </>
           )}
+        </div>
+        <div className="dialog-foot">
+          <button className="btn" onClick={onClose}>关闭</button>
         </div>
       </div>
     </div>

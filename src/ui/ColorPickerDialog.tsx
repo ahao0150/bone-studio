@@ -157,9 +157,9 @@ export function ColorPickerDialog({ initial, onChange, onConfirm, onCancel }: Co
         </div>
       </div>
       <div className="color-picker-actions">
-        <button type="button" data-color-revert="" onClick={() => apply(initial)}>还原</button>
-        <button type="button" data-color-ok="" onClick={() => onConfirm(draft)}>确定</button>
-        <button type="button" data-color-cancel="" onClick={onCancel}>取消</button>
+        <button type="button" className="btn btn-ghost" style={{ marginRight: 'auto' }} data-color-revert="" onClick={() => apply(initial)}>还原</button>
+        <button type="button" className="btn" data-color-cancel="" onClick={onCancel}>取消</button>
+        <button type="button" className="btn btn-primary" data-color-ok="" onClick={() => onConfirm(draft)}>确定</button>
       </div>
     </div>
   );

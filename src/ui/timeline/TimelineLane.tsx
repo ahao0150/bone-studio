@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { KEY_COLOR, TL, TL_COLOR, frameToX, type RulerScale } from '../timelineLayout';
+import { KEY_COLOR, TL, frameToX, type RulerScale } from '../timelineLayout';
 import type { ExtraTrack } from '../../core/timelineTracks';
 import type { BoneChannelName } from '../../core/boneChannels';
 import type { Lane, LaneKey } from './lanes';
@@ -24,7 +24,7 @@ export interface LaneViewProps {
   isTrackPicked: (frame: number) => boolean;
 }
 
-const BONE_KEY = '#FFFFFF';
+const BONE_KEY = 'var(--tl-key)';
 const MID = TL.ROW_H / 2 - 1;
 const CURVE_GAP = 14;
 const HALF_GAP = 7;
@@ -62,15 +62,15 @@ export function LaneView(props: LaneViewProps) {
     <div
       className="dbtl-lane"
       style={{
-        backgroundImage: `linear-gradient(to right, ${TL_COLOR.tick} 1px, transparent 1px)`,
+        backgroundImage: 'linear-gradient(to right, var(--line) 1px, transparent 1px)',
         backgroundSize: `${props.grid.size}px 100%`,
         backgroundPosition: `${props.grid.offset}px 0`,
       }}
     >
       {(path.normal || path.hot) && (
         <svg className="dbtl-tween" width={laneWidth} height={TL.ROW_H}>
-          {path.normal && <path d={path.normal} stroke={TL_COLOR.curve} />}
-          {path.hot && <path d={path.hot} stroke={TL_COLOR.curveSelected} />}
+          {path.normal && <path d={path.normal} stroke="var(--text-mute)" strokeOpacity={0.75} />}
+          {path.hot && <path d={path.hot} stroke="var(--tl-key-sel)" />}
         </svg>
       )}
       {lane.keys.map((key) => {

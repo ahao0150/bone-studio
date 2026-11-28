@@ -1,14 +1,43 @@
 /**
- * 偏好设置弹窗（官方 `Menu.File.Setting` / `Setting.*`）。
- *
- * 条目与文案对齐官方：常规（删除确认、图片平滑）/ 界面（骨骼颜色、背景网格尺寸），
- * 以及"重置所有偏好设置"。账户与语言在官方属于在线/多语言能力，这里如实说明离线不提供。
+ * 偏好设置弹窗（常规与界面 / 快捷键 / 语言与离线）。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { StudioSettings } from '../core/project/settings';
 import { DEFAULT_HOTKEYS, bindingOf, findConflict, labelOf, normalizeKey } from '../core/hotkeys';
 import { LOCALES, t, type Locale } from '../i18n';
 import { Icon } from './icons';
+
+type SettingsTab = 'general' | 'hotkeys' | 'locale';
+
+function formatKeyLabel(keys: string): string {
+  if (!keys) return '未设置';
+  return keys
+    .split('+')
+    .map((part) => (part === 'space' ? 'Space' : part.length === 1 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
+    .join(' + ');
+}
+
+function ToggleSwitch({
+  checked,
+  onChange,
+  ariaLabel,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <label className="settings-switch">
+      <input
+        type="checkbox"
+        aria-label={ariaLabel}
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span className="settings-switch-track" aria-hidden="true" />
+    </label>
+  );
+}
 
 export function SettingsDialog({
   settings, onChange, onReset, onClose,
@@ -18,18 +47,17 @@ export function SettingsDialog({
   onChange: (patch: Partial<StudioSettings>) => void;
   onReset: () => void;
   onClose: () => void;
-  /** P-09 快捷键覆盖表（官方 `Setting.hotkey`） */
   hotkeys: Record<string, string>;
   onHotkeyChange: (id: string, keys: string) => void;
   onHotkeyReset: (id: string) => void;
   onHotkeyResetAll: () => void;
-  /** 界面语言（官方 Setting 里的「语言」） */
   locale: Locale;
   onLocaleChange: (locale: Locale) => void;
 }) {
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
-  /** 正在等用户按下新键的动作 id */
+  const [tab, setTab] = useState<SettingsTab>('general');
   const [capturing, setCapturing] = useState<string | null>(null);
+  const [hotkeyQuery, setHotkeyQuery] = useState('');
 
   useEffect(() => {
     if (!capturing) return;
@@ -45,117 +73,233 @@ export function SettingsDialog({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [capturing, onHotkeyChange]);
+
+  const filteredHotkeys = useMemo(() => {
+    const q = hotkeyQuery.trim().toLowerCase();
+    if (!q) return DEFAULT_HOTKEYS;
+    return DEFAULT_HOTKEYS.filter((action) => {
+      const keys = bindingOf(action.id, hotkeys);
+      return (
+        t(action.label).toLowerCase().includes(q)
+        || action.label.toLowerCase().includes(q)
+        || keys.toLowerCase().includes(q)
+        || formatKeyLabel(keys).toLowerCase().includes(q)
+      );
+    });
+  }, [hotkeyQuery, hotkeys]);
+
+  const navItems: Array<{ id: SettingsTab; icon: string; label: string }> = [
+    { id: 'general', icon: 'control', label: '常规与界面' },
+    { id: 'hotkeys', icon: 'key', label: t('快捷键') },
+    { id: 'locale', icon: 'info', label: '语言与离线' },
+  ];
+
   return (
     <div
+      className="dialog-backdrop"
       data-settings-dialog=""
       onClick={onClose}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 90, display: 'grid', placeItems: 'center',
-        background: 'rgba(0, 0, 0, 0.45)',
-      }}
+      style={{ zIndex: 90 }}
     >
-      <div
-        onClick={stop}
-        className="panel"
-        style={{ minWidth: 420, maxWidth: 560, border: '1px solid var(--line-strong)' }}
-      >
+      <div onClick={stop} className="panel dialog-panel settings-dialog-panel">
         <div className="panel-head">
           <Icon name="menu" size={13} />
           <span className="panel-title">{t('偏好设置')}</span>
           <span className="spacer" />
           <button className="head-btn" title={t('完成')} onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
-        <div className="panel-body" style={{ padding: 10, display: 'grid', gap: 10 }}>
-          <div className="prop-group">
-            <div className="group-head"><span>{t('常规')}</span></div>
-            <label className="checkbox" style={{ padding: '2px 8px' }}
-              title="删除前弹出确认对话框（官方 Setting.DeleteConfirmation）">
-              <input
-                type="checkbox"
-                checked={settings.deleteConfirmation}
-                onChange={(event) => onChange({ deleteConfirmation: event.target.checked })}
-              />
-              {t('删除确认提示')}
-            </label>
-            <label className="checkbox" style={{ padding: '2px 8px' }}
-              title="官方 Setting.ImageSmooth：开启用线性过滤（平滑但可能发糊），关闭用最近邻（像素锐利）">
-              <input
-                type="checkbox"
-                checked={settings.imageSmooth}
-                onChange={(event) => onChange({ imageSmooth: event.target.checked })}
-              />
-              {t('图片平滑显示')}
-            </label>
-          </div>
-          <div className="prop-group">
-            <div className="group-head"><span>{t('界面')}</span></div>
-            <div className="prop-row" style={{ gridTemplateColumns: '1fr 90px' }}>
-              <span className="label">{t('骨骼颜色')}</span>
-              <input
-                type="color"
-                value={settings.boneColor}
-                onChange={(event) => onChange({ boneColor: event.target.value })}
-              />
-            </div>
-            <div className="prop-row" style={{ gridTemplateColumns: '1fr 90px' }}>
-              <span className="label">{t('背景网格尺寸')}</span>
-              <input
-                type="number" min={8} max={400} step={4}
-                value={settings.backgroundGridSize}
-                onChange={(event) => onChange({ backgroundGridSize: Number(event.target.value) })}
-              />
-            </div>
-          </div>
-          <div className="prop-group">
-            <div className="group-head"><span>{t('快捷键')}</span></div>
-            <div className="muted" style={{ padding: '0 8px 4px', fontSize: 11 }}>
-              点按键格再按任意键改绑（官方 `Setting.hotkey.set`）；「默认」清掉该动作的覆盖，
-              底部的「恢复默认快捷键设置」清掉全部（官方 `Setting.hotkey.default`）。
-            </div>
-            {DEFAULT_HOTKEYS.map((action) => {
-              const keys = bindingOf(action.id, hotkeys);
-              const custom = hotkeys[action.id] !== undefined;
-              const conflict = findConflict(action.id, keys, hotkeys);
-              return (
-                <div className="prop-row" key={action.id} style={{ gridTemplateColumns: '1fr 120px 60px' }}>
-                  <span className="label">{t(action.label)}</span>
+
+        <div className="settings-shell">
+          <nav className="settings-nav" aria-label={t('偏好设置')}>
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`settings-nav-item${tab === item.id ? ' on' : ''}`}
+                data-settings-nav={item.id}
+                onClick={() => { setCapturing(null); setTab(item.id); }}
+              >
+                <Icon name={item.icon} size={14} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className={`settings-content${tab === 'hotkeys' ? ' is-hotkeys' : ''}`}>
+            {tab === 'general' && (
+              <div className="settings-pane">
+                <section className="settings-sec">
+                  <div className="settings-sec-title">{t('常规')}</div>
+                  <div className="settings-item">
+                    <div className="settings-item-text">
+                      <span className="settings-item-title">{t('删除确认提示')}</span>
+                      <span className="settings-item-desc">删除骨骼、插槽或动画前弹出确认对话框</span>
+                    </div>
+                    <ToggleSwitch
+                      ariaLabel={t('删除确认提示')}
+                      checked={settings.deleteConfirmation}
+                      onChange={(next) => onChange({ deleteConfirmation: next })}
+                    />
+                  </div>
+                  <div className="settings-item">
+                    <div className="settings-item-text">
+                      <span className="settings-item-title">{t('图片平滑显示')}</span>
+                      <span className="settings-item-desc">开启后使用线性过滤，关闭则保持像素锐利</span>
+                    </div>
+                    <ToggleSwitch
+                      ariaLabel={t('图片平滑显示')}
+                      checked={settings.imageSmooth}
+                      onChange={(next) => onChange({ imageSmooth: next })}
+                    />
+                  </div>
+                </section>
+
+                <hr className="settings-divider" />
+
+                <section className="settings-sec">
+                  <div className="settings-sec-title">{t('界面')}</div>
+                  <div className="settings-item">
+                    <div className="settings-item-text">
+                      <span className="settings-item-title">{t('骨骼颜色')}</span>
+                      <span className="settings-item-desc">舞台中骨骼线框与关节的默认显示颜色</span>
+                    </div>
+                    <label className="settings-color-pill" title="点击选择骨骼颜色">
+                      <span className="settings-color-swatch" style={{ background: settings.boneColor }} />
+                      <span className="settings-color-hex">{settings.boneColor.toUpperCase()}</span>
+                      <input
+                        type="color"
+                        value={settings.boneColor}
+                        onChange={(event) => onChange({ boneColor: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="settings-item">
+                    <div className="settings-item-text">
+                      <span className="settings-item-title">{t('背景网格尺寸')}</span>
+                      <span className="settings-item-desc">舞台透明背景棋盘格的单元格边长</span>
+                    </div>
+                    <div className="settings-unit-field">
+                      <input
+                        type="number"
+                        min={8}
+                        max={400}
+                        step={4}
+                        value={settings.backgroundGridSize}
+                        onChange={(event) => onChange({ backgroundGridSize: Number(event.target.value) })}
+                      />
+                      <span className="settings-unit">px</span>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {tab === 'hotkeys' && (
+              <div className="settings-hotkey-pane">
+                <div className="settings-hotkey-toolbar">
+                  <div className="settings-search-box">
+                    <Icon name="search" size={13} />
+                    <input
+                      type="text"
+                      placeholder="搜索动作或按键…"
+                      value={hotkeyQuery}
+                      onChange={(event) => setHotkeyQuery(event.target.value)}
+                    />
+                  </div>
                   <button
-                    className={`chip${capturing === action.id ? ' on' : ''}`}
-                    data-hotkey-bind={action.id}
-                    title={conflict ? `与「${labelOf(conflict)}」冲突` : '点击后按新键'}
-                    onClick={() => setCapturing(action.id)}
+                    className="btn"
+                    data-hotkey-reset-all=""
+                    onClick={onHotkeyResetAll}
                   >
-                    {capturing === action.id ? t('按键...') : (keys || '（无）')}
+                    恢复默认
                   </button>
-                  <button
-                    className="chip"
-                    data-hotkey-reset={action.id}
-                    disabled={!custom}
-                    onClick={() => onHotkeyReset(action.id)}
-                  >{t('默认')}</button>
                 </div>
-              );
-            })}
-            <div className="row" style={{ padding: '4px 8px' }}>
-              <button className="chip" data-hotkey-reset-all="" onClick={onHotkeyResetAll}>{t('恢复默认快捷键设置')}</button>
-            </div>
+                <div className="dialog-note">
+                  点击右侧键帽即可录制新快捷键（按 Esc 取消录制）。
+                </div>
+                <div className="settings-hotkey-list">
+                  {filteredHotkeys.map((action) => {
+                    const keys = bindingOf(action.id, hotkeys);
+                    const custom = hotkeys[action.id] !== undefined;
+                    const conflict = findConflict(action.id, keys, hotkeys);
+                    const isCapturing = capturing === action.id;
+                    return (
+                      <div className="settings-hotkey-row" key={action.id}>
+                        <div className="settings-hotkey-name">
+                          <span className="label">{t(action.label)}</span>
+                          {conflict && (
+                            <span className="settings-conflict-badge" title={`与「${labelOf(conflict)}」冲突`}>
+                              与「{labelOf(conflict)}」冲突
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className={`settings-keycap${isCapturing ? ' capturing' : ''}`}
+                          data-hotkey-bind={action.id}
+                          title={conflict ? `与「${labelOf(conflict)}」冲突` : '点击后按新键'}
+                          onClick={() => setCapturing(action.id)}
+                        >
+                          {isCapturing ? '请按下按键…' : formatKeyLabel(keys)}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost settings-hotkey-reset"
+                          data-hotkey-reset={action.id}
+                          disabled={!custom}
+                          onClick={() => onHotkeyReset(action.id)}
+                        >
+                          {t('默认')}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {filteredHotkeys.length === 0 && (
+                    <div className="dialog-note" style={{ padding: '20px 12px', textAlign: 'center' }}>
+                      没有匹配的快捷键
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {tab === 'locale' && (
+              <div className="settings-pane">
+                <section className="settings-sec">
+                  <div className="settings-sec-title">{t('语言')}</div>
+                  <div className="settings-item">
+                    <div className="settings-item-text">
+                      <span className="settings-item-title">界面显示语言</span>
+                      <span className="settings-item-desc">切换菜单栏、面板标题与检查器文本语言</span>
+                    </div>
+                    <select
+                      className="dialog-input"
+                      data-locale-select=""
+                      value={locale}
+                      onChange={(event) => onLocaleChange(event.target.value as Locale)}
+                      style={{ width: 170 }}
+                    >
+                      {LOCALES.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+                    </select>
+                  </div>
+                </section>
+
+                <hr className="settings-divider" />
+
+                <div className="settings-offline-card">
+                  <span className="settings-offline-title">离线工作模式</span>
+                  <span className="settings-offline-desc">
+                    BoneStudio 以纯本地离线模式运行，项目文件、纹理资源与偏好设置均直接保存在本地环境，无需登录或连接云端账户服务。
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
-          <div className="prop-group">
-            <div className="group-head"><span>{t('账户 / 语言')}</span></div>
-            <div className="prop-row" style={{ gridTemplateColumns: '1fr 150px' }}>
-              <span className="label">{t('语言')}</span>
-              <select data-locale-select="" value={locale} onChange={(event) => onLocaleChange(event.target.value as Locale)}>
-                {LOCALES.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-              </select>
-            </div>
-            <div className="muted" style={{ padding: '0 8px', fontSize: 11, lineHeight: 1.6 }}>
-              账户与云服务依赖官方在线接口 —— 离线版本没有对应服务端，因此在范围之外（见 docs/ACCEPTANCE.md 的 P2 段）。
-            </div>
-          </div>
-          <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-            <button className="chip" onClick={onReset}>{t('重置所有偏好设置')}</button>
-            <button className="chip on" onClick={onClose}>{t('完成')}</button>
-          </div>
+        </div>
+
+        <div className="dialog-foot">
+          <button className="btn btn-ghost" style={{ marginRight: 'auto' }} onClick={onReset}>{t('重置所有偏好设置')}</button>
+          <button className="btn btn-primary" onClick={onClose}>{t('完成')}</button>
         </div>
       </div>
     </div>

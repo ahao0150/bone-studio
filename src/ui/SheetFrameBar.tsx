@@ -60,12 +60,14 @@ export function SheetFrameBar(props: SheetFrameBarProps) {
     <div className="transform-bar sheet-bar" data-sheet-bar={placeMode}>
       <span className="sb-box sb-flip">
         <button
+          type="button"
           className={'tb-ico' + (values.flipX ? ' on' : '')}
           data-sheet-flip-x=""
           title="水平翻转（按住 Shift 键翻转所有帧）"
           onClick={(event) => onFlip('x', event.shiftKey)}
         ><Icon name="flipX" size={13} /></button>
         <button
+          type="button"
           className={'tb-ico' + (values.flipY ? ' on' : '')}
           data-sheet-flip-y=""
           title="垂直翻转（按住 Shift 键翻转所有帧）"
@@ -73,15 +75,17 @@ export function SheetFrameBar(props: SheetFrameBarProps) {
         ><Icon name="flipY" size={13} /></button>
       </span>
       <span className="sb-box sb-main">
-        <span className="sb-tabs">
+        <span className="sb-tabs seg-control">
           <button
-            className={'sb-tab' + (placeMode === 'absolute' ? ' on' : '')}
+            type="button"
+            className={'sb-tab seg-btn' + (placeMode === 'absolute' ? ' on' : '')}
             data-sheet-mode="absolute"
             title="自由拖动当前帧"
             onClick={() => onPlaceMode('absolute')}
           >绝对</button>
           <button
-            className={'sb-tab' + (placeMode === 'relative' ? ' on' : '')}
+            type="button"
+            className={'sb-tab seg-btn' + (placeMode === 'relative' ? ' on' : '')}
             data-sheet-mode="relative"
             title="相对舞台原点"
             onClick={() => onPlaceMode('relative')}
@@ -97,6 +101,7 @@ export function SheetFrameBar(props: SheetFrameBarProps) {
             <span className="anchor-grid">
               {SHEET_ANCHORS.map((anchor) => (
                 <button
+                  type="button"
                   key={anchor.id}
                   className={'anchor' + (Math.abs(pivotUiX - anchor.x) < 1e-9 && Math.abs(pivotUiY - anchor.y) < 1e-9 ? ' on' : '')}
                   data-sheet-anchor={anchor.id}
@@ -109,7 +114,7 @@ export function SheetFrameBar(props: SheetFrameBarProps) {
             {field('pivot-y', '轴心 Y（0 = 图片中心）', pivotUiY, (next) => onPivot(pivotUiX, next))}
           </>
         )}
-        <button className="sb-apply" data-sheet-apply-all="" title="应用所有帧" onClick={onApplyAll}>应用所有帧</button>
+        <button type="button" className="btn sb-apply" data-sheet-apply-all="" title="应用所有帧" onClick={onApplyAll}>应用所有帧</button>
       </span>
     </div>
   );

@@ -93,14 +93,31 @@ export function CurvePanel(props: CurvePanelProps) {
     { id: 'easeInOut', label: CURVE_PRESETS.easeInOut.label },
   ];
 
+  const isPresetActive = (id: CurvePresetName): boolean => {
+    if (!state) return false;
+    if (id === 'step' || id === 'linear') return state.kind === id;
+    if (state.kind !== 'curve' || points.length !== 4) return false;
+    const presetPoints = CURVE_PRESETS[id].points;
+    return presetPoints.every((v, idx) => Math.abs(v - points[idx]) < 1e-3);
+  };
+
   return (
     <div className="curve-panel">
       <div className="curve-head">
-        <span className="muted">
-          {target ? `${target.bone} @ ${target.frame} 帧` : '选中一个关键帧'}
-        </span>
+        {target ? (
+          <span className="curve-target">
+            <span className="curve-bone">{target.bone}</span>
+            <span className="curve-at">@ {target.frame} 帧</span>
+          </span>
+        ) : (
+          <span className="muted">选中一个关键帧</span>
+        )}
         <span className="spacer" />
-        <span className="muted">{state ? `${state.kind}${state.duration ? ` · ${state.duration} 帧` : ''}` : ''}</span>
+        {state && (
+          <span className="curve-kind">
+            {state.kind}{state.duration ? ` · ${state.duration} 帧` : ''}
+          </span>
+        )}
       </div>
       <svg
         ref={svgRef}
@@ -120,6 +137,12 @@ export function CurvePanel(props: CurvePanelProps) {
         ))}
         <line x1={PAD} y1={toY(0)} x2={W - PAD} y2={toY(1)} className="curve-linear" />
         <polyline points={polyline} className={`curve-line${state?.kind === 'step' ? ' stepped' : ''}`} />
+        {state && (
+          <>
+            <circle cx={toX(0)} cy={toY(0)} r={2.5} className="curve-endpoint" />
+            <circle cx={toX(1)} cy={toY(1)} r={2.5} className="curve-endpoint" />
+          </>
+        )}
         {handles.map((handle, index) => (
           <g key={`h-${index}`}>
             <line x1={toX(index === 0 ? 0 : 1)} y1={toY(index === 0 ? 0 : 1)} x2={handle.x} y2={handle.y} className="curve-arm" />
@@ -132,14 +155,14 @@ export function CurvePanel(props: CurvePanelProps) {
             />
           </g>
         ))}
-        <text x={2} y={12} className="curve-label">100</text>
-        <text x={2} y={H - 4} className="curve-label">0</text>
+        <text x={4} y={PAD + 4} className="curve-label">100</text>
+        <text x={10} y={H - PAD + 2} className="curve-label">0</text>
       </svg>
       <div className="curve-presets">
         {presetButtons.map((entry) => (
           <button
             key={entry.id}
-            className="chip"
+            className={`chip${isPresetActive(entry.id) ? ' on' : ''}`}
             data-curve-preset={entry.id}
             disabled={!target}
             onClick={() => onPreset(entry.id)}

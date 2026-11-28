@@ -21,7 +21,7 @@ export interface PluginDialogProps {
   onClose: () => void;
 }
 
-const COLUMNS = '1fr 62px 84px 66px 168px';
+const COLUMNS = 'minmax(0, 1fr) 62px 84px 66px 168px';
 
 export function PluginDialog({
   plugins, onInstallFile, onInstallUrl, onToggle, onRemove, onRun, onClose,
@@ -37,11 +37,12 @@ export function PluginDialog({
   };
   return (
     <div
+      className="dialog-backdrop"
       data-plugin-dialog=""
       onClick={onClose}
-      style={{ position: 'fixed', inset: 0, zIndex: 95, display: 'grid', placeItems: 'center', background: 'rgba(0, 0, 0, 0.45)' }}
+      style={{ zIndex: 95 }}
     >
-      <div onClick={stop} className="panel" style={{ minWidth: 620, maxWidth: 780, border: '1px solid var(--line-strong)' }}>
+      <div onClick={stop} className="panel dialog-panel" style={{ width: 700 }}>
         <div className="panel-head">
           <Icon name="layers" size={13} />
           <span className="panel-title">插件管理</span>
@@ -49,9 +50,9 @@ export function PluginDialog({
           <span className="muted" style={{ fontSize: 11 }} data-plugin-count={plugins.length}>已安装插件 {plugins.length} 款</span>
           <button className="head-btn" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
-        <div className="panel-body" style={{ padding: 10, display: 'grid', gap: 8, maxHeight: '62vh', overflow: 'auto' }}>
+        <div className="dialog-body">
           <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-            <button className="chip" data-plugin-pick="" onClick={() => fileRef.current?.click()}>选择插件...</button>
+            <button className="btn" data-plugin-pick="" onClick={() => fileRef.current?.click()}>选择插件...</button>
             <input
               ref={fileRef}
               type="file"
@@ -66,7 +67,7 @@ export function PluginDialog({
             />
             <input
               type="text"
-              className="url-input"
+              className="dialog-input url-input"
               data-plugin-url=""
               placeholder="或粘贴插件模块 URL（ESM）"
               value={url}
@@ -74,14 +75,14 @@ export function PluginDialog({
               onKeyDown={(event) => { if (event.key === 'Enter') installUrl(); }}
               style={{ flex: 1, minWidth: 180 }}
             />
-            <button className="chip" data-plugin-install-url="" disabled={url.trim() === ''} onClick={installUrl}>从 URL 安装</button>
+            <button className="btn btn-primary" data-plugin-install-url="" disabled={url.trim() === ''} onClick={installUrl}>从 URL 安装</button>
           </div>
-          <span className="muted" style={{ fontSize: 11 }}>
+          <span className="dialog-note">
             插件是 ESM 模块，导出 <code>activate(api)</code>；用 <code>api.registerCapability()</code> 注册能力
-            （只产出命令，编辑器审阅后应用 → 可撤销）。插件与编辑器同源运行，**不是沙箱**，只装可信插件。
+            （只产出命令，编辑器审阅后应用 → 可撤销）。插件与编辑器同源运行，不是沙箱，只装可信插件。
           </span>
-          <div style={{ display: 'grid', gap: 4 }}>
-            <div className="table-row" style={{ gridTemplateColumns: COLUMNS, color: 'var(--text-mute)', fontSize: 11 }}>
+          <div className="plugin-table">
+            <div className="table-head" style={{ gridTemplateColumns: COLUMNS }}>
               <span>名称</span><span>版本</span><span>作者</span><span>状态</span><span>操作</span>
             </div>
             {plugins.map((plugin) => (
@@ -89,7 +90,7 @@ export function PluginDialog({
                 key={plugin.id}
                 className="table-row"
                 data-plugin-row={plugin.id}
-                style={{ gridTemplateColumns: COLUMNS, alignItems: 'center' }}
+                style={{ gridTemplateColumns: COLUMNS }}
                 title={plugin.description ?? plugin.entry ?? ''}
               >
                 <span>{plugin.name}</span>
@@ -106,11 +107,14 @@ export function PluginDialog({
               </div>
             ))}
             {plugins.length === 0 && (
-              <span className="muted" style={{ fontSize: 11, padding: '6px 2px' }}>
+              <div className="dialog-note" style={{ padding: '14px 12px', textAlign: 'center', background: 'var(--bg-sunken)' }}>
                 还没有安装插件 —— 用「选择插件...」导入清单 JSON / 单文件 .js，或粘贴模块 URL
-              </span>
+              </div>
             )}
           </div>
+        </div>
+        <div className="dialog-foot">
+          <button className="btn" onClick={onClose}>关闭</button>
         </div>
       </div>
     </div>

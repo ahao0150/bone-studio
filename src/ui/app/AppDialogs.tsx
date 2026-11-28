@@ -84,49 +84,59 @@ export function AppDialogs(props: AppDialogsProps) {
   return (
     <>
       {props.symbolPicker && (
-        <>
-          <div className="stage-menu-backdrop" onClick={props.onCloseSymbolPicker} />
-          <div className="paste-dialog" data-symbol-picker>
-            <h3>转换为元件</h3>
-            <div className="symbol-list">
-              {(player?.armatureNames() ?? []).filter((name) => name !== player?.skeleton.armature.name).map((name) => (
-                <button key={name} data-symbol-option={name} onClick={() => {
-                  const picker = props.symbolPicker;
-                  props.onCloseSymbolPicker();
-                  if (picker) props.onConvertSymbol(picker, name);
-                }}>{name}</button>
-              ))}
+        <div className="dialog-backdrop" style={{ zIndex: 140 }} onClick={props.onCloseSymbolPicker}>
+          <div className="panel dialog-panel paste-dialog" data-symbol-picker onClick={(event) => event.stopPropagation()}>
+            <div className="panel-head">
+              <span className="panel-title">转换为元件</span>
+              <span className="spacer" />
+              <HeadButton icon="x" title="关闭" onClick={props.onCloseSymbolPicker} />
             </div>
-            <div className="row">
-              <button data-symbol-action="cancel" onClick={props.onCloseSymbolPicker}>取消</button>
+            <div className="dialog-body">
+              <div className="symbol-list">
+                {(player?.armatureNames() ?? []).filter((name) => name !== player?.skeleton.armature.name).map((name) => (
+                  <button key={name} className="btn" data-symbol-option={name} onClick={() => {
+                    const picker = props.symbolPicker;
+                    props.onCloseSymbolPicker();
+                    if (picker) props.onConvertSymbol(picker, name);
+                  }}>{name}</button>
+                ))}
+              </div>
+            </div>
+            <div className="dialog-foot">
+              <button className="btn" data-symbol-action="cancel" onClick={props.onCloseSymbolPicker}>取消</button>
             </div>
           </div>
-        </>
+        </div>
       )}
 
       {props.pasteDialog && (
-        <>
-          <div className="stage-menu-backdrop" onClick={() => props.onChangePasteDialog(null)} />
-          <div className="paste-dialog" data-paste-dialog>
-            <h3>选择粘贴内容</h3>
-            <label>
-              <input type="checkbox" data-paste-option="children" checked={props.pasteDialog.children}
-                onChange={(event) => props.pasteDialog && props.onChangePasteDialog({ ...props.pasteDialog, children: event.target.checked })} />
-              子骨骼
-            </label>
-            <label>
-              <input type="checkbox" data-paste-option="keyFrames" checked={props.pasteDialog.keyFrames}
-                onChange={(event) => props.pasteDialog && props.onChangePasteDialog({ ...props.pasteDialog, keyFrames: event.target.checked })} />
-              动画关键帧
-            </label>
-            <div className="row">
-              <button data-paste-action="cancel" onClick={() => props.onChangePasteDialog(null)}>取消</button>
-              <button data-paste-action="ok" onClick={() => {
+        <div className="dialog-backdrop" style={{ zIndex: 140 }} onClick={() => props.onChangePasteDialog(null)}>
+          <div className="panel dialog-panel paste-dialog" data-paste-dialog onClick={(event) => event.stopPropagation()}>
+            <div className="panel-head">
+              <span className="panel-title">选择粘贴内容</span>
+              <span className="spacer" />
+              <HeadButton icon="x" title="关闭" onClick={() => props.onChangePasteDialog(null)} />
+            </div>
+            <div className="dialog-body" style={{ gap: 6 }}>
+              <label className="paste-opt">
+                <input type="checkbox" data-paste-option="children" checked={props.pasteDialog.children}
+                  onChange={(event) => props.pasteDialog && props.onChangePasteDialog({ ...props.pasteDialog, children: event.target.checked })} />
+                子骨骼
+              </label>
+              <label className="paste-opt">
+                <input type="checkbox" data-paste-option="keyFrames" checked={props.pasteDialog.keyFrames}
+                  onChange={(event) => props.pasteDialog && props.onChangePasteDialog({ ...props.pasteDialog, keyFrames: event.target.checked })} />
+                动画关键帧
+              </label>
+            </div>
+            <div className="dialog-foot">
+              <button className="btn" data-paste-action="cancel" onClick={() => props.onChangePasteDialog(null)}>取消</button>
+              <button className="btn btn-primary" data-paste-action="ok" onClick={() => {
                 if (props.pasteDialog) props.onConfirmPasteDialog(props.pasteDialog);
               }}>确定</button>
             </div>
           </div>
-        </>
+        </div>
       )}
 
       {props.swapTarget && player?.atlas && (
@@ -194,48 +204,50 @@ export function AppDialogs(props: AppDialogsProps) {
       )}
 
       {props.aiLockPrompt && (
-        <div className="confirm-dialog" data-ai-lock-prompt="" onClick={props.onCloseAiLockPrompt}>
-          <div className="panel ailock-panel" role="dialog" aria-labelledby="ailock-title" onClick={(event) => event.stopPropagation()}
+        <div className="dialog-backdrop confirm-dialog" data-ai-lock-prompt="" onClick={props.onCloseAiLockPrompt}>
+          <div className="panel dialog-panel ailock-panel" role="dialog" aria-labelledby="ailock-title" onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => { if (event.key === 'Escape') props.onCloseAiLockPrompt(); }}>
-            <div className="ailock-head">
-              <span className="ailock-icon" aria-hidden="true">🔒</span>
-              <div className="ailock-headtext">
-                <span id="ailock-title" className="ailock-title">工程正被 agent 编辑</span>
-                <span className="ailock-sub">为避免和 agent 的写入冲突，请选择打开方式</span>
+            <div className="dialog-body">
+              <div className="ailock-head">
+                <span className="ailock-icon" aria-hidden="true">🔒</span>
+                <div className="ailock-headtext">
+                  <span id="ailock-title" className="ailock-title">工程正被 agent 编辑</span>
+                  <span className="ailock-sub">为避免和 agent 的写入冲突，请选择打开方式</span>
+                </div>
+              </div>
+              <div className="ailock-info confirm-message">
+                <div className="ailock-kv"><span className="ailock-k">工程</span><span className="ailock-v" title={props.aiLockPrompt.sample.name}>{props.aiLockPrompt.sample.name}</span></div>
+                <div className="ailock-kv"><span className="ailock-k">持锁 agent</span><span className="ailock-v" title={props.aiLockPrompt.holder}><span className="ailock-dot" />{props.aiLockPrompt.holder}</span></div>
+              </div>
+              <div className="ailock-actions">
+                <button className="ailock-opt primary" data-ai-lock-watch="" autoFocus onClick={() => {
+                  const { sample: entry, sessionId } = props.aiLockPrompt!;
+                  props.onCloseAiLockPrompt();
+                  window.open(`/?aiproject=${encodeURIComponent(entry.name)}&live=1&readonly=1&agent=${encodeURIComponent(sessionId)}`, '_blank');
+                }}>
+                  <span className="ailock-opt-icon">👁</span>
+                  <span className="ailock-opt-text"><span className="ailock-opt-label">只读观看（新标签页）</span><span className="ailock-opt-desc">实时看 agent 的编辑，不会影响它（推荐）</span></span>
+                </button>
+                <button className="ailock-opt" data-ai-lock-new="" onClick={() => {
+                  const name = props.aiLockPrompt!.sample.name;
+                  props.onCloseAiLockPrompt();
+                  props.onNewFromAiProject(name);
+                }}>
+                  <span className="ailock-opt-icon">＋</span>
+                  <span className="ailock-opt-text"><span className="ailock-opt-label">基于它新建</span><span className="ailock-opt-desc">复制当前已保存的版本，保存为 projects/ 里的独立新工程</span></span>
+                </button>
+                <button className="ailock-opt warn" data-ai-lock-open="" onClick={() => {
+                  const entry = props.aiLockPrompt!.sample;
+                  props.onCloseAiLockPrompt();
+                  props.onLoadSample(entry);
+                }}>
+                  <span className="ailock-opt-icon">⚠</span>
+                  <span className="ailock-opt-text"><span className="ailock-opt-label">仍然打开编辑</span><span className="ailock-opt-desc">只是本地副本，不写回工作区，可能很快与 agent 不一致</span></span>
+                </button>
               </div>
             </div>
-            <div className="ailock-info confirm-message">
-              <div className="ailock-kv"><span className="ailock-k">工程</span><span className="ailock-v" title={props.aiLockPrompt.sample.name}>{props.aiLockPrompt.sample.name}</span></div>
-              <div className="ailock-kv"><span className="ailock-k">持锁 agent</span><span className="ailock-v" title={props.aiLockPrompt.holder}><span className="ailock-dot" />{props.aiLockPrompt.holder}</span></div>
-            </div>
-            <div className="ailock-actions">
-              <button className="ailock-opt primary" data-ai-lock-watch="" autoFocus onClick={() => {
-                const { sample: entry, sessionId } = props.aiLockPrompt!;
-                props.onCloseAiLockPrompt();
-                window.open(`/?aiproject=${encodeURIComponent(entry.name)}&live=1&readonly=1&agent=${encodeURIComponent(sessionId)}`, '_blank');
-              }}>
-                <span className="ailock-opt-icon">👁</span>
-                <span className="ailock-opt-text"><span className="ailock-opt-label">只读观看（新标签页）</span><span className="ailock-opt-desc">实时看 agent 的编辑，不会影响它（推荐）</span></span>
-              </button>
-              <button className="ailock-opt" data-ai-lock-new="" onClick={() => {
-                const name = props.aiLockPrompt!.sample.name;
-                props.onCloseAiLockPrompt();
-                props.onNewFromAiProject(name);
-              }}>
-                <span className="ailock-opt-icon">＋</span>
-                <span className="ailock-opt-text"><span className="ailock-opt-label">基于它新建</span><span className="ailock-opt-desc">复制当前已保存的版本，保存为 projects/ 里的独立新工程</span></span>
-              </button>
-              <button className="ailock-opt warn" data-ai-lock-open="" onClick={() => {
-                const entry = props.aiLockPrompt!.sample;
-                props.onCloseAiLockPrompt();
-                props.onLoadSample(entry);
-              }}>
-                <span className="ailock-opt-icon">⚠</span>
-                <span className="ailock-opt-text"><span className="ailock-opt-label">仍然打开编辑</span><span className="ailock-opt-desc">只是本地副本，不写回工作区，可能很快与 agent 不一致</span></span>
-              </button>
-            </div>
-            <div className="ailock-foot">
-              <button className="ailock-cancel" data-ai-lock-cancel="" onClick={props.onCloseAiLockPrompt}>取消</button>
+            <div className="dialog-foot">
+              <button className="btn btn-ghost" data-ai-lock-cancel="" onClick={props.onCloseAiLockPrompt}>取消</button>
             </div>
           </div>
         </div>
@@ -281,11 +293,13 @@ export function AppDialogs(props: AppDialogsProps) {
 
       {props.notice && (
         <div
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'grid', placeItems: 'center', zIndex: 60 }}
+          className="dialog-backdrop"
+          style={{ zIndex: 60 }}
           onClick={props.onCloseNotice}
         >
           <div
-            style={{ width: 460, background: 'var(--bg-panel)', border: '1px solid var(--line-strong)', borderRadius: 4, boxShadow: '0 22px 60px rgba(0,0,0,.6)' }}
+            className="panel dialog-panel"
+            style={{ width: 460 }}
             onClick={(event) => event.stopPropagation()}
           >
             <div className="panel-head">
@@ -293,7 +307,10 @@ export function AppDialogs(props: AppDialogsProps) {
               <span className="spacer" />
               <HeadButton icon="x" title="关闭" onClick={props.onCloseNotice} />
             </div>
-            <div data-notice="" style={{ padding: 14, lineHeight: 1.8, whiteSpace: 'pre-wrap', color: 'var(--text-dim)' }}>{props.notice}</div>
+            <div className="dialog-body" data-notice="" style={{ lineHeight: 1.75, whiteSpace: 'pre-wrap', color: 'var(--text-dim)' }}>{props.notice}</div>
+            <div className="dialog-foot">
+              <button className="btn btn-primary" onClick={props.onCloseNotice}>确定</button>
+            </div>
           </div>
         </div>
       )}

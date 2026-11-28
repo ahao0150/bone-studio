@@ -157,7 +157,7 @@ export function ProjectBrowser({
         key={`b-${row.index}`}
         className={`scene-row${boneSelected ? ' selected' : ''}${boneHidden ? ' concealed' : ''}`}
         data-bone-row={row.name}
-        style={{ paddingLeft: SCENE_FLAG_GUTTER + 4 + (depth + 1) * 14 }}
+        style={{ paddingLeft: SCENE_FLAG_GUTTER + 6 + (depth + 1) * 15 }}
         onClick={(event) => {
           if (lockedBones.has(row.name)) return;
           if (event.shiftKey || event.ctrlKey) onToggleBoneSelection?.(row.name);
@@ -207,7 +207,7 @@ export function ProjectBrowser({
           className={`scene-row${(selectedSlots?.has(slot.name) || selectedSlot === slot.name) ? ' selected' : ''}${slotHidden ? ' concealed' : ''}`}
           data-slot-row={slot.name}
           data-slot-displays={displays.length}
-          style={{ paddingLeft: SCENE_FLAG_GUTTER + 4 + (depth + 2) * 14 }}
+          style={{ paddingLeft: SCENE_FLAG_GUTTER + 6 + (depth + 2) * 15 }}
           onClick={(event) => {
             if (slotLocked) return;
             if (event.shiftKey || event.ctrlKey) onToggleSlotSelection?.(slot.name);
@@ -250,7 +250,7 @@ export function ProjectBrowser({
             key={`d-${slot.name}-${index}`}
             className={`scene-row${selectedSlot === slot.name && active ? ' selected' : ''}${slotHidden ? ' concealed' : ''}`}
             data-display-row={`${slot.name}#${index}`}
-            style={{ paddingLeft: SCENE_FLAG_GUTTER + 4 + (depth + 3) * 14 }}
+            style={{ paddingLeft: SCENE_FLAG_GUTTER + 6 + (depth + 3) * 15 }}
             onClick={() => { if (!slotLocked) onSelectSlot(slot.name); }}
             title={`${displayKind.label}${active ? ' · 使用中' : ''}`}
           >
@@ -316,7 +316,7 @@ export function ProjectBrowser({
           <div
             className="scene-row"
             data-armature-row={player.skeleton.armature.name}
-            style={{ paddingLeft: SCENE_FLAG_GUTTER + 4 }}
+            style={{ paddingLeft: SCENE_FLAG_GUTTER + 6 }}
             title="骨架"
           >
             <ArmatureFlags

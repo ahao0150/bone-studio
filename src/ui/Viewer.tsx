@@ -183,7 +183,7 @@ export function Viewer(props: ViewerProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [tabMenu]);
-  const divider = <span style={{ width: 1, height: 14, background: 'var(--line-soft)' }} />;
+  const divider = <span className="vf-divider" />;
   const gridTool = tool === 'mesh' || tool === 'meshAdd' || tool === 'meshDelete' || tool === 'meshOutline';
   const showingWelcome = Boolean(props.welcome) || !player;
   const docTabs: Array<{ id: string; name: string; pinned?: boolean }> = [
@@ -216,13 +216,13 @@ export function Viewer(props: ViewerProps) {
             {doc.name}
             {!doc.pinned && (
               <button
+                type="button"
                 className="x"
                 title="关闭"
                 onClick={(event) => {
                   event.stopPropagation();
                   onCloseDoc?.(doc.id);
                 }}
-                style={{ background: 'transparent', border: 0, color: 'inherit', cursor: 'pointer', padding: 0 }}
               >×</button>
             )}
           </div>
@@ -362,9 +362,9 @@ export function Viewer(props: ViewerProps) {
         <span className="row" style={{ gap: 4 }}>
           背景
           <select
+            className="vf-bg-select"
             value={backgroundId}
             onChange={(event) => onBackground(event.target.value)}
-            style={{ padding: '0 2px', maxWidth: 160 }}
             title="画布背景（默认与 DragonBones 相同的棋盘）"
           >
             {backgrounds.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}

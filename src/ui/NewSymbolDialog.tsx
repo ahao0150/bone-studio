@@ -31,39 +31,42 @@ export function NewSymbolDialog({ existing, onCreate, onClose }: NewSymbolDialog
 
   return (
     <div
+      className="dialog-backdrop"
       data-new-symbol-dialog=""
       onClick={onClose}
-      style={{ position: 'fixed', inset: 0, zIndex: 96, display: 'grid', placeItems: 'center', background: 'rgba(0, 0, 0, 0.45)' }}
+      style={{ zIndex: 96 }}
     >
-      <div onClick={stop} className="panel" style={{ width: 430, border: '1px solid var(--line-strong)' }}>
+      <div onClick={stop} className="panel dialog-panel" style={{ width: 440 }}>
         <div className="panel-head">
           <Icon name="plus" size={13} />
           <span className="panel-title">新建元件</span>
           <span className="spacer" />
           <button className="head-btn" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
-        <div className="panel-body" style={{ padding: 12, display: 'grid', gap: 10 }}>
-          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-            <span className="muted" style={{ fontSize: 11 }}>类型：</span>
-            <button className={'chip' + (kind === 'armature' ? ' on' : '')} data-symbol-kind="armature" onClick={() => setKind('armature')}>骨架</button>
-            <button className={'chip' + (kind === 'sheet' ? ' on' : '')} data-symbol-kind="sheet" onClick={() => setKind('sheet')}>序列帧</button>
+        <div className="dialog-body">
+          <div className="dialog-row">
+            <span className="dialog-row-label">类型</span>
+            <div className="seg-control" style={{ width: 'fit-content' }}>
+              <button className={'seg-btn' + (kind === 'armature' ? ' on' : '')} data-symbol-kind="armature" onClick={() => setKind('armature')}>骨架</button>
+              <button className={'seg-btn' + (kind === 'sheet' ? ' on' : '')} data-symbol-kind="sheet" onClick={() => setKind('sheet')}>序列帧</button>
+            </div>
           </div>
-          <label className="row" style={{ gap: 8, alignItems: 'center' }}>
-            <span className="muted" style={{ fontSize: 11 }}>元件名：</span>
+          <label className="dialog-row">
+            <span className="dialog-row-label">元件名</span>
             <input
+              className="dialog-input"
               data-symbol-name=""
               type="text"
               value={name}
               onChange={(event) => { setName(event.target.value); setError(null); }}
               onKeyDown={(event) => { if (event.key === 'Enter') submit(); }}
-              style={{ flex: 1 }}
             />
           </label>
-          {error && <span style={{ color: '#ff9a9a', fontSize: 11 }} data-symbol-error="">{error}</span>}
-          <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
-            <button className="chip" onClick={onClose}>取消</button>
-            <button className="chip" data-symbol-create="" onClick={submit}>创建</button>
-          </div>
+          {error && <span className="dialog-error" data-symbol-error="">{error}</span>}
+        </div>
+        <div className="dialog-foot">
+          <button className="btn" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" data-symbol-create="" onClick={submit}>创建</button>
         </div>
       </div>
     </div>
