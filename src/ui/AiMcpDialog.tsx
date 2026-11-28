@@ -82,6 +82,16 @@ export function AiMcpDialog({ onClose, sampleName, onOpenProject }: { onClose: (
       .catch((e) => setError(`读不到 /api/mcp/info（${e instanceof Error ? e.message : e}）—— 只有 dev server（npm run dev）提供这个接口，下面用占位路径。`));
   };
   useEffect(reload, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
   const root = repoPathFor(os, info);
   const origin = window.location.origin;
   const liveUrl = `${origin}/?aiproject=${encodeURIComponent(sampleName || '<工程名>')}&live=1`;

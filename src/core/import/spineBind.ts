@@ -8,7 +8,7 @@
  *   取样）。没有图集信息（Node 的 images/ 目录）时保持原值，兼容既有导入行为。
  */
 import type { SpineJson, SpineAttachment, SpineSkeleton } from './spineCommon';
-import { attachmentNames, inheritFlags, r2 } from './spineCommon';
+import { attachmentNames, inheritFlags, normalizeSpineSkins, r2 } from './spineCommon';
 
 /** 一张贴图在 atlas 页里的位置（页面像素；`width/height` 是未旋转的逻辑尺寸）。 */
 export interface RegionInfo {
@@ -124,7 +124,7 @@ export function convertBindPose(sk: SpineJson, runtime: SpineSkeleton, regions?:
     return o;
   });
 
-  const skin = (sk.skins ?? []).map((sn) => ({
+  const skin = normalizeSpineSkins(sk.skins).map((sn) => ({
     name: sn.name ?? '',
     slot: Object.entries(sn.attachments ?? {}).map(([slotName, as]) => ({
       name: slotName,

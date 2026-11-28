@@ -6,6 +6,7 @@
  *   - `Menu.Help.About`     关于 → 版本与清洁室说明
  *   - 快捷键速查（官方 `docs/DBPRO-SPEC.md` §7 的权威快捷键表）
  */
+import { useEffect } from 'react';
 import { Icon } from './icons';
 
 export type HelpTopic = 'shortcuts' | 'about' | 'learn';
@@ -13,24 +14,28 @@ export type HelpTopic = 'shortcuts' | 'about' | 'learn';
 const SHORTCUTS: Array<[string, string]> = [
   ['Q / W / E / R', '选择 · 姿态 · 创建骨骼 · 权重'],
   ['Z / X / C / V', '平移 · 旋转 · 缩放 · 自由变换'],
-  ['B / N / M', '网格编辑 · 加点 · 删点（进入网格模式后）'],
-  ['L', '手动绘制边线（自定义线）'],
+  ['B / N / M', '网格编辑 · 加点 · 删点（网格模式）；非网格模式为选父 / 子 / 兄弟'],
   ['H', '抓手（时间轴聚焦时 = 下一个关键帧）'],
+  ['Ctrl+Tab', '切换骨架装配 / 动画制作模式'],
   ['T / G', '前一帧 / 后一帧'],
   ['Y / H', '上一个 / 下一个关键帧'],
-  ['J / K', '添加补间 / 添加关键帧'],
-  ['空格', '播放 / 暂停'],
+  ['Home', '回到起点（第 0 帧）'],
+  ['J / K', '添加补间 / 打或删关键帧'],
+  ['空格 / Enter', '播放 / 暂停'],
   ['方向键', '微调选中对象（Shift 加速 · Ctrl 精细）'],
   ['= / -', '前置 / 后置层级（Ctrl 变体为置顶 / 置底）'],
   ['1..0', '应用组（Ctrl+1..0 存组）'],
   ['F2', '重命名'],
-  ['Ctrl+O / Ctrl+N / Ctrl+S', '打开文件 · 新建项目 · 保存项目(.dbproj)'],
-  ['Ctrl+E', '导出骨架 JSON'],
-  ['Ctrl+Z / Ctrl+Y', '撤销 / 重做'],
+  ['F', '适应窗口'],
+  ['Ctrl+N / Ctrl+O', '新建项目 · 打开项目…'],
+  ['Ctrl+S / Ctrl+Shift+S', '保存项目 · 项目另存为…'],
+  ['Ctrl+E', '导出…'],
+  ['Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y', '撤销 / 重做'],
   ['Ctrl+Shift+C / Ctrl+Shift+V', '复制 / 粘贴变换'],
   ['Ctrl+B / Ctrl+I', '显示骨骼 / 显示图片'],
-  ['Ctrl+; / Ctrl+Alt+;', '隐藏参考线 / 启用参考线'],
-  ['Ctrl+,', '偏好设置'],
+  ['Ctrl+; / Ctrl+Alt+;', '切换辅助标尺 / 显示辅助标尺'],
+  ['Ctrl+,', '偏好设置…'],
+  ['?', '快捷键速查'],
 ];
 
 const DOCS: Array<[string, string]> = [
@@ -47,6 +52,16 @@ export function HelpDialog({
   onTopic: (topic: HelpTopic) => void;
   onClose: () => void;
 }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   const tabs: Array<{ id: HelpTopic; label: string }> = [
     { id: 'shortcuts', label: '快捷键速查' },

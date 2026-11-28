@@ -31,7 +31,6 @@ export interface UseMeshEditActionsParams {
   setSelectedSlot: Dispatch<SetStateAction<string | null>>;
   setSelectedSlots: Dispatch<SetStateAction<Set<string>>>;
   hiddenSlots: Set<string>;
-  showBones: boolean;
   boneVisibleFilter: boolean;
   deleteConfirmation: boolean;
   requireArmatureMode: (what: string) => boolean;
@@ -47,7 +46,7 @@ export interface UseMeshEditActionsParams {
 export function useMeshEditActions(params: UseMeshEditActionsParams) {
   const {
     player, playerRef, editMode, editModeRef, atlasUrl, version, tool, setTool,
-    selectedSlot, setSelectedSlot, setSelectedSlots, hiddenSlots, showBones, boneVisibleFilter,
+    selectedSlot, setSelectedSlot, setSelectedSlots, hiddenSlots, boneVisibleFilter,
     deleteConfirmation, requireArmatureMode, pushHistory, runSlotEdit, refresh, flash,
     setNotice, setModelVersion, setConfirmAsk,
   } = params;
@@ -326,7 +325,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     return next;
   }, [hiddenSlots, meshEditMode, ffdMode, meshEditSlot, player]);
 
-  const stageShowBones = showBones && boneVisibleFilter && !(meshEditMode && !ffdMode);
+  const stageShowBones = boneVisibleFilter && !(meshEditMode && !ffdMode);
 
   const meshEditStats = useMemo(() => {
     if (!meshEditSlot || !player) return { vertices: 0, triangles: 0 };

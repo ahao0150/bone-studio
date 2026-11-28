@@ -4,10 +4,8 @@ import type { DbTextureAtlasData } from '../../core/types';
 import { describeAutosaveAge, readAutosave } from '../../core/project/autosave';
 import { coverKey, writeCover } from '../../core/project/covers';
 import { pushRecent, type GuideLine, type RecentEntry } from '../../core/project/settings';
-import { parseDbproj, unwrapProjectSkeleton } from '../../core/project/dbproj';
 import { emptySheetSkeleton, emptySkeleton } from '../../core/project/newProject';
 import { closeOne, closeOthers, nextActiveAfterClose } from '../../core/documents';
-import { classifyJsonFile } from '../../core/import/spineDetect';
 import { decodeDbbin } from '../../core/parse/dbbinDecode';
 import { parseTextureAtlas } from '../../core/parse/texture';
 import { serializeSkeletonData } from '../../core/parse/ske';
@@ -19,13 +17,21 @@ import { isSheetArmature } from '../../core/sheetEdit';
 import { assertWritable, isReadonly } from '../../core/readonlyGuard';
 import { renderCover } from '../../render/coverRenderer';
 import { renderCoverAnimation, type CoverAnimation } from '../../render/coverAnimation';
+import { isImageFile } from '../fileTypes';
 import type { NewProjectKind } from '../NewProjectDialog';
+import { loadImportPackage } from '../packageImport';
 import {
   AI_ROOT, blobToDataUrl, decodeSurfaceBones, fetchSamplePreview, rootOf,
   uniqueProjectName, workspaceSaveReason,
   type AiProjectState, type OpenDocument, type PendingLoad, type SampleDef, type WorkspaceSaveResult,
 } from './appHelpers';
 import type { LiveParamsState } from './useLiveWatch';
+
+function revokeBlobIfUnused(url: string | null | undefined, remaining: readonly OpenDocument[]): void {
+  if (!url || !url.startsWith('blob:')) return;
+  if (remaining.some((doc) => doc.atlasUrl === url)) return;
+  URL.revokeObjectURL(url);
+}
 
 export interface UseDocumentWorkspaceParams {
   player: Player | null;
@@ -34,6 +40,7 @@ export interface UseDocumentWorkspaceParams {
   setDocuments: Dispatch<SetStateAction<OpenDocument[]>>;
   activeDocId: string | null;
   setActiveDocId: Dispatch<SetStateAction<string | null>>;
+  showWelcome: boolean;
   setWelcomeActive: Dispatch<SetStateAction<boolean>>;
   docSeq: MutableRefObject<number>;
   atlasUrl: string | null;
@@ -53,6 +60,7 @@ export interface UseDocumentWorkspaceParams {
   setCovers: Dispatch<SetStateAction<Record<string, string>>>;
   coverTargetRef: MutableRefObject<string | null>;
   speed: number;
+  loop: boolean;
   editModeRef: MutableRefObject<'armature' | 'animation'>;
   changeEditMode: (mode: 'armature' | 'animation') => void;
   modelVersion: number;
@@ -84,6 +92,8 @@ export interface UseDocumentWorkspaceParams {
   projectNameRef: MutableRefObject<string>;
   workspaceRef: MutableRefObject<string>;
   history: MutableRefObject<{ stack: string[]; index: number }>;
+  resetTransientSelection: () => void;
+  onDropImagesWhenActive?: (files: File[]) => void;
   closeProject: () => void;
   pushHistory: (snapshotOverride?: string | null) => void;
   refresh: () => void;
@@ -98,6 +108,7 @@ export function useDocumentWorkspace({
   setDocuments,
   activeDocId,
   setActiveDocId,
+  showWelcome,
   setWelcomeActive,
   docSeq,
   atlasUrl,
@@ -117,6 +128,7 @@ export function useDocumentWorkspace({
   setCovers,
   coverTargetRef,
   speed,
+  loop,
   editModeRef,
   changeEditMode,
   modelVersion,
@@ -132,7 +144,7 @@ export function useDocumentWorkspace({
   setHiddenSlots,
   setLockedBones,
   setLockedSlots,
-  setGuides,
+  setGuides: _setGuides,
   setError,
   setNotice,
   setDecodeStats,
@@ -148,21 +160,42 @@ export function useDocumentWorkspace({
   projectNameRef,
   workspaceRef,
   history,
+  resetTransientSelection,
+  onDropImagesWhenActive,
   closeProject,
   pushHistory,
   refresh,
   flash,
   pushEventToast,
 }: UseDocumentWorkspaceParams) {
+  void _setGuides;
 
   const activateDocument = useCallback((id: string) => {
     setWelcomeActive(false);
     if (id === activeDocId) return;
     const doc = documents.find((entry) => entry.id === id);
     if (!doc) return;
-    setDocuments((prev) => prev.map((entry) => (entry.id === activeDocId ? { ...entry, history: history.current } : entry)));
+    // 切离当前页签前把末尾尚未压栈的编辑态落进它的 history，避免切回来时丢失可撤销态
+    const leaving = playerRef.current;
+    const leavingNow = snapshotArmature(leaving);
+    let leavingHistory = history.current;
+    if (leavingNow && leavingHistory.index === leavingHistory.stack.length - 1 && leavingHistory.stack[leavingHistory.index] !== leavingNow) {
+      const nextStack = [...leavingHistory.stack, leavingNow];
+      if (nextStack.length > 61) nextStack.shift();
+      leavingHistory = { stack: nextStack, index: nextStack.length - 1 };
+    }
+    setDocuments((prev) => prev.map((entry) => (entry.id === activeDocId ? { ...entry, history: leavingHistory } : entry)));
     history.current = doc.history;
-    setHistoryState({ canUndo: doc.history.stack.length > 1, canRedo: false });
+    const targetNow = snapshotArmature(doc.player);
+    const targetDirty = Boolean(
+      targetNow && doc.history.index === doc.history.stack.length - 1
+      && doc.history.stack[doc.history.index] !== targetNow,
+    );
+    setHistoryState({
+      canUndo: doc.history.index > 0 || targetDirty,
+      canRedo: doc.history.index < doc.history.stack.length - 1,
+    });
+    doc.player.loopOverride = loop;
     playerRef.current = doc.player;
     projectRef.current = doc.project ?? null;
     projectNameRef.current = doc.projectName ?? '';
@@ -171,19 +204,23 @@ export function useDocumentWorkspace({
     setActiveDocId(doc.id);
     setAtlasUrl(doc.atlasUrl);
     setTextureData(doc.texture);
-    setSelectedBone(null);
-    setSelectedSlot(null);
+    resetTransientSelection();
     setModelVersion((value) => value + 1);
     setFitToken((value) => value + 1);
     refresh();
   }, [
-    activeDocId, documents, history, playerRef, projectNameRef, projectRef, refresh,
-    setActiveDocId, setAtlasUrl, setDocuments, setFitToken, setHistoryState, setModelVersion,
-    setPlayer, setSelectedBone, setSelectedSlot, setTextureData, setWelcomeActive, workspaceRef,
+    activeDocId, documents, history, loop, playerRef, projectNameRef, projectRef, refresh,
+    resetTransientSelection, setActiveDocId, setAtlasUrl, setDocuments, setFitToken,
+    setHistoryState, setModelVersion, setPlayer, setTextureData, setWelcomeActive, workspaceRef,
   ]);
 
   const closeDocumentById = useCallback((id: string) => {
+    const closing = documents.find((entry) => entry.id === id);
     const remaining = closeOne(documents, id);
+    if (closing) {
+      closing.player.playing = false;
+      revokeBlobIfUnused(closing.atlasUrl, remaining);
+    }
     if (id !== activeDocId) {
       setDocuments(remaining);
       return;
@@ -195,35 +232,54 @@ export function useDocumentWorkspace({
     const nextId = nextActiveAfterClose(documents, id);
     const target = remaining.find((entry) => entry.id === nextId) ?? remaining[0];
     history.current = target.history;
-    setHistoryState({ canUndo: target.history.stack.length > 1, canRedo: false });
+    const targetNow = snapshotArmature(target.player);
+    const targetDirty = Boolean(
+      targetNow && target.history.index === target.history.stack.length - 1
+      && target.history.stack[target.history.index] !== targetNow,
+    );
+    setHistoryState({
+      canUndo: target.history.index > 0 || targetDirty,
+      canRedo: target.history.index < target.history.stack.length - 1,
+    });
+    target.player.loopOverride = loop;
     playerRef.current = target.player;
+    projectRef.current = target.project ?? null;
+    projectNameRef.current = target.projectName ?? '';
+    workspaceRef.current = target.workspaceName ?? '';
     setPlayer(target.player);
     setActiveDocId(target.id);
     setAtlasUrl(target.atlasUrl);
     setTextureData(target.texture);
-    setSelectedBone(null);
-    setSelectedSlot(null);
+    resetTransientSelection();
     setDocuments(remaining);
     setModelVersion((value) => value + 1);
     setFitToken((value) => value + 1);
     refresh();
   }, [
-    activeDocId, closeProject, documents, history, playerRef, refresh, setActiveDocId, setAtlasUrl,
-    setDocuments, setFitToken, setHistoryState, setModelVersion, setPlayer, setSelectedBone,
-    setSelectedSlot, setTextureData,
+    activeDocId, closeProject, documents, history, loop, playerRef, projectNameRef, projectRef,
+    refresh, resetTransientSelection, setActiveDocId, setAtlasUrl, setDocuments, setFitToken,
+    setHistoryState, setModelVersion, setPlayer, setTextureData, workspaceRef,
   ]);
 
   const closeOtherDocuments = useCallback((id: string) => {
+    if (documents.length <= 1) return;
     if (id !== activeDocId) activateDocument(id);
-    setDocuments((prev) => closeOthers(prev, id));
+    const kept = closeOthers(documents, id);
+    for (const doc of documents) {
+      if (doc.id !== id) {
+        doc.player.playing = false;
+        revokeBlobIfUnused(doc.atlasUrl, kept);
+      }
+    }
+    setDocuments(kept);
     flash('已关闭其他文档');
-  }, [activateDocument, activeDocId, flash, setDocuments]);
+  }, [activateDocument, activeDocId, documents, flash, setDocuments]);
 
   const revealDocumentFolder = useCallback((id: string) => {
     const doc = documents.find((entry) => entry.id === id);
     if (!doc) return;
     const source = doc.dirSource === 'ai' ? 'ai' : 'samples';
-    if (!doc.sampleDir && source !== 'ai') {
+    if (doc.sampleDir === undefined && source !== 'ai') {
       flash('这份文档没有磁盘目录。从本机文件打开时，浏览器不提供路径');
       return;
     }
@@ -262,10 +318,10 @@ export function useDocumentWorkspace({
 
   const revokeAtlas = useCallback(() => {
     setAtlasUrl((current) => {
-      if (current?.startsWith('blob:')) URL.revokeObjectURL(current);
+      revokeBlobIfUnused(current, documents);
       return null;
     });
-  }, [setAtlasUrl]);
+  }, [documents, setAtlasUrl]);
 
   const buildPlayer = useCallback((next: PendingLoad) => {
     if (!next.skeleton) return;
@@ -278,6 +334,7 @@ export function useDocumentWorkspace({
         },
       });
       instance.speed = speed;
+      instance.loopOverride = loop;
       instance.playing = false;
       instance.setupPose = true;
       instance.position = 0;
@@ -286,8 +343,7 @@ export function useDocumentWorkspace({
       setPlayer(instance);
       setAtlasUrl(next.imageUrl ?? null);
       setTextureData(next.texture ?? null);
-      setSelectedBone(null);
-      setSelectedSlot(null);
+      resetTransientSelection();
       setHiddenSlots(new Set());
       setLockedBones(new Set());
       setLockedSlots(new Set());
@@ -324,13 +380,14 @@ export function useDocumentWorkspace({
       setError(err instanceof Error ? err.message : String(err));
     }
   }, [
-    changeEditMode, coverTargetRef, docSeq, history, projectNameRef, projectRef, pushEventToast,
-    refresh, setActiveDocId, setAtlasUrl, setDocuments, setError, setFitToken, setHiddenSlots,
-    setHistoryState, setLockedBones, setLockedSlots, setPlayer, setSelectedBone, setSelectedSlot,
-    setTextureData, setWelcomeActive, speed, workspaceRef,
+    changeEditMode, coverTargetRef, docSeq, history, loop, projectNameRef, projectRef,
+    pushEventToast, refresh, resetTransientSelection, setActiveDocId, setAtlasUrl, setDocuments,
+    setError, setFitToken, setHiddenSlots, setHistoryState, setLockedBones, setLockedSlots,
+    setPlayer, setTextureData, setWelcomeActive, speed, workspaceRef,
   ]);
 
   const restoreAutosave = useCallback(() => {
+    if (!assertWritable('restoreAutosave')) return;
     if (typeof window === 'undefined') return;
     const record = readAutosave(window.localStorage);
     if (!record) {
@@ -338,7 +395,7 @@ export function useDocumentWorkspace({
       return;
     }
     setNotice('恢复自动保存（' + describeAutosaveAge(record) + '）');
-    buildPlayer({ skeleton: record.doc });
+    buildPlayer({ skeleton: record.doc, projectName: record.name });
   }, [buildPlayer, setNotice]);
 
   const publishDecode = useCallback((decoded: ReturnType<typeof decodeDbbin>) => {
@@ -409,7 +466,6 @@ export function useDocumentWorkspace({
     try {
       const { skeleton, texture, image } = await loadSamplePayload(sample);
       if (!sample.root && !isReadonly()) setRecents(pushRecent(window.localStorage, { kind: 'sample', name: sample.name }));
-      revokeAtlas();
       const url = URL.createObjectURL(image);
       const sampleDir = sample.skeleton.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
       const dirSource: 'samples' | 'ai' = sample.root === AI_ROOT ? 'ai' : 'samples';
@@ -427,116 +483,66 @@ export function useDocumentWorkspace({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [buildPlayer, coverTargetRef, loadSamplePayload, pending, revokeAtlas, setError, setRecents]);
+  }, [buildPlayer, coverTargetRef, loadSamplePayload, pending, setError, setRecents]);
 
   const onOpenFiles = useCallback(async (files: FileList | null) => {
     if (!assertWritable('onOpenFiles')) return;
-    if (!files) return;
-    const next: PendingLoad = { ...pending.current, sampleDir: undefined, dirSource: undefined, workspaceName: undefined };
+    if (!files || files.length === 0) return;
     const list = Array.from(files);
-    let dbJson: unknown = null;
-    let textureJson: DbTextureAtlasData | null = null;
-    let spineFile: File | null = null;
-    const images: File[] = [];
-    let openedDirect = false;
 
-    for (const file of list) {
-      if (/.(png|jpg|jpeg|webp)$/i.test(file.name)) { images.push(file); continue; }
-      if (/.(atlas|dbbin|dbproj|json)$/i.test(file.name) === false) continue;
-      if (/.atlas$/i.test(file.name)) continue;
-      if (/.dbbin$/i.test(file.name)) {
-        next.skeleton = publishDecode(decodeDbbin(await file.arrayBuffer()));
-        openedDirect = true;
-        continue;
+    if (list.every((file) => isImageFile(file.name))) {
+      if (!showWelcome && playerRef.current && onDropImagesWhenActive) {
+        onDropImagesWhenActive(list);
+      } else {
+        setNotice('这是图片素材文件：请先打开或新建一个工程，再拖入舞台或使用「文件 → 导入资源到舞台 / 资源库…」。');
       }
-      if (/.dbproj$/i.test(file.name)) {
-        try {
-          const result = parseDbproj(new Uint8Array(await file.arrayBuffer()));
-          const project = result.data as Record<string, unknown> | undefined;
-          const skeleton = project ? unwrapProjectSkeleton(project) : null;
-          if (!project || !skeleton) {
-            setError(`${file.name}: 工程里没有可用的骨架（dragonBones.armature 缺失）`);
-            continue;
-          }
-          next.skeleton = skeleton;
-          next.project = project;
-          next.projectName = file.name.replace(/.dbproj$/i, '');
-          openedDirect = true;
-          if (result.format === 'amf3' && result.complete === false) {
-            setNotice('警告：这个 AMF3 工程只解出一部分，请另存为新工程');
-          }
-        } catch (err) {
-          setError(`${file.name}: .dbproj 解析失败（${err instanceof Error ? err.message : String(err)}）`);
-        }
-        continue;
-      }
-      const text = await file.text();
-      try {
-        const json = JSON.parse(text);
-        const kind = classifyJsonFile(json);
-        if (kind === 'dragonbones') dbJson = json;
-        else if (kind === 'texture') textureJson = json as DbTextureAtlasData;
-        else if (kind === 'spine') spineFile = file;
-      } catch {
-        setError(`${file.name}: JSON 解析失败`);
-      }
+      return;
     }
 
-    if (!openedDirect && dbJson) {
-      next.skeleton = dbJson;
-      if (textureJson) next.texture = textureJson;
-      if (images.length) {
-        if (next.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(next.imageUrl);
-        next.imageUrl = URL.createObjectURL(images[images.length - 1]);
+    try {
+      const loaded = await loadImportPackage(list, {
+        onProgress: (done, total) => setNotice(`正在烘焙 Spine 动画 ${done}/${total}…`),
+      });
+      const next: PendingLoad = {
+        skeleton: loaded.skeleton,
+        texture: loaded.texture ?? undefined,
+        imageUrl: loaded.imageUrl ?? undefined,
+        project: loaded.project,
+        projectName: loaded.projectName,
+        source: loaded.source,
+      };
+      pending.current = next;
+      if (loaded.projectName) {
+        setRecents(pushRecent(window.localStorage, { kind: 'file', name: loaded.projectName }));
+        coverTargetRef.current = coverKey('file', loaded.projectName);
       }
-    } else if (!openedDirect && spineFile) {
-      setNotice(`正在导入 Spine 工程 ${spineFile.name}…`);
-      try {
-        const { importSpineFiles } = await import('../spineFileImport');
-        const result = await importSpineFiles(spineFile, list, {
-          name: spineFile.name.replace(/.json$/i, ''),
-          onProgress: (done, total) => setNotice(`正在烘焙 Spine 动画 ${done}/${total}…`),
-        });
-        if (next.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(next.imageUrl);
-        next.skeleton = result.skeleton;
-        next.texture = result.texture;
-        next.imageUrl = result.imageUrl;
-        next.projectName = result.name;
-        next.source = 'spine';
-        setNotice(result.warnings.length
-          ? `已导入 ${result.name}（${result.warnings.join('；')}）`
-          : `已导入 Spine 工程 ${result.name}：${result.regions} 个切片 / ${result.animations} 条动画`);
-        if (import.meta.env.DEV) {
-          (window as unknown as Record<string, unknown>).__boneStudioLastOpen = {
-            kind: 'spine',
-            name: result.name,
-            bones: result.skeleton.armature?.[0]?.bone?.length ?? 0,
-            animations: result.animations,
-            frames: result.frames,
-            regions: result.regions,
-            warnings: result.warnings,
-          };
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        setError(`${spineFile.name}: Spine 导入失败（${message}）`);
-        setNotice(`Spine 导入失败：${message}`);
-        return;
+      buildPlayer(next);
+      if (loaded.warnings.length > 0) {
+        setNotice(`已打开「${loaded.projectName}」（${loaded.warnings.join('；')}）`);
+      } else {
+        setNotice(null);
+        flash(`已打开「${loaded.projectName}」（${loaded.formatLabel}）`);
       }
-    } else if (!openedDirect && images.length) {
-      if (next.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(next.imageUrl);
-      next.imageUrl = URL.createObjectURL(images[images.length - 1]);
+      if (import.meta.env.DEV && loaded.source === 'spine') {
+        const arms = (loaded.skeleton.armature ?? []) as Array<{ bone?: unknown[]; animation?: unknown[] }>;
+        (window as unknown as Record<string, unknown>).__boneStudioLastOpen = {
+          kind: 'spine',
+          name: loaded.projectName,
+          bones: arms[0]?.bone?.length ?? 0,
+          animations: arms[0]?.animation?.length ?? 0,
+          regions: loaded.texture?.SubTexture?.length ?? 0,
+          warnings: loaded.warnings,
+        };
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      setNotice(`打开失败：${message}`);
     }
-
-    pending.current = next;
-    const skeletonFile = list.find((file) => /.(dbproj|dbbin|json)$/i.test(file.name) && !/_tex.json$/i.test(file.name));
-    const recentName = next.projectName || skeletonFile?.name.replace(/(_ske)?.(json|dbbin|dbproj)$/i, '');
-    if (next.skeleton && recentName) {
-      setRecents(pushRecent(window.localStorage, { kind: 'file', name: recentName }));
-      coverTargetRef.current = coverKey('file', recentName);
-    }
-    buildPlayer(next);
-  }, [buildPlayer, coverTargetRef, pending, publishDecode, setError, setNotice, setRecents]);
+  }, [
+    buildPlayer, coverTargetRef, flash, onDropImagesWhenActive, pending, playerRef,
+    setError, setNotice, setRecents, showWelcome,
+  ]);
 
   const deepLinkDone = useRef(false);
   useEffect(() => {
@@ -593,6 +599,7 @@ export function useDocumentWorkspace({
   }, [aiProjects, loadSample, setAiLockPrompt, setNotice]);
 
   const newFromAiProject = useCallback((name: string) => {
+    if (!assertWritable('newFromAiProject')) return;
     const entry = aiProjects?.find((e) => e.name === name);
     if (!entry) { setNotice(`找不到 AI 工程「${name}」`); return; }
     const input = window.prompt('新工程名称（保存到 projects/，仅英文/数字/_ . -）', `${name}-copy`);
@@ -609,7 +616,6 @@ export function useDocumentWorkspace({
       const skeleton = JSON.parse(JSON.stringify(payload.skeleton)) as Record<string, unknown>;
       const imageUrl = URL.createObjectURL(payload.image);
       const saved = await postWorkspaceSave(copyName, skeleton, payload.texture, imageUrl, false);
-      revokeAtlas();
       const next: PendingLoad = {
         skeleton,
         texture: payload.texture,
@@ -629,7 +635,7 @@ export function useDocumentWorkspace({
       setRecents(pushRecent(window.localStorage, { kind: 'workspace', name: copyName }));
       flash(`已保存新工程「${copyName}」到项目`);
     })();
-  }, [aiProjects, buildPlayer, flash, loadSamplePayload, pending, postWorkspaceSave, refreshAiProjects, revokeAtlas, setNotice, setRecents]);
+  }, [aiProjects, buildPlayer, flash, loadSamplePayload, pending, postWorkspaceSave, refreshAiProjects, setNotice, setRecents]);
 
   const deleteAiProject = useCallback((name: string) => {
     if (isReadonly()) { setNotice('只读观看模式下不能删除工程'); return; }

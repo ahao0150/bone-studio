@@ -2,8 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Player } from '../core/player';
 import type { DbTextureAtlasData } from '../core/types';
 import { readCovers } from '../core/project/covers';
-import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_DATA, ACCEPT_IMPORT_ASSET } from './fileTypes';
-import { boundingBoxOf, boundingBoxPoints, writeBoundingBox } from '../core/bboxEdit';
+import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_ASSET } from './fileTypes';
 import { addBoneBetween } from '../core/boneEdit';
 import { HeadButton, MenuBar, Panel, StatusBar, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, PLAYBACK_LOCKED_TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
 import { InfoPanel, ProjectBrowser, PropertiesPanel } from './panels';
@@ -35,7 +34,6 @@ import type { WelcomeSample } from './WelcomeScreen';
 import { type HelpTopic } from './HelpDialog';
 import { allowTool, assertWritable, isReadonly } from '../core/readonlyGuard';
 import { LiveSync } from './LiveSync';
-import { registerBuiltinCapabilities } from '../ai/capabilities';
 import {
   DEFAULT_SETTINGS, RECENTS_KEY, readGuides, readRecents, readSettings, writeGuides, writeSettings,
   type GuideLine, type RecentEntry, type StudioSettings,
@@ -47,7 +45,7 @@ import {
 import { buildAppMenus } from './app/appMenus';
 import { AppContextMenus } from './app/AppContextMenus';
 import { AppDialogs } from './app/AppDialogs';
-import { APP_SHORTCUTS_HELP, useAppHotkeys } from './app/useAppHotkeys';
+import { useAppHotkeys } from './app/useAppHotkeys';
 import { useBoneAndIkActions } from './app/useBoneAndIkActions';
 import { useDocumentWorkspace } from './app/useDocumentWorkspace';
 import { useExportAndImport } from './app/useExportAndImport';
@@ -63,9 +61,7 @@ import {
 } from '../core/editing';
 import { ikRoleOf } from '../core/ikEdit';
 import { shouldFreezeChildren, snapshotChildWorlds, snapshotSlotWorlds, childLocalValues, displayOverridesFor } from '../core/inheritEdit';
-import { writeAutosave } from '../core/project/autosave';
-import { findMesh, isDefaultRectMesh, isMeshDisplay, meshVertexCount } from '../core/meshEdit';
-import { meshWeightBones } from '../core/editing';
+import { readAutosave, writeAutosave } from '../core/project/autosave';
 import { displayKeyAt } from '../core/slotEdit';
 
 export function App() {
@@ -101,7 +97,6 @@ export function App() {
   const [decodeStats, setDecodeStats] = useState<{ surfaces: number; pending: string[] } | null>(null);
   const [tool, setTool] = useState<ToolId>('select');
 
-  const [showBones, setShowBones] = useState(true);
   /** 舞台过滤器条（官方 StageFilterBar 的 6 个开关），落在 localStorage */
   const [stageFilter, setStageFilter] = useState<StageFilter>(() => readStageFilter(window.localStorage));
   const [showLeft, setShowLeft] = useState(true);
@@ -277,6 +272,8 @@ export function App() {
   const [swapTarget, setSwapTarget] = useState<{ slot: string; index: number } | null>(null);
   const [renameTarget, setRenameTarget] = useState<{ kind: 'bone' | 'slot'; name: string } | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showImportData, setShowImportData] = useState(false);
+  const [hasAutosave, setHasAutosave] = useState<boolean>(() => typeof window !== 'undefined' && Boolean(readAutosave(window.localStorage)));
   const [showNewSymbol, setShowNewSymbol] = useState(false);
   const [confirmAsk, setConfirmAsk] = useState<{
     title: string;
@@ -284,7 +281,6 @@ export function App() {
     onConfirm: () => void;
   } | null>(null);
 
-  const projectImportRef = useRef<HTMLInputElement>(null);
   const [recents, setRecents] = useState<RecentEntry[]>(() => readRecents(window.localStorage));
   const [transformSpace, setTransformSpace] = useState<'world' | 'parent' | 'local'>('world');
   const [guides, setGuides] = useState<GuideLine[]>(() => readGuides(window.localStorage));
@@ -300,16 +296,26 @@ export function App() {
   const stageFilterRef = useRef(stageFilter);
   stageFilterRef.current = stageFilter;
 
+  const autosaveTimerRef = useRef<number | null>(null);
+  const scheduleAutosave = useCallback(() => {
+    if (typeof window === 'undefined' || isReadonly()) return;
+    if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = window.setTimeout(() => {
+      autosaveTimerRef.current = null;
+      const current = playerRef.current;
+      if (!current || isReadonly()) return;
+      const ok = writeAutosave(window.localStorage, {
+        name: projectNameRef.current || current.doc.name || 'untitled',
+        savedAt: Date.now(),
+        doc: current.doc.raw,
+      });
+      if (ok) setHasAutosave(true);
+    }, 400);
+  }, []);
+  useEffect(() => () => { if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current); }, []);
+
   const refresh = useCallback(() => {
     setVersion((value) => value + 1);
-    const current = playerRef.current;
-    if (!current || typeof window === 'undefined') return;
-    if (isReadonly()) return;
-    writeAutosave(window.localStorage, {
-      name: current.doc.name || 'untitled',
-      savedAt: Date.now(),
-      doc: current.doc.raw,
-    });
   }, []);
 
   const pushHistory = useCallback((snapshotOverride?: string | null) => {
@@ -321,8 +327,9 @@ export function App() {
     if (stack[stack.length - 1] !== snapshot) stack.push(snapshot);
     if (stack.length > 60) stack.shift();
     history.current = { stack, index: stack.length - 1 };
-    setHistoryState({ canUndo: true, canRedo: false });
-  }, []);
+    setHistoryState({ canUndo: stack.length > 0, canRedo: false });
+    scheduleAutosave();
+  }, [scheduleAutosave]);
 
   const requireArmatureMode = (what: string): boolean => {
     if (editModeRef.current === 'armature') return true;
@@ -376,7 +383,7 @@ export function App() {
     if (!assertWritable('resetBone')) return;
     const current = playerRef.current;
     const bone = selectedBone;
-    if (!current || !bone || !current.animation) return;
+    if (!current || !bone || !current.animation || current.playing || current.setupPose) return;
     if (ikRoleOf(current.skeleton.armature, bone)?.role === 'chain') {
       flash('该骨骼在 IK 约束链内：姿态由约束求解决定，重置不会生效');
       return;
@@ -391,6 +398,7 @@ export function App() {
       scX: binding.scX ?? 1,
       scY: binding.scY ?? 1,
     });
+    current.setPoseOverride(bone, null);
     current.applyPose();
     setModelVersion((value) => value + 1);
     refresh();
@@ -414,7 +422,7 @@ export function App() {
     autoOutlineSelection, completeOutline, moveFfdVertex,
   } = useMeshEditActions({
     player, playerRef, editMode, editModeRef, atlasUrl, version, tool, setTool,
-    selectedSlot, setSelectedSlot, setSelectedSlots, hiddenSlots, showBones,
+    selectedSlot, setSelectedSlot, setSelectedSlots, hiddenSlots,
     boneVisibleFilter: stageFilter.boneVisible,
     deleteConfirmation: settings.deleteConfirmation,
     requireArmatureMode, pushHistory, runSlotEdit, refresh, flash,
@@ -459,32 +467,56 @@ export function App() {
   } = useTimelineActions({
     player, playerRef, modelVersion, selectedBone, selectedBones, setSelectedBone, setSelectedBones,
     selectedSlot, setSelectedSlot, deleteConfirmation: settings.deleteConfirmation,
-    showTimeline, tlTab, requireAnimationMode, pushHistory, runSlotEdit,
+    showTimeline, tlTab, editModeRef, changeEditMode, requireAnimationMode, pushHistory, runSlotEdit,
     applyBoneTransform, locateBone, refresh, flash, setNotice, setModelVersion, setConfirmAsk,
   });
+
+  const importImagesRef = useRef<((files: File[]) => void) | null>(null);
+  const resetTransientSelection = useCallback(() => {
+    setSelectedBone(null);
+    setSelectedBones(new Set());
+    setSelectedSlot(null);
+    setSelectedSlots(new Set());
+    setHiddenSlots(new Set());
+    setHiddenBones(new Set());
+    setLockedBones(new Set());
+    setLockedSlots(new Set());
+    setMeshEditMode(false);
+    setMeshEditSlot(null);
+    setOrderDraft(null);
+    setParentPick(false);
+    setSelectedTrack(null);
+  }, [setMeshEditMode, setMeshEditSlot, setSelectedTrack]);
 
   const closeProject = useCallback(() => {
     projectRef.current = null;
     projectNameRef.current = '';
+    workspaceRef.current = '';
     pending.current = {};
-    setDocuments([]);
+    setDocuments((prev) => {
+      const seen = new Set<string>();
+      for (const doc of prev) {
+        doc.player.playing = false;
+        if (doc.atlasUrl?.startsWith('blob:') && !seen.has(doc.atlasUrl)) {
+          seen.add(doc.atlasUrl);
+          URL.revokeObjectURL(doc.atlasUrl);
+        }
+      }
+      return [];
+    });
     setActiveDocId(null);
     setWelcomeActive(true);
     setPlayer(null);
     setAtlasUrl(null);
     setTextureData(null);
-    setSelectedBone(null);
-    setSelectedSlot(null);
-    setHiddenSlots(new Set());
-    setLockedBones(new Set());
-    setLockedSlots(new Set());
-    setGuides([]);
+    setDecodeStats(null);
+    resetTransientSelection();
     setError(null);
     setNotice(null);
     history.current = { stack: [], index: -1 };
     setHistoryState({ canUndo: false, canRedo: false });
     flash('已关闭项目');
-  }, [flash]);
+  }, [flash, resetTransientSelection]);
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -500,6 +532,9 @@ export function App() {
     flash, setModelVersion, setVersion,
   });
 
+  const showWelcome = welcomeActive || !player;
+  const effectivePlayer = showWelcome ? null : player;
+
   const {
     activateDocument, closeDocumentById, closeOtherDocuments, revealDocumentFolder, closeAllDocuments,
     refreshAiProjects, buildPlayer, restoreAutosave, postWorkspaceSave, noticeSaveFailure,
@@ -508,15 +543,17 @@ export function App() {
     libraryArmatures, atlasLabel, atlasRegionNames, atlasRegionRects, usedRegions,
     selectLibraryArmature, refreshLibrary, deleteLibrarySelection,
   } = useDocumentWorkspace({
-    player, playerRef, documents, setDocuments, activeDocId, setActiveDocId, setWelcomeActive, docSeq,
+    player, playerRef, documents, setDocuments, activeDocId, setActiveDocId, showWelcome, setWelcomeActive, docSeq,
     atlasUrl, setAtlasUrl, textureData, setTextureData, samples, setSamples, samplesReady, setSamplesReady,
     aiProjects, setAiProjects, aiState, setAiState, setAiLockPrompt, covers, setCovers, coverTargetRef,
-    speed, editModeRef, changeEditMode, modelVersion, deleteConfirmation: settings.deleteConfirmation,
+    speed, loop, editModeRef, changeEditMode, modelVersion, deleteConfirmation: settings.deleteConfirmation,
     libraryNode, setLibraryNode, libraryHighlight, setLibraryHighlight, setLiveParams,
     setPlayer, setSelectedBone, setSelectedSlot, setHiddenSlots, setLockedBones, setLockedSlots,
     setGuides, setError, setNotice, setDecodeStats, setModelVersion, setFitToken, setHistoryState,
     setRecents, setShowNewProject, setShowNewSymbol, setConfirmAsk, pending, projectRef,
-    projectNameRef, workspaceRef, history, closeProject, pushHistory, refresh, flash, pushEventToast,
+    projectNameRef, workspaceRef, history, resetTransientSelection,
+    onDropImagesWhenActive: (files) => importImagesRef.current?.(files),
+    closeProject, pushHistory, refresh, flash, pushEventToast,
   });
 
   useEffect(() => { writeSettings(window.localStorage, settings); }, [settings]);
@@ -567,14 +604,15 @@ export function App() {
 
   const {
     assetInputRef, openFileDialog, openAssetDialog, importAssetFiles,
-    dropImageFilesOnStage, importDataIntoProject, runExport, saveProject, saveProjectAs, exportProject,
+    dropImageFilesOnStage, importDataCommit, runExport, saveProject, saveProjectAs, exportProject,
   } = useExportAndImport({
-    playerRef, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData, setDocuments,
-    projectRef, projectNameRef, workspaceRef, fileInputRef,
+    playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData, setDocuments,
+    pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
-    setModelVersion, setRecents, pushHistory, refresh, flash, setNotice,
+    setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice,
     postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
   });
+  importImagesRef.current = (files) => { void importAssetFiles(files, 'stage'); };
 
   const {
     renameSlotSelection, changeSlotBlend, changeSlotDisplay, changeSlotColor, beginSlotColor,
@@ -582,7 +620,7 @@ export function App() {
     commitSlotDrag, commitSlotPose, createBoundingBoxSelection, redrawBoundingBox, bboxPickMode,
     onBBoxAddEdge, onBBoxDeletePoint, dropRegionOnStage, bindNames, effectiveOrder, orderMarkMap,
     orderPending, orderKeyed, orderKeyState, applyDrawOrder, moveDrawOrder, toggleOrderKey,
-    reorderFromMenu, changeSlotOrder, toggleImages, applySlotPattern,
+    reorderFromMenu, changeSlotOrder, applySlotPattern,
     values, slotPose, weightShares, keyAtFrame, ikEntry, ikChainLocked,
     channelKeyed, ikKeyed, ikView, boneCount, docName, stageBackground,
   } = useSlotAndOrderActions({
@@ -623,42 +661,57 @@ export function App() {
     flash, setNotice,
   });
 
+  const openImportData = useCallback(() => {
+    if (assertWritable('openImportData')) setShowImportData(true);
+  }, []);
+
+  const selectAnimation = useCallback((name: string) => {
+    const current = playerRef.current;
+    if (!current) return;
+    if (current.setupPose || editModeRef.current === 'armature') {
+      current.setupPose = false;
+      changeEditMode('animation');
+    }
+    current.setAnimation(name);
+    setModelVersion((value) => value + 1);
+    refresh();
+  }, [changeEditMode, refresh]);
+
   const menus: MenuDef[] = buildAppMenus({
-    player, historyState, guidesCount: guides.length, selectedBone, loop, animations, currentAnimation,
-    showBones, stageFilter, showGuides, showLeft, showRight, showTimeline,
-    openNewProject, openFileDialog, saveProject: () => saveProject(), saveProjectAs, closeProject,
-    openAssetDialog, openProjectImport: () => projectImportRef.current?.click(),
+    player: effectivePlayer, showWelcome, editMode, sheetEditing, hasAutosave,
+    historyState, guidesCount: guides.length, selectedBone, loop, animations, currentAnimation,
+    stageFilter, showGuides, showLeft, showRight, showTimeline,
+    openNewProject, openFileDialog, saveProject: () => saveProject(), saveProjectAs,
+    closeProject: () => (activeDocId ? closeDocumentById(activeDocId) : closeProject()),
+    openAssetDialog, openImportData,
     onShowNewSymbol: () => setShowNewSymbol(true), onShowExport: () => setShowExport(true),
     exportProject: () => { void exportProject(); }, restoreAutosave,
     onShowSettings: () => setShowSettings(true), undo, redo,
     clearGuides: () => { setGuides([]); flash('已清除所有辅助线'); },
     toggleKey, resetBone, togglePlay, seekStart: () => seek(0), jumpKey, setLoop,
-    selectAnimation: (name) => { player?.setAnimation(name); refresh(); },
-    setShowBones, toggleStageFilterKey, setShowGuides,
+    selectAnimation, toggleStageFilterKey, setShowGuides,
     fitView: () => setFitToken((value) => value + 1), resetZoom: () => setScale(1),
     setShowLeft, setShowRight, setShowTimeline,
     onShowAiPanel: () => setShowAiPanel(true), onHelpTopic: setHelpTopic,
     onShowPlugins: () => setShowPlugins(true),
   });
 
-  const shortcuts = APP_SHORTCUTS_HELP;
   useAppHotkeys({
-    playerRef, editMode, editModeRef, tool, focusArea, hotkeys,
+    playerRef, showWelcome, editMode, editModeRef, tool, focusArea, hotkeys,
     deleteConfirmation: settings.deleteConfirmation, parentPick, selectedBone, selectedSlot,
     selectedTrack, meshEditMode, meshEditSlot, meshEditVertexCount, selectedMeshVertices,
     keySelection, trackSelection, hasKeyClipboard, keyAtFrame, changeEditMode,
-    setTool, setFitToken, setScale, setShowExport, setShowSettings, setShowGuides, setShowBones,
-    setSelectedMeshVertices, setTlTab, setParentPick, setSelectedBone, setSelectedSlot,
-    setHelpTopic, setFfdMode, setNotice, openFileDialog, saveProject, openNewProject,
-    deleteAnyKeys, copyAnyKeys, cutAnyKeys, pasteAnyKeys, undo, redo, toggleImages,
-    copyTransform, pasteTransform, selectAllKeys, selectAllBones, changeSlotOrder,
-    storeGroup, recallGroup, renameSelection, closeMeshEditor, togglePlay, stepFrames,
+    setTool, setFitToken, setScale, setShowExport, setShowSettings, setShowGuides,
+    toggleStageFilterKey, setSelectedMeshVertices, setTlTab, setParentPick, setSelectedBone,
+    setSelectedSlot, setHelpTopic, setFfdMode, setNotice, openFileDialog, saveProject,
+    saveProjectAs, openNewProject, deleteAnyKeys, copyAnyKeys, cutAnyKeys, pasteAnyKeys,
+    undo, redo, copyTransform, pasteTransform, selectAllKeys, selectAllBones, changeSlotOrder,
+    storeGroup, recallGroup, renameSelection, closeMeshEditor, togglePlay, seek, stepFrames,
     jumpKey, toggleKey, addTween, selectRelative, moveSelection, requireArmatureMode,
     deleteSelectedMeshVertices, deleteTrackKeyAt, deleteSlotSelection, pushHistory, refresh, flash,
   });
 
   const toolDef = TOOLS.find((entry) => entry.id === tool) ?? TOOLS[0];
-  const showWelcome = welcomeActive || !player;
   const canCreateUnderBone = editMode === 'armature' && !sheetEditing && !!selectedBone;
   const sceneDeleteEnabled = !sheetEditing && (
     selectedBones.size > 0 || selectedSlots.size > 0
@@ -701,6 +754,16 @@ export function App() {
     </>
   );
 
+  const toggleSet = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, group: Set<string>, currentSet: Set<string>, name: string) => {
+    const targets = group.has(name) && group.size > 1 ? [...group] : [name];
+    const add = !currentSet.has(name);
+    setter((prev) => {
+      const next = new Set(prev);
+      for (const item of targets) if (add) next.add(item); else next.delete(item);
+      return next;
+    });
+  };
+
   const libraryTree = (
     <SymbolLibraryTree
       armatures={libraryArmatures}
@@ -742,18 +805,11 @@ export function App() {
       <input
         ref={assetInputRef}
         type="file"
+        multiple
         accept={ACCEPT_IMPORT_ASSET}
         data-asset-input=""
         style={{ display: 'none' }}
         onChange={(event) => { void importAssetFiles(event.target.files); event.target.value = ''; }}
-      />
-      <input
-        ref={projectImportRef}
-        type="file"
-        accept={ACCEPT_IMPORT_DATA}
-        data-project-import-input=""
-        style={{ display: 'none' }}
-        onChange={(event) => { void importDataIntoProject(event.target.files); event.target.value = ''; }}
       />
       <MenuBar
         title="BoneStudio"
@@ -765,7 +821,7 @@ export function App() {
         right={(
           <>
             {/* P-10/P-17：多元件工程的元件切换（Player 早就有 setArmature） */}
-            {player && player.armatureNames().length > 1 && (
+            {!showWelcome && player && player.armatureNames().length > 1 && (
               <select
                 className="chip"
                 data-armature-select=""
@@ -778,7 +834,7 @@ export function App() {
                 ))}
               </select>
             )}
-            {player && player.skeleton.skins().length > 1 && (
+            {!showWelcome && player && player.skeleton.skins().length > 1 && (
               <select
                 data-skin-select=""
                 title="皮肤（官方 Armature.skin[]）"
@@ -798,7 +854,7 @@ export function App() {
               </select>
             )}
             {/* 骨骼数只在骨架工程有意义；序列帧元件没有可装配的骨架，不显示 */}
-            {player && !sheetEditing && (
+            {!showWelcome && player && !sheetEditing && (
               <span className="muted" style={{ padding: '0 6px' }}>{`${boneCount} 骨骼`}</span>
             )}
           </>
@@ -861,7 +917,7 @@ export function App() {
                 animations={player?.skeleton.animationNames() ?? []}
                 current={player?.animation?.name ?? ''}
                 onFrameRate={setSheetFrameRate}
-                onAnimation={(name) => { player?.setAnimation(name); refresh(); }}
+                onAnimation={selectAnimation}
               />
             ) : selectedTrack === 'events' ? (
               <EventPanel
@@ -1111,6 +1167,7 @@ export function App() {
           onCloseOtherDocs={closeOtherDocuments}
           onCloseAllDocs={closeAllDocuments}
           onRevealDoc={revealDocumentFolder}
+          readonlyMode={readonlyMode}
           backgroundId={backgroundId}
           backgrounds={STAGE_BACKGROUNDS.map((entry) => ({ id: entry.id, name: entry.name }))}
           onBackground={setBackgroundId}
@@ -1196,6 +1253,7 @@ export function App() {
           error={error}
           onFit={() => setFitToken((value) => value + 1)}
           onOpenFiles={openFileDialog}
+          onImportData={openImportData}
           samples={samples}
           recents={recents}
           onNewProject={openNewProject}
@@ -1212,7 +1270,7 @@ export function App() {
           onLoadRecent={(entry) => {
             if (entry.kind === 'workspace') {
               const project = aiProjects?.find((item) => item.name === entry.name);
-              if (project) void loadSample(project);
+              if (project) void openAiProject(entry.name);
               else {
                 setNotice(`找不到项目「${entry.name}」（可能已被删除）`);
                 const next = recents.filter((item) => !(item.kind === entry.kind && item.name === entry.name));
@@ -1320,54 +1378,13 @@ export function App() {
                     setSelectedSlot(next.has(name) ? name : (next.size > 0 ? [...next][0] : null));
                   }}
                   hiddenSlots={hiddenSlots}
-                  onToggleSlot={(name) => {
-                    // 和「删除插槽」一样尊重插槽多选：选中的整批切到同一个目标状态
-                    const targets = selectedSlots.has(name) && selectedSlots.size > 1 ? [...selectedSlots] : [name];
-                    const shouldHide = !hiddenSlots.has(name);
-                    setHiddenSlots((current) => {
-                      const next = new Set(current);
-                      for (const target of targets) {
-                        if (shouldHide) next.add(target); else next.delete(target);
-                      }
-                      return next;
-                    });
-                  }}
+                  onToggleSlot={(name) => toggleSet(setHiddenSlots, selectedSlots, hiddenSlots, name)}
                   hiddenBones={hiddenBones}
-                  onToggleBoneVisible={(name) => {
-                    const targets = selectedBones.has(name) && selectedBones.size > 1 ? [...selectedBones] : [name];
-                    const shouldHide = !hiddenBones.has(name);
-                    setHiddenBones((current) => {
-                      const next = new Set(current);
-                      for (const target of targets) {
-                        if (shouldHide) next.add(target); else next.delete(target);
-                      }
-                      return next;
-                    });
-                  }}
+                  onToggleBoneVisible={(name) => toggleSet(setHiddenBones, selectedBones, hiddenBones, name)}
                   lockedBones={lockedBones}
                   lockedSlots={lockedSlots}
-                  onToggleLockBone={(name) => {
-                    const targets = selectedBones.has(name) && selectedBones.size > 1 ? [...selectedBones] : [name];
-                    const shouldLock = !lockedBones.has(name);
-                    setLockedBones((current) => {
-                      const next = new Set(current);
-                      for (const target of targets) {
-                        if (shouldLock) next.add(target); else next.delete(target);
-                      }
-                      return next;
-                    });
-                  }}
-                  onToggleLockSlot={(name) => {
-                    const targets = selectedSlots.has(name) && selectedSlots.size > 1 ? [...selectedSlots] : [name];
-                    const shouldLock = !lockedSlots.has(name);
-                    setLockedSlots((current) => {
-                      const next = new Set(current);
-                      for (const target of targets) {
-                        if (shouldLock) next.add(target); else next.delete(target);
-                      }
-                      return next;
-                    });
-                  }}
+                  onToggleLockBone={(name) => toggleSet(setLockedBones, selectedBones, lockedBones, name)}
+                  onToggleLockSlot={(name) => toggleSet(setLockedSlots, selectedSlots, lockedSlots, name)}
                   onRenameBone={(name) => setRenameTarget({ kind: 'bone', name })}
                   onRenameSlot={(name) => setRenameTarget({ kind: 'slot', name })}
                   onArmatureVisible={armatureVisible}
@@ -1410,7 +1427,7 @@ export function App() {
             <AnimationPanel
               names={animations}
               current={currentAnimation}
-              onSelect={(name) => { player?.setAnimation(name); refresh(); }}
+              onSelect={selectAnimation}
               onAdd={createAnimation}
               onClone={duplicateAnimation}
               onDelete={dropAnimation}
@@ -1599,61 +1616,34 @@ export function App() {
       </StatusBar>
       )}
       <AppDialogs
-        player={player}
-        atlasUrl={atlasUrl}
+        player={player} atlasUrl={atlasUrl}
+        hasTexture={Boolean(atlasUrl && textureData && player?.atlas)}
+        hasActiveProject={!showWelcome && Boolean(player)}
         projectNameFallback={projectNameRef.current || ''}
-        symbolPicker={symbolPicker}
-        onCloseSymbolPicker={() => setSymbolPicker(null)}
-        onConvertSymbol={stageMenuActions.onConvertSymbol}
-        pasteDialog={pasteDialog}
-        onChangePasteDialog={setPasteDialog}
-        onConfirmPasteDialog={stageMenuActions.onConfirmPasteDialog}
-        swapTarget={swapTarget}
-        onPickSwapImage={stageMenuActions.onPickSwapImage}
-        onCloseSwapTarget={() => setSwapTarget(null)}
-        showNewSymbol={showNewSymbol}
-        onCreateSymbol={createSymbol}
-        onCloseNewSymbol={() => setShowNewSymbol(false)}
-        renameTarget={renameTarget}
-        onCommitRename={commitRename}
-        onCloseRename={() => setRenameTarget(null)}
-        confirmAsk={confirmAsk}
-        onCloseConfirm={() => setConfirmAsk(null)}
-        showNewProject={showNewProject}
-        onCreateProject={createProject}
-        onCloseNewProject={() => setShowNewProject(false)}
-        showPlugins={showPlugins}
-        plugins={plugins}
-        onInstallPluginFile={(file) => { void installPluginFile(file); }}
-        onInstallPluginFromUrl={installPluginFromUrl}
-        onTogglePlugin={togglePlugin}
-        onRemovePlugin={dropPlugin}
-        onRunPlugin={(plugin) => { void runPlugin(plugin); }}
-        onClosePlugins={() => setShowPlugins(false)}
-        helpTopic={helpTopic}
-        onHelpTopic={setHelpTopic}
-        aiLockPrompt={aiLockPrompt}
-        onCloseAiLockPrompt={() => setAiLockPrompt(null)}
-        onNewFromAiProject={newFromAiProject}
-        onLoadSample={(entry) => { void loadSample(entry); }}
-        showAiPanel={showAiPanel}
-        onCloseAiPanel={() => setShowAiPanel(false)}
-        liveSampleName={liveParams.name}
-        readonlyMode={readonlyMode}
-        onOpenAiProject={(name) => { void openAiProject(name); }}
-        showExport={showExport}
-        onExport={runExport}
-        onCloseExport={() => setShowExport(false)}
-        showSettings={showSettings}
-        settings={settings}
+        symbolPicker={symbolPicker} onCloseSymbolPicker={() => setSymbolPicker(null)} onConvertSymbol={stageMenuActions.onConvertSymbol}
+        pasteDialog={pasteDialog} onChangePasteDialog={setPasteDialog} onConfirmPasteDialog={stageMenuActions.onConfirmPasteDialog}
+        swapTarget={swapTarget} onPickSwapImage={stageMenuActions.onPickSwapImage} onCloseSwapTarget={() => setSwapTarget(null)}
+        showNewSymbol={showNewSymbol} onCreateSymbol={createSymbol} onCloseNewSymbol={() => setShowNewSymbol(false)}
+        renameTarget={renameTarget} onCommitRename={commitRename} onCloseRename={() => setRenameTarget(null)}
+        confirmAsk={confirmAsk} onCloseConfirm={() => setConfirmAsk(null)}
+        showNewProject={showNewProject} onCreateProject={createProject} onCloseNewProject={() => setShowNewProject(false)}
+        showImportData={showImportData} onImportData={importDataCommit} onCloseImportData={() => setShowImportData(false)}
+        showPlugins={showPlugins} plugins={plugins}
+        onInstallPluginFile={(file) => { void installPluginFile(file); }} onInstallPluginFromUrl={installPluginFromUrl}
+        onTogglePlugin={togglePlugin} onRemovePlugin={dropPlugin}
+        onRunPlugin={(plugin) => { void runPlugin(plugin); }} onClosePlugins={() => setShowPlugins(false)}
+        helpTopic={helpTopic} onHelpTopic={setHelpTopic}
+        aiLockPrompt={aiLockPrompt} onCloseAiLockPrompt={() => setAiLockPrompt(null)}
+        onNewFromAiProject={newFromAiProject} onLoadSample={(entry) => { void loadSample(entry); }}
+        showAiPanel={showAiPanel} onCloseAiPanel={() => setShowAiPanel(false)}
+        liveSampleName={liveParams.name || (showWelcome ? null : workspaceRef.current || null)}
+        readonlyMode={readonlyMode} onOpenAiProject={(name) => { void openAiProject(name); }}
+        showExport={showExport} onExport={runExport} onCloseExport={() => setShowExport(false)}
+        showSettings={showSettings} settings={settings}
         onChangeSettings={(patch) => setSettings((current) => ({ ...current, ...patch }))}
         onResetSettings={() => setSettings({ ...DEFAULT_SETTINGS })}
         locale={locale}
-        onLocaleChange={(next) => {
-          setLocaleState(next);
-          setLocale(next);
-          flash(next === 'en_US' ? 'Language: English' : '界面语言：简体中文');
-        }}
+        onLocaleChange={(next) => { setLocaleState(next); setLocale(next); flash(next === 'en_US' ? 'Language: English' : '界面语言：简体中文'); }}
         hotkeys={hotkeys}
         onHotkeyChange={(id, keys) => {
           const conflict = findConflict(id, keys, hotkeys);
@@ -1661,19 +1651,10 @@ export function App() {
           if (conflict) setNotice(`快捷键冲突：「${keys}」已经用在「${labelOf(conflict)}」上`);
           else flash(`快捷键：${labelOf(id)} → ${keys}`);
         }}
-        onHotkeyReset={(id) => setHotkeys((current) => {
-          const next = { ...current };
-          delete next[id];
-          return next;
-        })}
-        onHotkeyResetAll={() => {
-          setHotkeys({});
-          flash('已恢复默认快捷键设置');
-        }}
+        onHotkeyReset={(id) => setHotkeys((current) => { const next = { ...current }; delete next[id]; return next; })}
+        onHotkeyResetAll={() => { setHotkeys({}); flash('已恢复默认快捷键设置'); }}
         onCloseSettings={() => setShowSettings(false)}
-        toast={toast}
-        notice={notice}
-        onCloseNotice={() => setNotice(null)}
+        toast={toast} notice={notice} onCloseNotice={() => setNotice(null)}
       />
     </div>
   );

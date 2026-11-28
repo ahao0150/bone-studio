@@ -6,6 +6,7 @@
  *   - `sheet`「序列帧」：`type = "sheet"`，带一个空的帧槽位 `sheetSlot`，
  *     底部 dock 会换成「序列帧」面板（官方 `Menu.Window.SheetPanel`）。
  */
+import { useEffect } from 'react';
 import { Icon } from './icons';
 
 export type NewProjectKind = 'armature' | 'sheet';
@@ -16,6 +17,16 @@ export interface NewProjectDialogProps {
 }
 
 export function NewProjectDialog({ onPick, onClose }: NewProjectDialogProps) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   return (
     <div

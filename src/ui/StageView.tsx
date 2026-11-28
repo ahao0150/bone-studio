@@ -48,6 +48,8 @@ export function StageView(props: StageViewProps) {
   atlasUrlRef.current = atlasUrl;
   const panRef = useRef({ x: 0, y: 0 });
   const scaleRef = useRef(scale);
+  const prevScaleRef = useRef(scale);
+  const handledScaleRef = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
   const [view, setView] = useState({ scale, panX: 0, panY: 0, w: 0, h: 0 });
 
@@ -232,6 +234,8 @@ export function StageView(props: StageViewProps) {
     const height = host.clientHeight || 480;
     if (!Number.isFinite(minX) || maxX - minX <= 0 || maxY - minY <= 0) {
       panRef.current = { x: width / 2, y: height / 2 };
+      handledScaleRef.current = 1;
+      prevScaleRef.current = 1;
       onScaleChange(1);
       return;
     }
@@ -240,10 +244,30 @@ export function StageView(props: StageViewProps) {
       x: width / 2 - ((minX + maxX) / 2) * next,
       y: height / 2 - ((minY + maxY) / 2) * next,
     };
+    handledScaleRef.current = next;
+    prevScaleRef.current = next;
     onScaleChange(next);
   }, [onScaleChange]);
 
   useEffect(() => { fit(); }, [fitToken, fit, player]);
+
+  useEffect(() => {
+    const prev = prevScaleRef.current;
+    prevScaleRef.current = scale;
+    if (handledScaleRef.current !== null && Math.abs(handledScaleRef.current - scale) < 1e-6) {
+      handledScaleRef.current = null;
+      return;
+    }
+    const host = hostRef.current;
+    if (!host || prev <= 0 || Math.abs(scale - prev) < 1e-6) return;
+    const cx = (host.clientWidth || 640) / 2;
+    const cy = (host.clientHeight || 480) / 2;
+    const ratio = scale / prev;
+    const pan = panRef.current;
+    panRef.current = { x: cx - (cx - pan.x) * ratio, y: cy - (cy - pan.y) * ratio };
+    bumpCamera();
+    syncView();
+  }, [scale, syncView]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -260,6 +284,7 @@ export function StageView(props: StageViewProps) {
       const pan = panRef.current;
       const ratio = to / from;
       panRef.current = { x: cx - (cx - pan.x) * ratio, y: cy - (cy - pan.y) * ratio };
+      handledScaleRef.current = to;
       onScaleChange(to);
       bumpCamera();
     };

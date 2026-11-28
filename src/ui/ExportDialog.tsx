@@ -3,15 +3,19 @@
  * 三个页签对应官方 `Export.superType.data / image / webpage`；图片与 HTML 页后续支持，先灰显占位。
  * 纹理不内嵌预览，点「查看…」开独立的图片预览框。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from './icons';
 import { TextureViewer } from './TextureViewer';
 import { EXPORT_DATA_TYPES, exportFileNames, type ExportDataType, type ExportRequest } from './exportFormats';
 
-export function ExportDialog({ armatureName, projectName, atlasUrl, canPickDirectory, onExport, onClose }: {
+export function ExportDialog({
+  armatureName, armatureCount, projectName, atlasUrl, hasTexture: hasTextureProp, canPickDirectory, onExport, onClose,
+}: {
   armatureName: string;
+  armatureCount?: number;
   projectName: string;
   atlasUrl: string | null;
+  hasTexture?: boolean;
   canPickDirectory: boolean;
   onExport: (request: ExportRequest) => Promise<boolean>;
   onClose: () => void;
@@ -26,11 +30,26 @@ export function ExportDialog({ armatureName, projectName, atlasUrl, canPickDirec
   const [busy, setBusy] = useState(false);
   const [versionByType, setVersionByType] = useState<Record<string, string>>({});
   const def = EXPORT_DATA_TYPES.find((entry) => entry.id === type) ?? EXPORT_DATA_TYPES[0];
-  const hasTexture = !!atlasUrl;
+  const hasTexture = hasTextureProp ?? !!atlasUrl;
   const version = versionByType[type] ?? def.versions?.[0]?.id;
-  const request: ExportRequest = { type, name: name.trim(), data, texture, zip: def.zip && zip, toDirectory, version };
+  const request: ExportRequest = { type, name: name.trim(), data, texture: hasTexture && texture, zip: def.zip && zip, toDirectory, version };
   const files = exportFileNames(request, hasTexture);
   const canExport = !busy && request.name.length > 0 && files.length > 0;
+  const targetLabel = type !== 'spine' && (armatureCount ?? 1) > 1
+    ? `全部 ${armatureCount} 个元件`
+    : armatureName;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (viewing) { setViewing(false); return; }
+      if (!busy) onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [busy, onClose, viewing]);
   const submit = async () => {
     if (!canExport) return;
     setBusy(true);
@@ -55,7 +74,7 @@ export function ExportDialog({ armatureName, projectName, atlasUrl, canPickDirec
           </div>
           <div className="dialog-row">
             <span className="dialog-row-label">目标</span>
-            <span className="export-target-pill" data-export-target="">{armatureName}</span>
+            <span className="export-target-pill" data-export-target="">{targetLabel}</span>
           </div>
           <div className="dialog-section">
             <span className="dialog-section-head">数据设置</span>
@@ -104,7 +123,7 @@ export function ExportDialog({ armatureName, projectName, atlasUrl, canPickDirec
               <div>
                 <div style={{ display: 'flex', gap: 14, minHeight: 24, alignItems: 'center' }}>
                   <label className="checkbox"><input type="checkbox" data-export-data="" checked={data} onChange={(e) => setData(e.target.checked)} />数据</label>
-                  <label className="checkbox"><input type="checkbox" data-export-texture="" checked={texture} disabled={!hasTexture} onChange={(e) => setTexture(e.target.checked)} />纹理</label>
+                  <label className="checkbox"><input type="checkbox" data-export-texture="" checked={hasTexture && texture} disabled={!hasTexture} onChange={(e) => setTexture(e.target.checked)} />纹理</label>
                   {def.zip && <label className="checkbox"><input type="checkbox" data-export-zip="" checked={zip} onChange={(e) => setZip(e.target.checked)} />打包zip</label>}
                 </div>
                 <div className="export-files-box" data-export-files="">

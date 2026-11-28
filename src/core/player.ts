@@ -28,6 +28,11 @@ export class Player {
   playRange: { start: number; end: number } | null = null;
   /** 倒放（官方 Timeline.playback） */
   reverse = false;
+  /**
+   * 播放期循环覆写（不修改文档里的 `animation.playTimes`）：
+   * `true` = 始终循环，`false` = 播完即停，`null` = 遵循 `animation.playTimes`。
+   */
+  loopOverride: boolean | null = null;
   events: PlayerEvents = {};
 
   constructor(skeletonJson: unknown, textureJson?: DbTextureAtlasData | null, events?: PlayerEvents) {
@@ -86,7 +91,8 @@ export class Player {
 
   /** For `sheet` projects each armature is one animation, so expose armatures. */
   get multiArmature(): boolean {
-    return this.doc.armatures.length > 1;
+    return this.doc.armatures.length > 1
+      && this.doc.armatures.every((a) => a.type === 'sheet' && (a.animation?.length ?? 0) <= 1);
   }
 
   animationNames(): string[] {
@@ -219,7 +225,9 @@ export class Player {
     if (this.setupPose || !this.playing || this.duration <= 0) return;
     const previous = this.position;
     const duration = this.duration;
-    const playTimes = this.animation?.playTimes ?? 0;
+    const shouldStopAtEnd = this.loopOverride !== null
+      ? !this.loopOverride
+      : (this.animation?.playTimes ?? 0) > 0;
     if (this.playRange || this.reverse) {
       // 官方 `Timeline.tick`：区间 [开始, 结束]（缺省整条动画）内循环；倒放越过起点回到终点
       const a = this.playRange ? this.playRange.start : 0;
@@ -228,9 +236,9 @@ export class Player {
       const hi = Math.min(duration, Math.max(a, b));
       this.position += (this.reverse ? -1 : 1) * dtSeconds * this.frameRate * this.speed;
       if (this.position > hi) {
-        if (playTimes > 0) { this.playing = false; this.position = hi; } else this.position = lo;
+        if (shouldStopAtEnd) { this.playing = false; this.position = hi; } else this.position = lo;
       } else if (this.position < lo) {
-        if (playTimes > 0) { this.playing = false; this.position = lo; } else this.position = hi;
+        if (shouldStopAtEnd) { this.playing = false; this.position = lo; } else this.position = hi;
       }
       this.fireActions(previous, this.position);
       this.clearPoseOverrides();
@@ -240,7 +248,7 @@ export class Player {
     }
     this.position += dtSeconds * this.frameRate * this.speed;
     if (this.position >= duration) {
-      if (playTimes > 0) {
+      if (shouldStopAtEnd) {
         this.playing = false;
         this.position = duration;
       } else {

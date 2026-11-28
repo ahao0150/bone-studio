@@ -29,10 +29,36 @@ export function decodeSurfaceBones(json: unknown): Array<{ name: string; vertice
   return out;
 }
 
-/** 只读观看：文件 / 编辑 / 动画 菜单里的命令全部置灰（视图、窗口、AI、帮助照常） */
-const READONLY_MENU_BLOCK = new Set(['文件', '编辑', '动画']);
+/** 只读观看：禁用会改动数据的菜单项；保留偏好设置、动画只读播放导航、视图、窗口、AI 与帮助（禁用插件管理） */
+const READONLY_FILE_ALLOW = new Set(['偏好设置…']);
+const READONLY_HELP_BLOCK = new Set(['插件管理…', '插件管理...']);
 export function readonlyMenus(menus: MenuDef[]): MenuDef[] {
-  return menus.map((m) => (READONLY_MENU_BLOCK.has(m.label) ? { ...m, items: m.items.map((it) => (it.kind === 'sep' ? it : { ...it, disabled: true })) } : m));
+  return menus.map((m) => {
+    if (m.label === '编辑') {
+      return { ...m, items: m.items.map((it) => (it.kind === 'sep' ? it : { ...it, disabled: true })) };
+    }
+    if (m.label === '文件') {
+      return {
+        ...m,
+        items: m.items.map((it) => (
+          it.kind === 'sep' || (it.label && READONLY_FILE_ALLOW.has(it.label))
+            ? it
+            : { ...it, disabled: true }
+        )),
+      };
+    }
+    if (m.label === '帮助') {
+      return {
+        ...m,
+        items: m.items.map((it) => (
+          it.kind === 'sep' || !(it.label && READONLY_HELP_BLOCK.has(it.label))
+            ? it
+            : { ...it, disabled: true }
+        )),
+      };
+    }
+    return m;
+  });
 }
 
 export interface SampleDef {

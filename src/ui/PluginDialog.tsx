@@ -6,7 +6,7 @@
  * 导出 `activate(api)`。本组件**无状态** —— 安装 / 启停 / 卸载都交给 App 动 `localStorage`，
  * 便于端到端断言。
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 import { ACCEPT_PLUGIN } from './fileTypes';
 import type { PluginManifest } from '../plugins/registry';
@@ -28,6 +28,16 @@ export function PluginDialog({
 }: PluginDialogProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState('');
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   const installUrl = () => {
     const value = url.trim();

@@ -334,16 +334,51 @@ export function neighbourKeyFrame(
   return before.length ? before[before.length - 1] : sorted[sorted.length - 1];
 }
 
+interface MultiArmatureSnapshot {
+  __bonestudioSnapshot: 2;
+  active: string;
+  armatures: DbArmatureData[];
+}
+
 export function snapshotArmature(player: Player | null): string | null {
   if (!player) return null;
-  return JSON.stringify(player.skeleton.armature);
+  const payload: MultiArmatureSnapshot = {
+    __bonestudioSnapshot: 2,
+    active: player.skeleton.armature.name,
+    armatures: player.doc.armatures,
+  };
+  return JSON.stringify(payload);
 }
 
 export function restoreArmature(player: Player, snapshot: string): void {
-  const data = JSON.parse(snapshot) as DbSkeletonData['armature'][number];
-  Object.assign(player.skeleton.armature, data);
+  const parsed = JSON.parse(snapshot) as MultiArmatureSnapshot | DbArmatureData;
   const position = player.position;
+  const animationName = player.animation?.name;
+  if (
+    parsed
+    && typeof parsed === 'object'
+    && '__bonestudioSnapshot' in parsed
+    && Array.isArray(parsed.armatures)
+  ) {
+    player.doc.armatures.splice(0, player.doc.armatures.length, ...parsed.armatures);
+    if (player.doc.raw && player.doc.raw.armature !== player.doc.armatures) {
+      player.doc.raw.armature = player.doc.armatures;
+    }
+    const targetName = parsed.active || parsed.armatures[0]?.name || '';
+    player.setArmature(targetName);
+    if (!player.multiArmature && animationName && player.skeleton.animationNames().includes(animationName)) {
+      player.setAnimation(animationName);
+    }
+    player.seek(position);
+    return;
+  }
+  // 兼容旧版单元件快照（直接序列化 DbArmatureData）
+  const data = parsed as DbSkeletonData['armature'][number];
+  Object.assign(player.skeleton.armature, data);
   player.setArmature(player.skeleton.armature.name);
+  if (!player.multiArmature && animationName && player.skeleton.animationNames().includes(animationName)) {
+    player.setAnimation(animationName);
+  }
   player.seek(position);
 }
 

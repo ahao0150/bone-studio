@@ -64,6 +64,8 @@ export interface ViewerProps {
   onCloseAllDocs?: () => void;
   /** 在资源管理器中打开该页签项目所在目录 */
   onRevealDoc?: (id: string) => void;
+  /** 只读观看模式：隐藏页签关闭按钮并禁止关闭页签 */
+  readonlyMode?: boolean;
   /** 舞台过滤器条（官方 StageFilterBar 的 6 个开关） */
   stageFilter?: StageFilter;
   /** 序列帧工程不显示过滤器条和变换条 */
@@ -161,6 +163,7 @@ export interface ViewerProps {
   armatureName: string;
   error: string | null;
   onOpenFiles: () => void;
+  onImportData?: () => void;
   onLoadSample?: (sample?: WelcomeSample) => void;
   sampleName?: string;
   onFit: () => void;
@@ -203,10 +206,14 @@ export function Viewer(props: ViewerProps) {
             onClick={() => onActivateDoc?.(doc.id)}
             onContextMenu={(event) => {
               event.preventDefault();
-              if (!doc.pinned) setTabMenu({ id: doc.id, x: event.clientX, y: event.clientY });
+              if (!doc.pinned) {
+                const x = Math.max(8, Math.min(event.clientX, window.innerWidth - 204));
+                const y = Math.max(8, Math.min(event.clientY, window.innerHeight - 160));
+                setTabMenu({ id: doc.id, x, y });
+              }
             }}
             onAuxClick={(event) => {
-              if (event.button === 1 && !doc.pinned) {
+              if (event.button === 1 && !doc.pinned && !props.readonlyMode) {
                 event.preventDefault();
                 onCloseDoc?.(doc.id);
               }
@@ -214,7 +221,7 @@ export function Viewer(props: ViewerProps) {
           >
             <Icon name={doc.pinned ? 'logo' : 'image'} size={12} />
             {doc.name}
-            {!doc.pinned && (
+            {!doc.pinned && !props.readonlyMode && (
               <button
                 type="button"
                 className="x"
@@ -227,7 +234,9 @@ export function Viewer(props: ViewerProps) {
             )}
           </div>
         ))}
-        <div className="add" title="新建项目" onClick={onNewProject}><Icon name="plus" size={12} /></div>
+        {!props.readonlyMode && (
+          <button type="button" className="add" title="新建项目" onClick={onNewProject}><Icon name="plus" size={12} /></button>
+        )}
         {tabMenu && createPortal(
           <>
             <div
@@ -241,10 +250,18 @@ export function Viewer(props: ViewerProps) {
               data-tab-menu={tabMenu.id}
               style={{ left: tabMenu.x, top: tabMenu.y }}
             >
-              <button data-tab-action="close" onClick={() => { const id = tabMenu.id; setTabMenu(null); onCloseDoc?.(id); }}>关闭</button>
-              <button data-tab-action="closeOther" onClick={() => { const id = tabMenu.id; setTabMenu(null); onCloseOtherDocs?.(id); }}>关闭其他</button>
-              <button data-tab-action="closeAll" onClick={() => { setTabMenu(null); onCloseAllDocs?.(); }}>关闭全部</button>
-              <hr />
+              {!props.readonlyMode && (
+                <>
+                  <button data-tab-action="close" onClick={() => { const id = tabMenu.id; setTabMenu(null); onCloseDoc?.(id); }}>关闭</button>
+                  <button
+                    data-tab-action="closeOther"
+                    disabled={(documents?.length ?? 0) <= 1}
+                    onClick={() => { const id = tabMenu.id; setTabMenu(null); onCloseOtherDocs?.(id); }}
+                  >关闭其他</button>
+                  <button data-tab-action="closeAll" onClick={() => { setTabMenu(null); onCloseAllDocs?.(); }}>关闭全部</button>
+                  <hr />
+                </>
+              )}
               <button data-tab-action="reveal" onClick={() => { const id = tabMenu.id; setTabMenu(null); onRevealDoc?.(id); }}>打开项目所在资源管理器</button>
             </div>
           </>,
@@ -341,6 +358,7 @@ export function Viewer(props: ViewerProps) {
             recents={recents ?? []}
             onNewProject={() => onNewProject?.()}
             onOpenFiles={onOpenFiles}
+            onImportData={props.onImportData}
             onLoadSample={(sample) => onLoadSample?.(sample)}
             onLoadRecent={(entry) => onLoadRecent?.(entry)}
             onRemoveRecent={(entry) => props.onRemoveRecent?.(entry)}

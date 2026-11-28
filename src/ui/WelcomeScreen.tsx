@@ -89,14 +89,15 @@ function Card({ kind, name, cover, tag, data, onOpen, onRemove, onPreview }: {
       </div>
       {onRemove && (
         <button className="wl-remove" title="从列表移除（不删除文件）" data-welcome-remove=""
-          onClick={(event) => { event.stopPropagation(); onRemove(); }}><Icon name="x" size={11} /></button>
+          onClick={(event) => { event.stopPropagation(); onRemove(); }}
+          onKeyDown={(event) => event.stopPropagation()}><Icon name="x" size={11} /></button>
       )}
     </div>
   );
 }
 
 export function WelcomeScreen({
-  samples, recents, covers, onNewProject, onOpenFiles, onLoadSample, onLoadRecent, onRemoveRecent, onPreviewAnimation,
+  samples, recents, covers, onNewProject, onOpenFiles, onImportData, onLoadSample, onLoadRecent, onRemoveRecent, onPreviewAnimation,
   aiProjects, onOpenAiProject, onNewFromAiProject, onDeleteAiProject,
 }: {
   aiProjects?: WelcomeAiProject[];
@@ -112,6 +113,7 @@ export function WelcomeScreen({
   covers: Record<string, string>;
   onNewProject: () => void;
   onOpenFiles: () => void;
+  onImportData?: () => void;
   onLoadSample: (sample: WelcomeSample) => void;
   onLoadRecent: (entry: RecentEntry) => void;
   onRemoveRecent: (entry: RecentEntry) => void;
@@ -134,6 +136,11 @@ export function WelcomeScreen({
             <button className="btn" data-welcome-open="" onClick={onOpenFiles}>
               <Icon name="folder" size={14} />打开项目…
             </button>
+            {onImportData && (
+              <button className="btn" data-welcome-import="" onClick={onImportData}>
+                <Icon name="export" size={14} />导入数据…
+              </button>
+            )}
           </div>
         </header>
 

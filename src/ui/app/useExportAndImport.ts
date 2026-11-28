@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { Player } from '../../core/player';
-import type { DbTextureAtlasData } from '../../core/types';
+import type { DbArmatureData, DbTextureAtlasData } from '../../core/types';
 import { mergeSkeletonDoc } from '../../core/armatureEdit';
 import { importImageIntoAtlas } from '../../core/assetImport';
 import { encodeDbbin } from '../../core/export/dbbin';
@@ -9,8 +9,8 @@ import { serializeSpineAtlas } from '../../core/export/atlas';
 import { serializeSpineSkeleton } from '../../core/export/spine';
 import { exportSpine4 } from '../../core/export/spine4';
 import { buildZip } from '../../core/export/zip';
-import { decodeDbbin } from '../../core/parse/dbbinDecode';
 import { serializeSkeletonData } from '../../core/parse/ske';
+import { coverKey } from '../../core/project/covers';
 import { serializeDbproj, wrapSkeletonAsProject } from '../../core/project/dbproj';
 import { pushRecent, type RecentEntry } from '../../core/project/settings';
 import { assertWritable } from '../../core/readonlyGuard';
@@ -18,20 +18,25 @@ import { apply, IDENTITY, invert } from '../../core/runtime/math';
 import { isSheetArmature } from '../../core/sheetEdit';
 import { addSlot, slotData } from '../../core/slotEdit';
 import type { ExportRequest } from '../exportFormats';
-import { decodeImageFileInBrowser, decodePngInBrowser, encodePngInBrowser } from '../pngBrowser';
+import type { ImportDataCommit } from '../ImportDataDialog';
+import { loadImportPackage, mergeIncomingTextureAtlas } from '../packageImport';
+import { decodeImageFileInBrowser, encodePngInBrowser } from '../pngBrowser';
 import {
   blobToDataUrl, directoryPicker, downloadBinary, downloadBlob, downloadJson,
-  writeDirectoryFile, type OpenDocument, type WorkspaceSaveResult,
+  writeDirectoryFile, type OpenDocument, type PendingLoad, type WorkspaceSaveResult,
 } from './appHelpers';
 
 export interface UseExportAndImportParams {
   playerRef: MutableRefObject<Player | null>;
+  documents: OpenDocument[];
   activeDocId: string | null;
   atlasUrl: string | null;
   setAtlasUrl: Dispatch<SetStateAction<string | null>>;
   textureData: DbTextureAtlasData | null;
   setTextureData: Dispatch<SetStateAction<DbTextureAtlasData | null>>;
   setDocuments: Dispatch<SetStateAction<OpenDocument[]>>;
+  pending: MutableRefObject<PendingLoad>;
+  coverTargetRef: MutableRefObject<string | null>;
   projectRef: MutableRefObject<Record<string, unknown> | null>;
   projectNameRef: MutableRefObject<string>;
   workspaceRef: MutableRefObject<string>;
@@ -42,6 +47,7 @@ export interface UseExportAndImportParams {
   setSelectedSlots: Dispatch<SetStateAction<Set<string>>>;
   setModelVersion: Dispatch<SetStateAction<number>>;
   setRecents: Dispatch<SetStateAction<RecentEntry[]>>;
+  buildPlayer: (next: PendingLoad) => void;
   pushHistory: (snapshotOverride?: string | null) => void;
   refresh: () => void;
   flash: (message: string, duration?: number) => void;
@@ -60,15 +66,29 @@ export interface UseExportAndImportParams {
 
 export function useExportAndImport(params: UseExportAndImportParams) {
   const {
-    playerRef, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData,
-    setDocuments, projectRef, projectNameRef, workspaceRef, fileInputRef,
+    playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData,
+    setDocuments, pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
-    setModelVersion, setRecents, pushHistory, refresh, flash, setNotice,
+    setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice,
     postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
   } = params;
 
   const assetInputRef = useRef<HTMLInputElement>(null);
   const assetTargetRef = useRef<'stage' | 'library'>('library');
+
+  const replaceActiveAtlasUrl = useCallback((nextUrl: string, nextTexture: DbTextureAtlasData) => {
+    const sharedByOther = documents.some((doc) => doc.id !== activeDocId && doc.atlasUrl === atlasUrl);
+    setAtlasUrl((prev) => {
+      if (prev && prev !== nextUrl && prev.startsWith('blob:') && !sharedByOther) {
+        URL.revokeObjectURL(prev);
+      }
+      return nextUrl;
+    });
+    setTextureData(nextTexture);
+    setDocuments((prev) => prev.map((entry) => (
+      entry.id === activeDocId ? { ...entry, atlasUrl: nextUrl, texture: nextTexture } : entry
+    )));
+  }, [activeDocId, atlasUrl, documents, setAtlasUrl, setDocuments, setTextureData]);
 
   const openFileDialog = useCallback(() => fileInputRef.current?.click(), [fileInputRef]);
 
@@ -77,52 +97,87 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     assetInputRef.current?.click();
   }, []);
 
-  const importAssetFiles = useCallback(async (files: FileList | null) => {
+  const importAssetFiles = useCallback(async (files: FileList | File[] | null, targetOverride?: 'stage' | 'library') => {
     if (!assertWritable('importAssetFiles')) return;
     const current = playerRef.current;
-    const file = files?.[0];
-    if (!current || !file) return;
+    const list = files ? Array.from(files) : [];
+    if (!current || list.length === 0) return;
     try {
-      const target = assetTargetRef.current;
-      const incoming = await decodePngInBrowser(new Uint8Array(await file.arrayBuffer()));
-      let atlas = current.atlas;
-      let baseRaster = null;
-      if (atlas && atlasUrl) {
-        baseRaster = await decodePngInBrowser(new Uint8Array(await (await fetch(atlasUrl)).arrayBuffer()));
-      } else {
-        atlas = null;
+      const target = targetOverride ?? assetTargetRef.current;
+      const armature = current.skeleton.armature;
+      const isSheet = isSheetArmature(armature);
+      let atlas = current.atlas ?? null;
+      let baseRaster = (atlas && atlasUrl)
+        ? await decodeImageFileInBrowser(await (await fetch(atlasUrl)).blob())
+        : null;
+      if (!baseRaster) atlas = null;
+      let lastJson: DbTextureAtlasData | null = null;
+      let lastPage = baseRaster;
+      const addedRegions: string[] = [];
+      const createdSlots: string[] = [];
+
+      if (target === 'stage' && !isSheet) {
+        if (!armature.skin || armature.skin.length === 0) armature.skin = [{ name: '', slot: [] }];
       }
-      const result = importImageIntoAtlas({ atlas, baseRaster, raster: incoming, name: file.name });
       pushHistory();
-      current.atlases[0] = result.atlas;
-      setTextureData(result.json);
-      const pngBlob = await encodePngInBrowser(result.page);
-      setAtlasUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(pngBlob);
-      });
-      if (target === 'stage') {
-        const bone = current.skeleton.bones[0]?.name ?? 'root';
-        const slotName = addSlot(current, bone, result.name);
-        if (slotName) {
-          const armature = current.skeleton.armature;
-          const slotEntry = armature.skin?.[0]?.slot.find((entry) => entry.name === slotName);
-          slotEntry?.display.push({ name: result.name, path: result.name, type: 'image' });
-          const slot = armature.slot.find((entry) => entry.name === slotName);
-          if (slot) slot.displayIndex = 0;
-          current.rebuildSkeleton();
+      for (const file of list) {
+        const incoming = await decodeImageFileInBrowser(file);
+        const result = importImageIntoAtlas({ atlas, baseRaster, raster: incoming, name: file.name });
+        atlas = result.atlas;
+        baseRaster = result.page;
+        lastJson = result.json;
+        lastPage = result.page;
+        addedRegions.push(result.name);
+        if (target === 'stage' && !isSheet) {
+          const bone = current.skeleton.bones[0]?.name ?? armature.bone[0]?.name;
+          if (bone) {
+            const slotName = addSlot(current, bone, result.name);
+            if (slotName) {
+              const skinSlot = armature.skin?.[0]?.slot.find((entry) => entry.name === slotName);
+              skinSlot?.display.push({ name: result.name, path: result.name, type: 'image' });
+              const slot = slotData(armature, slotName);
+              if (slot) slot.displayIndex = 0;
+              createdSlots.push(slotName);
+            }
+          }
         }
-        flash(`已导入「${result.name}」到舞台（新建槽位 ${slotName ?? '-'}）`);
+      }
+      if (!atlas || !lastJson || !lastPage) return;
+      current.atlases[0] = atlas;
+      const pngBlob = await encodePngInBrowser(lastPage);
+      const nextUrl = URL.createObjectURL(pngBlob);
+      replaceActiveAtlasUrl(nextUrl, lastJson);
+      if (target === 'stage' && isSheet) {
+        for (const region of addedRegions) addSheetImage(armature.name, region);
+        flash(`已导入 ${addedRegions.length} 张图片到序列帧「${armature.name}」`);
+        return;
+      }
+      current.rebuildSkeleton();
+      if (target === 'stage') {
+        const lastSlot = createdSlots[createdSlots.length - 1] ?? null;
+        if (lastSlot) {
+          setSelectedSlot(lastSlot);
+          setSelectedSlots(new Set(createdSlots));
+          setSelectedBone(null);
+          setSelectedBones(new Set());
+        }
+        flash(createdSlots.length === 1
+          ? `已导入「${addedRegions[0]}」到舞台（新建槽位 ${createdSlots[0]}）`
+          : `已导入 ${addedRegions.length} 张图片到舞台（新建槽位 ${createdSlots.length} 个）`);
       } else {
-        current.rebuildSkeleton();
-        flash(`已导入「${result.name}」到资源库（图集切片 ${result.atlas.regions.length} 个）`);
+        flash(addedRegions.length === 1
+          ? `已导入「${addedRegions[0]}」到资源库（图集切片 ${atlas.regions.length} 个）`
+          : `已导入 ${addedRegions.length} 张图片到资源库（图集切片 ${atlas.regions.length} 个）`);
       }
       setModelVersion((value) => value + 1);
       refresh();
     } catch (error) {
       setNotice(`导入资源失败：${error instanceof Error ? error.message : String(error)}`);
     }
-  }, [atlasUrl, flash, playerRef, pushHistory, refresh, setAtlasUrl, setModelVersion, setNotice, setTextureData]);
+  }, [
+    addSheetImage, atlasUrl, flash, playerRef, pushHistory, refresh, replaceActiveAtlasUrl,
+    setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
+  ]);
 
   const dropImageFilesOnStage = useCallback(async (files: File[], world: { x: number; y: number }) => {
     if (!assertWritable('dropImageFilesOnStage')) return;
@@ -142,7 +197,10 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       let lastPage = baseRaster;
       const createdSlots: string[] = [];
       const addedRegions: string[] = [];
-      if (!isSheet) pushHistory();
+      if (!isSheet) {
+        if (!armature.skin || armature.skin.length === 0) armature.skin = [{ name: '', slot: [] }];
+        pushHistory();
+      }
       const bone = !isSheet && rootBone ? current.skeleton.bones.find((entry) => entry.name === rootBone.name) : undefined;
       const toLocal = bone ? invert(bone.world) : IDENTITY;
       const rotation = bone ? -Math.atan2(bone.world[1], bone.world[0]) * 180 / Math.PI : 0;
@@ -171,16 +229,9 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       }
       if (!atlas || !lastJson || !lastPage) return;
       current.atlases[0] = atlas;
-      setTextureData(lastJson);
       const pngBlob = await encodePngInBrowser(lastPage);
       const nextUrl = URL.createObjectURL(pngBlob);
-      setAtlasUrl((prev) => {
-        if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev);
-        return nextUrl;
-      });
-      setDocuments((prev) => prev.map((entry) => (
-        entry.id === activeDocId ? { ...entry, atlasUrl: nextUrl, texture: lastJson } : entry
-      )));
+      replaceActiveAtlasUrl(nextUrl, lastJson);
       if (isSheet) {
         for (const region of addedRegions) addSheetImage(armature.name, region);
         flash(`已拖入 ${addedRegions.length} 张图片到序列帧「${armature.name}」`);
@@ -202,34 +253,102 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     } catch (error) {
       setNotice(`拖入图片失败：${error instanceof Error ? error.message : String(error)}`);
     }
-  }, [activeDocId, addSheetImage, atlasUrl, flash, playerRef, pushHistory, refresh, setAtlasUrl, setDocuments, setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots, setTextureData]);
+  }, [
+    addSheetImage, atlasUrl, flash, playerRef, pushHistory, refresh, replaceActiveAtlasUrl,
+    setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
+  ]);
 
-  const importDataIntoProject = useCallback(async (files: FileList | null) => {
-    if (!assertWritable('importDataIntoProject')) return;
+  const importDataCommit = useCallback(async (
+    commit: ImportDataCommit,
+    onProgress: (text: string) => void,
+  ): Promise<boolean> => {
+    if (!assertWritable('importDataCommit')) return false;
+    const loaded = await loadImportPackage(commit.files, {
+      onProgress: (done, total) => onProgress(`正在烘焙 Spine 动画 ${done}/${total}…`),
+    });
+
+    if (commit.mode === 'new' || !playerRef.current) {
+      const next: PendingLoad = {
+        skeleton: loaded.skeleton,
+        texture: loaded.texture ?? undefined,
+        imageUrl: loaded.imageUrl ?? undefined,
+        project: loaded.project,
+        projectName: loaded.projectName,
+        source: loaded.source,
+      };
+      pending.current = next;
+      if (loaded.projectName) {
+        setRecents(pushRecent(window.localStorage, { kind: 'file', name: loaded.projectName }));
+        coverTargetRef.current = coverKey('file', loaded.projectName);
+      }
+      buildPlayer(next);
+      if (loaded.warnings.length > 0) {
+        setNotice(`已导入新项目「${loaded.projectName}」（${loaded.warnings.join('；')}）`);
+      } else {
+        flash(`已导入新项目「${loaded.projectName}」（${loaded.armatureNames.length} 个元件）`);
+      }
+      return true;
+    }
+
     const current = playerRef.current;
-    const file = files?.[0];
-    if (!current || !file) return;
+    const rawList = loaded.skeleton.armature;
+    const clonedArmatures: DbArmatureData[] = Array.isArray(rawList)
+      ? JSON.parse(JSON.stringify(rawList)) as DbArmatureData[]
+      : [];
+    if (clonedArmatures.length === 0) {
+      if (loaded.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(loaded.imageUrl);
+      throw new Error('导入数据到项目：这份文件里没有元件');
+    }
+
+    let mergedAtlas: Awaited<ReturnType<typeof mergeIncomingTextureAtlas>> | null = null;
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const parsed = /\.dbbin$/i.test(file.name)
-        ? decodeDbbin(bytes).json
-        : JSON.parse(new TextDecoder().decode(bytes));
+      if (commit.mergeTextures && loaded.texture && loaded.imageBlob) {
+        onProgress('正在合并纹理图集…');
+        mergedAtlas = await mergeIncomingTextureAtlas({
+          currentAtlas: current.atlas,
+          currentAtlasUrl: atlasUrl,
+          incomingTexture: loaded.texture,
+          incomingImage: loaded.imageBlob,
+          incomingArmatures: clonedArmatures,
+        });
+      }
       pushHistory();
-      const added = mergeSkeletonDoc(current.doc, parsed);
+      const added = mergeSkeletonDoc(
+        current.doc,
+        { ...loaded.skeleton, armature: clonedArmatures } as never,
+        { conflictPolicy: commit.conflictPolicy },
+      );
       if (added.length === 0) {
-        setNotice('导入数据到项目：这份文件里没有元件');
-        return;
+        throw new Error('导入数据到项目：没有可合并的元件');
+      }
+      if (mergedAtlas) {
+        current.atlases[0] = mergedAtlas.atlas;
+        const nextUrl = URL.createObjectURL(mergedAtlas.pngBlob);
+        replaceActiveAtlasUrl(nextUrl, mergedAtlas.json);
       }
       current.setArmature(added[0]);
+      current.rebuildSkeleton();
       setSelectedBone(null);
+      setSelectedBones(new Set());
       setSelectedSlot(null);
+      setSelectedSlots(new Set());
       setModelVersion((value) => value + 1);
       refresh();
-      flash(`已导入 ${added.length} 个元件：${added.slice(0, 3).join('、')}${added.length > 3 ? '…' : ''}`);
-    } catch (error) {
-      setNotice(`导入数据到项目失败：${error instanceof Error ? error.message : String(error)}`);
+      const texNote = mergedAtlas ? '（已合并纹理）' : '';
+      if (loaded.warnings.length > 0) {
+        setNotice(`已导入 ${added.length} 个元件${texNote}：${added.slice(0, 3).join('、')}${added.length > 3 ? '…' : ''}\n提示：${loaded.warnings.join('；')}`);
+      } else {
+        flash(`已导入 ${added.length} 个元件${texNote}：${added.slice(0, 3).join('、')}${added.length > 3 ? '…' : ''}`);
+      }
+      return true;
+    } finally {
+      if (loaded.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(loaded.imageUrl);
     }
-  }, [flash, playerRef, pushHistory, refresh, setModelVersion, setNotice, setSelectedBone, setSelectedSlot]);
+  }, [
+    atlasUrl, buildPlayer, coverTargetRef, flash, pending, playerRef, pushHistory, refresh,
+    replaceActiveAtlasUrl, setModelVersion, setNotice, setRecents, setSelectedBone, setSelectedBones,
+    setSelectedSlot, setSelectedSlots,
+  ]);
 
   const runExport = useCallback(async (request: ExportRequest): Promise<boolean> => {
     if (!assertWritable('runExport')) return false;
@@ -246,7 +365,11 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         let tex = textureData ? { ...textureData, imagePath: `${name}.png` } : null;
         if (tex && png && !(tex.width && tex.height)) {
           const bitmap = await createImageBitmap(png);
-          tex = { ...tex, width: bitmap.width, height: bitmap.height };
+          try {
+            tex = { ...tex, width: bitmap.width, height: bitmap.height };
+          } finally {
+            bitmap.close();
+          }
         }
         const result = exportSpine4(doc, {
           armature: current.skeleton.armature.name, version: request.version === '4.1' ? '4.1' : '4.2', texture: tex, images: './',
@@ -265,13 +388,25 @@ export function useExportAndImport(params: UseExportAndImportParams) {
               return region ? { width: region.width, height: region.height } : null;
             },
           });
-          files.push({ name: `${name}.json`, blob: json(JSON.stringify(spine.spines[0])) });
+          if (spine.spines[0]) {
+            files.push({ name: `${name}.json`, blob: json(JSON.stringify(spine.spines[0])) });
+          }
         }
         if (png && atlas) {
-          const bitmap = atlas.width > 0 && atlas.height > 0 ? null : await createImageBitmap(png);
+          let width = atlas.width;
+          let height = atlas.height;
+          if (!(width > 0 && height > 0)) {
+            const bitmap = await createImageBitmap(png);
+            try {
+              width = bitmap.width;
+              height = bitmap.height;
+            } finally {
+              bitmap.close();
+            }
+          }
           const packed = {
-            width: bitmap?.width ?? atlas.width,
-            height: bitmap?.height ?? atlas.height,
+            width,
+            height,
             placements: atlas.regions.map((region) => ({
               name: region.name, x: region.x, y: region.y, width: region.width, height: region.height,
               frameWidth: region.frameWidth, frameHeight: region.frameHeight, frameX: region.frameX, frameY: region.frameY,
@@ -330,7 +465,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     return true;
   }, [atlasUrl, flash, playerRef, setNotice, textureData]);
 
-  const saveProject = useCallback((asNew = false) => {
+  const saveProject = useCallback((asNew = false, nameOverride?: string) => {
     if (!assertWritable('saveProject')) return;
     const current = playerRef.current;
     if (!current) {
@@ -359,17 +494,26 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         : (wrapSkeletonAsProject(doc) as unknown as Record<string, unknown>);
       const bytes = serializeDbproj(project, true);
       const armatures = (doc.armature ?? []) as Array<{ name?: string }>;
-      const base = (asNew ? '' : projectNameRef.current) || armatures[0]?.name || 'project';
+      const base = nameOverride || (asNew ? '' : projectNameRef.current) || armatures[0]?.name || 'project';
       downloadBinary(bytes, `${base}.dbproj`);
       projectRef.current = project;
-      if (!asNew) projectNameRef.current = base;
+      if (!asNew || nameOverride) {
+        projectNameRef.current = base;
+        setDocuments((prev) => prev.map((entry) => (
+          entry.id === activeDocId ? { ...entry, project, projectName: base, name: base } : entry
+        )));
+      }
       flash(`已保存 ${base}.dbproj（${Math.max(1, Math.round(bytes.length / 1024))} KB，JSON 形态；DragonBones 可直接打开）`);
     } catch (error) {
       setNotice(`保存 .dbproj 失败：${error instanceof Error ? error.message : String(error)}`);
     }
-  }, [atlasUrl, flash, noticeSaveFailure, playerRef, postWorkspaceSave, projectNameRef, projectRef, setNotice, textureData, workspaceRef]);
+  }, [
+    activeDocId, atlasUrl, flash, noticeSaveFailure, playerRef, postWorkspaceSave,
+    projectNameRef, projectRef, setDocuments, setNotice, textureData, workspaceRef,
+  ]);
 
   const saveProjectAs = useCallback(() => {
+    if (!assertWritable('saveProjectAs')) return;
     const current = playerRef.current;
     if (!current) {
       setNotice('另存为失败：当前没有打开的工程');
@@ -385,10 +529,22 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         try {
           const skeleton = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
           const saved = await postWorkspaceSave(name, skeleton, textureData, atlasUrl, false);
-          if (!saved.ok) { noticeSaveFailure(saved); return; }
+          if (!saved.ok) {
+            if (saved.reason === 'unavailable') {
+              saveProject(true, name);
+              flash(`本地 dev server 不可用，已改为下载 ${name}.dbproj`);
+              return;
+            }
+            noticeSaveFailure(saved);
+            return;
+          }
           workspaceRef.current = name;
           projectNameRef.current = name;
-          setDocuments((prev) => prev.map((doc) => (doc.id === activeDocId ? { ...doc, workspaceName: name, projectName: name, name } : doc)));
+          setDocuments((prev) => prev.map((doc) => (
+            doc.id === activeDocId
+              ? { ...doc, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai' }
+              : doc
+          )));
           await refreshAiProjects();
           setRecents(pushRecent(window.localStorage, { kind: 'workspace', name }));
           flash(`已另存为项目 ${name}`);
@@ -399,8 +555,11 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       return;
     }
     projectNameRef.current = name;
-    saveProject(false);
-  }, [activeDocId, atlasUrl, flash, noticeSaveFailure, playerRef, postWorkspaceSave, projectNameRef, refreshAiProjects, saveProject, setDocuments, setNotice, setRecents, textureData, workspaceRef]);
+    saveProject(false, name);
+  }, [
+    activeDocId, atlasUrl, flash, noticeSaveFailure, playerRef, postWorkspaceSave, projectNameRef,
+    refreshAiProjects, saveProject, setDocuments, setNotice, setRecents, textureData, workspaceRef,
+  ]);
 
   const exportProject = useCallback(async () => {
     if (!assertWritable('exportProject')) return;
@@ -408,19 +567,24 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     if (!current) return;
     const imagePath = textureData?.imagePath ?? current.atlas?.imagePath ?? 'atlas.png';
     const images: Record<string, string> = {};
+    let imageMissing = false;
     if (atlasUrl) {
       const dataUrl = await blobToDataUrl(atlasUrl);
       if (dataUrl) images[imagePath] = dataUrl;
+      else imageMissing = true;
     }
+    const baseName = projectNameRef.current || current.doc.name || current.skeleton.armature.name || 'project';
     downloadJson({
       format: 'bone-studio-project',
       formatVersion: 1,
-      skeleton: current.doc.raw,
+      skeleton: JSON.parse(serializeSkeletonData(current.doc)),
       textures: textureData ? [textureData] : [],
       images,
-    }, `${current.skeleton.armature.name || 'project'}.bonestudio.json`);
-    flash('已导出 BoneStudio 工程文件（含骨架、图集与贴图）');
-  }, [atlasUrl, flash, playerRef, textureData]);
+    }, `${baseName}.bonestudio.json`);
+    flash(imageMissing
+      ? '已打包保存工程文件（警告：当前贴图未能编码内嵌）'
+      : '已打包保存 BoneStudio 工程文件（含骨架、图集与贴图）');
+  }, [atlasUrl, flash, playerRef, projectNameRef, textureData]);
 
   return {
     assetInputRef,
@@ -428,7 +592,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     openAssetDialog,
     importAssetFiles,
     dropImageFilesOnStage,
-    importDataIntoProject,
+    importDataCommit,
     runExport,
     saveProject,
     saveProjectAs,

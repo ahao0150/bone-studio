@@ -50,6 +50,8 @@ export interface UseTimelineActionsParams {
   deleteConfirmation: boolean;
   showTimeline: boolean;
   tlTab: string;
+  editModeRef: MutableRefObject<'armature' | 'animation'>;
+  changeEditMode: (mode: 'armature' | 'animation') => void;
   requireAnimationMode: (what: string) => boolean;
   pushHistory: (snapshotOverride?: string | null) => void;
   runSlotEdit: (edit: (current: Player) => boolean) => boolean;
@@ -66,6 +68,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
   const {
     player, playerRef, modelVersion, selectedBone, selectedBones, setSelectedBone, setSelectedBones,
     selectedSlot, setSelectedSlot, deleteConfirmation, showTimeline, tlTab,
+    editModeRef, changeEditMode,
     requireAnimationMode, pushHistory, runSlotEdit, applyBoneTransform, locateBone,
     refresh, flash, setNotice, setModelVersion, setConfirmAsk,
   } = params;
@@ -497,9 +500,13 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
   const togglePlay = useCallback(() => {
     const current = playerRef.current;
     if (!current) return;
+    if (current.setupPose || editModeRef.current === 'armature') {
+      current.setupPose = false;
+      changeEditMode('animation');
+    }
     current.toggle();
     refresh();
-  }, [playerRef, refresh]);
+  }, [changeEditMode, editModeRef, playerRef, refresh]);
 
   useEffect(() => {
     const current = playerRef.current;
@@ -512,12 +519,9 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
 
   useEffect(() => {
     const current = playerRef.current;
-    if (!current?.animation) return;
-    const animation = current.animation;
-    const playTimes = animation.playTimes ?? 0;
-    if (loop && playTimes !== 0) animation.playTimes = 0;
-    if (!loop && playTimes === 0) animation.playTimes = 1;
-  }, [loop, player, playerRef, tlTab, showTimeline, currentAnimation, modelVersion]);
+    if (!current) return;
+    current.loopOverride = loop;
+  }, [loop, player, playerRef, currentAnimation, modelVersion]);
 
   useEffect(() => {
     setKeySelection([]);

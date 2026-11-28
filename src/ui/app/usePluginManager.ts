@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import type { Player } from '../../core/player';
 import { snapshotArmature } from '../../core/editing';
+import { assertWritable } from '../../core/readonlyGuard';
 import { applyAiCommands, planAiCommands } from '../../ai/pluginApi';
 import { registerBuiltinCapabilities } from '../../ai/capabilities';
 import { activatePlugin, deactivatePlugin, type PluginActivation } from '../../plugins/loader';
@@ -38,6 +39,7 @@ export function usePluginManager(params: UsePluginManagerParams) {
    * `.json` 走清单（新架构：`id` + `name` + `entry|source`），`.js` / `.mjs` 当作单文件插件保存源码。
    */
   const installPluginFile = useCallback(async (file: File) => {
+    if (!assertWritable('installPluginFile')) return;
     try {
       const text = await file.text();
       let manifest: PluginManifest | null;
@@ -57,6 +59,7 @@ export function usePluginManager(params: UsePluginManagerParams) {
   }, [flash, setNotice, unloadPlugin]);
 
   const installPluginFromUrl = useCallback((url: string) => {
+    if (!assertWritable('installPluginFromUrl')) return;
     const name = idFromName(url.split('/').filter(Boolean).pop() ?? 'plugin');
     const manifest = parseManifest({ id: name, name, entry: url });
     if (!manifest) { setNotice('插件 URL 无效'); return; }
@@ -66,12 +69,14 @@ export function usePluginManager(params: UsePluginManagerParams) {
   }, [flash, setNotice, unloadPlugin]);
 
   const togglePlugin = useCallback((id: string, enabled: boolean) => {
+    if (!assertWritable('togglePlugin')) return;
     if (!enabled) unloadPlugin(id);
     setPlugins(setPluginEnabled(window.localStorage, id, enabled));
     flash(enabled ? `已启用插件「${id}」` : `已禁用插件「${id}」`);
   }, [flash, unloadPlugin]);
 
   const dropPlugin = useCallback((id: string) => {
+    if (!assertWritable('dropPlugin')) return;
     unloadPlugin(id);
     setPlugins(removePlugin(window.localStorage, id));
     flash(`已卸载插件「${id}」`);
@@ -82,6 +87,7 @@ export function usePluginManager(params: UsePluginManagerParams) {
    * 插件与编辑器同源运行（**不是沙箱**），加载失败如实弹原因，不假装成功。
    */
   const runPlugin = useCallback(async (plugin: PluginManifest) => {
+    if (!assertWritable('runPlugin')) return;
     const current = playerRef.current;
     if (!current) { flash('运行插件：先打开一个工程'); return; }
     registerBuiltinCapabilities();

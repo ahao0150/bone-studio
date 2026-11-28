@@ -54,18 +54,77 @@ export function removeArmature(doc: SkeletonDoc, name: string): boolean {
   return true;
 }
 
-/** 把外部骨架的 armature 全部并入当前工程（重名加后缀）。返回实际加入的名字。 */
-export function mergeArmatures(doc: SkeletonDoc, incoming: DbArmatureData[] | undefined | null): string[] {
+export interface MergeArmatureOptions {
+  /** 重名处理：'rename'（默认，自动加后缀保留两者）或 'replace'（原地替换同名元件）。 */
+  conflictPolicy?: 'rename' | 'replace';
+}
+
+/** 把外部骨架的 armature 全部并入当前工程。返回实际加入/替换的元件名列表。 */
+export function mergeArmatures(
+  doc: SkeletonDoc,
+  incoming: DbArmatureData[] | undefined | null,
+  options: MergeArmatureOptions = {},
+): string[] {
+  const policy = options.conflictPolicy ?? 'rename';
   const added: string[] = [];
   for (const armature of incoming ?? []) {
-    const name = uniqueArmatureName(doc, armature.name ?? 'symbol');
-    doc.armatures.push({ ...armature, name });   // 浅拷贝：只改名字，子数组沿用外部数据
-    added.push(name);
+    const wanted = (armature.name ?? 'symbol').trim() || 'symbol';
+    if (policy === 'replace') {
+      const existingIdx = doc.armatures.findIndex((entry) => entry.name === wanted);
+      if (existingIdx >= 0) {
+        doc.armatures[existingIdx] = { ...armature, name: wanted };
+      } else {
+        doc.armatures.push({ ...armature, name: wanted });
+      }
+      added.push(wanted);
+    } else {
+      const name = uniqueArmatureName(doc, wanted);
+      doc.armatures.push({ ...armature, name });
+      added.push(name);
+    }
+  }
+  if (doc.raw && doc.raw.armature !== doc.armatures) {
+    doc.raw.armature = doc.armatures;
   }
   return added;
 }
 
 /** 从另一个骨架文件（已解析）里取 armature 并并入。 */
-export function mergeSkeletonDoc(doc: SkeletonDoc, incoming: DbSkeletonData | null | undefined): string[] {
-  return mergeArmatures(doc, incoming?.armature);
+export function mergeSkeletonDoc(
+  doc: SkeletonDoc,
+  incoming: DbSkeletonData | null | undefined,
+  options?: MergeArmatureOptions,
+): string[] {
+  return mergeArmatures(doc, incoming?.armature, options);
+}
+
+/**
+ * 合并纹理图集时若有重名切片被重命名，同步改写新导入元件内的贴图引用
+ * （优先改 `display.path`；未写 `path` 时改 `display.name`，与运行时 `display.path ?? display.name` 对齐）。
+ */
+export function remapArmatureRegionNames(armatures: DbArmatureData[], renameMap: Map<string, string>): void {
+  if (renameMap.size === 0) return;
+  for (const armature of armatures) {
+    for (const skin of armature.skin ?? []) {
+      for (const slot of skin.slot ?? []) {
+        for (const display of slot.display ?? []) {
+          if (
+            display.type === 'armature'
+            || display.type === 1
+            || display.type === 'boundingBox'
+            || display.type === 3
+          ) {
+            continue;
+          }
+          if (display.path) {
+            const mapped = renameMap.get(display.path);
+            if (mapped) display.path = mapped;
+          } else if (display.name) {
+            const mapped = renameMap.get(display.name);
+            if (mapped) display.name = mapped;
+          }
+        }
+      }
+    }
+  }
 }

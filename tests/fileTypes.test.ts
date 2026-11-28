@@ -14,6 +14,9 @@ import {
   isBinarySkeletonFile,
   isProjectFile,
   isAtlasFile,
+  isZipFile,
+  isJsonFile,
+  isTextureJsonFile,
   baseName,
   normalizeExportFilename,
   ACCEPT_OPEN_PROJECT,
@@ -76,24 +79,33 @@ describe('ACCEPT constants', () => {
     expect(ACCEPT_OPEN_PROJECT).toContain('.webp');
   });
 
-  it('ACCEPT_OPEN_PROJECT includes atlas', () => {
+  it('ACCEPT_OPEN_PROJECT includes atlas and zip', () => {
     expect(ACCEPT_OPEN_PROJECT).toContain('.atlas');
     expect(ACCEPT_OPEN_PROJECT).toContain('.ATLAS');
+    expect(ACCEPT_OPEN_PROJECT).toContain('.zip');
+    expect(ACCEPT_OPEN_PROJECT).toContain('.ZIP');
+    expect(ACCEPT_OPEN_PROJECT).toContain('application/zip');
   });
 
-  it('ACCEPT_IMPORT_DATA includes skeleton types only', () => {
+  it('ACCEPT_IMPORT_DATA includes skeleton, zip, image, and atlas types', () => {
     expect(ACCEPT_IMPORT_DATA).toContain('.json');
     expect(ACCEPT_IMPORT_DATA).toContain('.dbbin');
     expect(ACCEPT_IMPORT_DATA).toContain('.dbproj');
-    expect(ACCEPT_IMPORT_DATA).not.toContain('.png');
-    expect(ACCEPT_IMPORT_DATA).not.toContain('.atlas');
+    expect(ACCEPT_IMPORT_DATA).toContain('.zip');
+    expect(ACCEPT_IMPORT_DATA).toContain('.png');
+    expect(ACCEPT_IMPORT_DATA).toContain('.webp');
+    expect(ACCEPT_IMPORT_DATA).toContain('.atlas');
   });
 
-  it('ACCEPT_IMPORT_ASSET includes only PNG', () => {
+  it('ACCEPT_IMPORT_ASSET includes PNG, JPG, JPEG, and WebP', () => {
     expect(ACCEPT_IMPORT_ASSET).toContain('.png');
     expect(ACCEPT_IMPORT_ASSET).toContain('.PNG');
     expect(ACCEPT_IMPORT_ASSET).toContain('image/png');
-    expect(ACCEPT_IMPORT_ASSET).not.toContain('.jpg');
+    expect(ACCEPT_IMPORT_ASSET).toContain('.jpg');
+    expect(ACCEPT_IMPORT_ASSET).toContain('.jpeg');
+    expect(ACCEPT_IMPORT_ASSET).toContain('image/jpeg');
+    expect(ACCEPT_IMPORT_ASSET).toContain('.webp');
+    expect(ACCEPT_IMPORT_ASSET).toContain('image/webp');
   });
 
   it('ACCEPT_PLUGIN includes plugin file types', () => {
@@ -215,9 +227,33 @@ describe('file type detection functions', () => {
       expect(isAtlasFile('TEXTURE.ATLAS')).toBe(true);
     });
 
-    it('rejects non-atlas files', () => {
+    it('rejects non-atlas files and unescaped-dot lookalikes', () => {
       expect(isAtlasFile('texture.json')).toBe(false);
       expect(isAtlasFile('texture.png')).toBe(false);
+      expect(isAtlasFile('myatlas')).toBe(false);
+    });
+  });
+
+  describe('isZipFile / isJsonFile / isTextureJsonFile', () => {
+    it('detects zip files case-insensitively and requires a literal dot', () => {
+      expect(isZipFile('bundle.zip')).toBe(true);
+      expect(isZipFile('BUNDLE.ZIP')).toBe(true);
+      expect(isZipFile('notazip')).toBe(false);
+      expect(isZipFile('bundle.json')).toBe(false);
+    });
+
+    it('detects json files case-insensitively and requires a literal dot', () => {
+      expect(isJsonFile('hero_ske.json')).toBe(true);
+      expect(isJsonFile('HERO.JSON')).toBe(true);
+      expect(isJsonFile('myjson')).toBe(false);
+      expect(isJsonFile('hero.dbbin')).toBe(false);
+    });
+
+    it('detects *_tex.json files and rejects unescaped-dot lookalikes', () => {
+      expect(isTextureJsonFile('hero_tex.json')).toBe(true);
+      expect(isTextureJsonFile('HERO_TEX.JSON')).toBe(true);
+      expect(isTextureJsonFile('hero_texXjson')).toBe(false);
+      expect(isTextureJsonFile('hero_ske.json')).toBe(false);
     });
   });
 });

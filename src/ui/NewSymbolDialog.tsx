@@ -5,7 +5,7 @@
  * 本仓库只提供 **骨架 / 序列帧**：「主舞台 / 影片剪辑」依赖 舞台工程，不在范围内，选项不显示。
  * 名称冲突与空名提示沿用官方文案（`NewSymbolWindow.nameConflict` / `nameNull`）。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from './icons';
 import type { SymbolKind } from '../core/armatureEdit';
 
@@ -20,6 +20,16 @@ export function NewSymbolDialog({ existing, onCreate, onClose }: NewSymbolDialog
   const [kind, setKind] = useState<SymbolKind>('armature');
   const [name, setName] = useState('Symbol1');
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
   const submit = () => {

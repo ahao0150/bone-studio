@@ -5,13 +5,16 @@ import type { HelpTopic } from '../HelpDialog';
 
 export interface AppMenuContext {
   player: Player | null;
+  showWelcome: boolean;
+  editMode: 'armature' | 'animation';
+  sheetEditing: boolean;
+  hasAutosave: boolean;
   historyState: { canUndo: boolean; canRedo: boolean };
   guidesCount: number;
   selectedBone: string | null;
   loop: boolean;
   animations: string[];
   currentAnimation: string;
-  showBones: boolean;
   stageFilter: StageFilter;
   showGuides: boolean;
   showLeft: boolean;
@@ -23,7 +26,7 @@ export interface AppMenuContext {
   saveProjectAs: () => void;
   closeProject: () => void;
   openAssetDialog: (target: 'stage' | 'library') => void;
-  openProjectImport: () => void;
+  openImportData: () => void;
   onShowNewSymbol: () => void;
   onShowExport: () => void;
   exportProject: () => void;
@@ -39,7 +42,6 @@ export interface AppMenuContext {
   jumpKey: (dir: -1 | 1) => void;
   setLoop: (value: boolean) => void;
   selectAnimation: (name: string) => void;
-  setShowBones: (value: boolean) => void;
   toggleStageFilterKey: (key: keyof StageFilter) => void;
   setShowGuides: (value: boolean) => void;
   fitView: () => void;
@@ -54,24 +56,31 @@ export interface AppMenuContext {
 
 export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
   const { player } = ctx;
+  const canKey = Boolean(
+    player && ctx.selectedBone && ctx.editMode === 'animation'
+    && !ctx.sheetEditing && !player.playing && player.animation,
+  );
+  const canResetBone = Boolean(
+    player && ctx.selectedBone && ctx.editMode === 'animation' && !player.playing,
+  );
   return [
     {
       label: '文件',
       items: [
         { label: '新建项目…', accel: 'Ctrl+N', onSelect: ctx.openNewProject },
         { label: '打开项目…', accel: 'Ctrl+O', onSelect: ctx.openFileDialog },
+        { label: '恢复自动保存…', onSelect: ctx.restoreAutosave, disabled: !ctx.hasAutosave },
+        { kind: 'sep' },
         { label: '保存项目', accel: 'Ctrl+S', onSelect: () => ctx.saveProject(), disabled: !player },
-        { label: '项目另存为…', onSelect: ctx.saveProjectAs, disabled: !player },
+        { label: '项目另存为…', accel: 'Ctrl+Shift+S', onSelect: ctx.saveProjectAs, disabled: !player },
+        { label: '打包保存工程（含贴图）', onSelect: ctx.exportProject, disabled: !player },
         { label: '关闭项目', onSelect: ctx.closeProject, disabled: !player },
         { kind: 'sep' },
+        { label: '导入数据到项目…', onSelect: ctx.openImportData },
         { label: '导入资源到舞台…', onSelect: () => ctx.openAssetDialog('stage'), disabled: !player },
         { label: '导入资源到资源库…', onSelect: () => ctx.openAssetDialog('library'), disabled: !player },
-        { label: '导入数据到项目…', onSelect: ctx.openProjectImport, disabled: !player },
-        { label: '新建元件…', onSelect: ctx.onShowNewSymbol, disabled: !player },
         { kind: 'sep' },
         { label: '导出…', accel: 'Ctrl+E', onSelect: ctx.onShowExport, disabled: !player },
-        { label: '导出 BoneStudio 工程（含贴图）', onSelect: ctx.exportProject, disabled: !player },
-        { label: '恢复自动保存…', onSelect: ctx.restoreAutosave },
         { kind: 'sep' },
         { label: '偏好设置…', accel: 'Ctrl+,', onSelect: ctx.onShowSettings },
       ],
@@ -79,12 +88,13 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
     {
       label: '编辑',
       items: [
-        { label: '撤销', accel: 'Ctrl+Z', onSelect: ctx.undo, disabled: !ctx.historyState.canUndo },
-        { label: '清除所有辅助线', onSelect: ctx.clearGuides, disabled: ctx.guidesCount === 0 },
-        { label: '重做', accel: 'Ctrl+Shift+Z', onSelect: ctx.redo, disabled: !ctx.historyState.canRedo },
+        { label: '撤销', accel: 'Ctrl+Z', onSelect: ctx.undo, disabled: !player || !ctx.historyState.canUndo },
+        { label: '重做', accel: 'Ctrl+Shift+Z', onSelect: ctx.redo, disabled: !player || !ctx.historyState.canRedo },
         { kind: 'sep' },
-        { label: '在当前帧打 / 删关键帧', accel: 'K', onSelect: ctx.toggleKey, disabled: !ctx.selectedBone },
-        { label: '重置为绑定姿态', onSelect: ctx.resetBone, disabled: !ctx.selectedBone },
+        { label: '在当前帧打 / 删关键帧', accel: 'K', onSelect: ctx.toggleKey, disabled: !canKey },
+        { label: '重置为绑定姿态', onSelect: ctx.resetBone, disabled: !canResetBone },
+        { kind: 'sep' },
+        { label: '新建元件…', onSelect: ctx.onShowNewSymbol, disabled: !player },
       ],
     },
     {
@@ -93,12 +103,12 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
         { label: player?.playing ? '暂停' : '播放', accel: '空格', onSelect: ctx.togglePlay, disabled: !player },
         { label: '回到起点', accel: 'Home', onSelect: ctx.seekStart, disabled: !player },
         { kind: 'sep' },
-        { label: '上一个关键帧', accel: 'Shift+←', onSelect: () => ctx.jumpKey(-1), disabled: !player },
-        { label: '下一个关键帧', accel: 'Shift+→', onSelect: () => ctx.jumpKey(1), disabled: !player },
+        { label: '上一个关键帧', accel: 'Y', onSelect: () => ctx.jumpKey(-1), disabled: !player },
+        { label: '下一个关键帧', accel: 'H', onSelect: () => ctx.jumpKey(1), disabled: !player },
         { kind: 'sep' },
-        { label: '循环播放', checked: ctx.loop, onSelect: () => ctx.setLoop(!ctx.loop) },
+        { label: '循环播放', checked: ctx.loop, disabled: !player, onSelect: () => ctx.setLoop(!ctx.loop) },
         { kind: 'sep' },
-        ...(ctx.animations.length
+        ...(player && ctx.animations.length
           ? ctx.animations.map((name) => ({
             label: name,
             checked: name === ctx.currentAnimation,
@@ -110,9 +120,10 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
     {
       label: '视图',
       items: [
-        { label: '显示骨骼', checked: ctx.showBones, onSelect: () => ctx.setShowBones(!ctx.showBones) },
-        { label: '显示图片', checked: ctx.stageFilter.imageVisible, onSelect: () => ctx.toggleStageFilterKey('imageVisible') },
+        { label: '显示骨骼', accel: 'Ctrl+B', checked: ctx.stageFilter.boneVisible, onSelect: () => ctx.toggleStageFilterKey('boneVisible') },
+        { label: '显示图片', accel: 'Ctrl+I', checked: ctx.stageFilter.imageVisible, onSelect: () => ctx.toggleStageFilterKey('imageVisible') },
         { label: '辅助标尺', accel: 'Ctrl+;', checked: ctx.showGuides, onSelect: () => ctx.setShowGuides(!ctx.showGuides) },
+        { label: '清除所有辅助线', onSelect: ctx.clearGuides, disabled: ctx.guidesCount === 0 },
         { kind: 'sep' },
         { label: '适应窗口', accel: 'F', onSelect: ctx.fitView, disabled: !player },
         { label: '实际大小 100%', onSelect: ctx.resetZoom, disabled: !player },
@@ -121,9 +132,14 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
     {
       label: '窗口',
       items: [
-        { label: '左侧面板', checked: ctx.showLeft, onSelect: () => ctx.setShowLeft(!ctx.showLeft) },
-        { label: '右侧面板', checked: ctx.showRight, onSelect: () => ctx.setShowRight(!ctx.showRight) },
-        { label: '时间轴', checked: ctx.showTimeline, onSelect: () => ctx.setShowTimeline(!ctx.showTimeline) },
+        { label: '左侧面板', checked: ctx.showLeft, disabled: ctx.showWelcome, onSelect: () => ctx.setShowLeft(!ctx.showLeft) },
+        { label: '右侧面板', checked: ctx.showRight, disabled: ctx.showWelcome, onSelect: () => ctx.setShowRight(!ctx.showRight) },
+        {
+          label: '时间轴',
+          checked: ctx.showTimeline && ctx.editMode === 'animation',
+          disabled: ctx.showWelcome || ctx.editMode !== 'animation',
+          onSelect: () => ctx.setShowTimeline(!ctx.showTimeline),
+        },
       ],
     },
     {
@@ -137,7 +153,7 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
       items: [
         { label: '快捷键速查…', accel: '?', onSelect: () => ctx.onHelpTopic('shortcuts') },
         { label: '学习 DragonBones', onSelect: () => ctx.onHelpTopic('learn') },
-        { label: '插件管理...', onSelect: ctx.onShowPlugins },
+        { label: '插件管理…', onSelect: ctx.onShowPlugins },
         { kind: 'sep' },
         { label: '关于 BoneStudio', onSelect: () => ctx.onHelpTopic('about') },
       ],

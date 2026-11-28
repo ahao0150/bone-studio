@@ -308,16 +308,21 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
   min-height: 0; background: var(--bg-app); padding: 5px 5px 0;
 }
 
-.workspace.no-left { grid-template-columns: 42px 0 0 minmax(0, 1fr) 5px var(--right-w, 300px); }
+.workspace.no-left { grid-template-columns: 42px minmax(0, 1fr) 5px var(--right-w, 300px); }
+.workspace.no-right { grid-template-columns: 42px var(--left-w, 286px) 5px minmax(0, 1fr); }
+.workspace.no-left.no-right { grid-template-columns: 42px minmax(0, 1fr); }
 /* 序列帧：没有骨骼工具条，第一列直接是左栏 */
 .workspace.mode-sheet { grid-template-columns: var(--left-w, 286px) 5px minmax(0, 1fr) 5px var(--right-w, 300px); }
-.workspace.mode-sheet.no-left { grid-template-columns: 0 0 minmax(0, 1fr) 5px var(--right-w, 300px); }
-.workspace.mode-sheet.no-right { grid-template-columns: var(--left-w, 286px) 5px minmax(0, 1fr) 0 0; }
+.workspace.mode-sheet.no-left { grid-template-columns: minmax(0, 1fr) 5px var(--right-w, 300px); }
+.workspace.mode-sheet.no-right { grid-template-columns: var(--left-w, 286px) 5px minmax(0, 1fr); }
+.workspace.mode-sheet.no-left.no-right { grid-template-columns: minmax(0, 1fr); }
 .workspace.no-left .dock.left, .workspace.no-left > .sash-left { display: none; }
-.workspace.no-right { grid-template-columns: 42px var(--left-w, 286px) 5px minmax(0, 1fr) 0 0; }
 .workspace.no-right .dock.right, .workspace.no-right > .sash-right { display: none; }
-/* 欢迎页：只留中间舞台，工具条 / 左右停靠 / 分割条都不占位 */
-.workspace.welcome { grid-template-columns: minmax(0, 1fr); padding: 0; }
+/* 欢迎页：只留中间舞台，工具条 / 左右停靠 / 分割条都不占位（覆盖 no-left / no-right 组合） */
+.workspace.welcome,
+.workspace.welcome.no-left,
+.workspace.welcome.no-right,
+.workspace.welcome.no-left.no-right { grid-template-columns: minmax(0, 1fr); padding: 0; }
 .workspace.welcome > .toolrail,
 .workspace.welcome > .dock,
 .workspace.welcome > .sash { display: none; }

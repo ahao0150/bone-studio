@@ -132,8 +132,18 @@ export function MenuBar({
     const close = (event: MouseEvent) => {
       if (!hostRef.current?.contains(event.target as Node)) setOpen(null);
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(null);
+    };
     document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [open]);
 
   return (
@@ -156,7 +166,7 @@ export function MenuBar({
                 <hr key={`sep-${index}`} />
               ) : (
                 <button
-                  key={entry.label}
+                  key={`${entry.label ?? ''}-${index}`}
                   className={entry.checked ? 'checked' : undefined}
                   disabled={entry.disabled}
                   onClick={() => { setOpen(null); entry.onSelect?.(); }}

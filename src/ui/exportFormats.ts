@@ -34,7 +34,7 @@ export const EXPORT_DATA_TYPES: ExportDataTypeDef[] = [
     id: 'spine',
     label: 'Spine',
     versions: [{ id: '4.2', label: '4.2（默认）' }, { id: '4.1', label: '4.1' }, { id: '3.6.52', label: '3.6.52（旧版）' }],
-    zip: false,
+    zip: true,
   },
 ];
 
@@ -59,10 +59,10 @@ export function exportFileNames(request: Pick<ExportRequest, 'type' | 'name' | '
   if (type === 'spine') {
     if (request.data) files.push(`${name}.json`);
     if (texture) files.push(`${name}.atlas`, `${name}.png`);
-    return files;
+  } else {
+    if (request.data) files.push(type === 'dbbin' ? `${name}_ske.dbbin` : `${name}_ske.json`);
+    if (texture) files.push(`${name}_tex.json`, `${name}_tex.png`);
   }
-  if (request.data) files.push(type === 'dbbin' ? `${name}_ske.dbbin` : `${name}_ske.json`);
-  if (texture) files.push(`${name}_tex.json`, `${name}_tex.png`);
   if (request.zip && files.length > 0) return [`${name}.zip`];
   return files;
 }

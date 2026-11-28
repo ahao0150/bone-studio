@@ -10,6 +10,7 @@
 /** 支持的文件扩展名（小写，不含点） */
 export const FILE_EXTENSIONS = {
   skeleton: ['json', 'dbbin', 'dbproj'],
+  zip: ['zip'],
   texture: ['json'],
   image: ['png', 'jpg', 'jpeg', 'webp'],
   atlas: ['atlas'],
@@ -22,6 +23,7 @@ export const MIME_TYPES: Record<string, string> = {
   json: 'application/json',
   dbbin: 'application/octet-stream',
   dbproj: 'application/octet-stream',
+  zip: 'application/zip',
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -58,18 +60,24 @@ export function buildAccept(extensions: readonly string[]): string {
   return parts.join(',');
 }
 
-/** 打开项目的 accept 属性（骨架 + 图集 + 图片 + atlas） */
+/** 打开项目的 accept 属性（骨架 + ZIP + 图集 + 图片 + atlas） */
 export const ACCEPT_OPEN_PROJECT = buildAccept([
   ...FILE_EXTENSIONS.skeleton,
+  ...FILE_EXTENSIONS.zip,
   ...FILE_EXTENSIONS.image,
   ...FILE_EXTENSIONS.atlas,
 ]);
 
-/** 导入数据到项目的 accept 属性（骨架文件） */
-export const ACCEPT_IMPORT_DATA = buildAccept(FILE_EXTENSIONS.skeleton);
+/** 导入数据到项目的 accept 属性（骨架 + ZIP + 纹理配置 + 图片 + atlas） */
+export const ACCEPT_IMPORT_DATA = buildAccept([
+  ...FILE_EXTENSIONS.skeleton,
+  ...FILE_EXTENSIONS.zip,
+  ...FILE_EXTENSIONS.image,
+  ...FILE_EXTENSIONS.atlas,
+]);
 
-/** 导入资源（PNG 图片）的 accept 属性 */
-export const ACCEPT_IMPORT_ASSET = buildAccept(['png']);
+/** 导入资源（PNG / JPG / WebP 图片）的 accept 属性 */
+export const ACCEPT_IMPORT_ASSET = buildAccept(FILE_EXTENSIONS.image);
 
 /** 插件文件的 accept 属性 */
 export const ACCEPT_PLUGIN = buildAccept(FILE_EXTENSIONS.plugin);
@@ -117,7 +125,28 @@ export function isProjectFile(filename: string): boolean {
  * 判断文件是否是 Atlas 文件。
  */
 export function isAtlasFile(filename: string): boolean {
-  return filename.toLowerCase().endsWith('.atlas');
+  return hasExtension(filename, FILE_EXTENSIONS.atlas);
+}
+
+/**
+ * 判断文件是否是 ZIP 归档文件。
+ */
+export function isZipFile(filename: string): boolean {
+  return hasExtension(filename, FILE_EXTENSIONS.zip);
+}
+
+/**
+ * 判断文件是否是 JSON 文件。
+ */
+export function isJsonFile(filename: string): boolean {
+  return hasExtension(filename, ['json']);
+}
+
+/**
+ * 判断文件是否是 DragonBones 纹理图集 JSON（`*_tex.json`）。
+ */
+export function isTextureJsonFile(filename: string): boolean {
+  return /_tex\.json$/i.test(filename);
 }
 
 /**

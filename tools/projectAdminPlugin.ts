@@ -193,8 +193,12 @@ export function projectAdminPlugin(options: Options): Plugin {
           const clean = dir.replace(/\\/g, '/').replace(/^\/+/, '');
           if (clean.split('/').some((part) => part === '..')) { sendJson(res, 400, { error: 'bad dir' }); return; }
           const target = resolve(join(rootAbs, clean));
-          if (!inside(rootAbs, target) || !existsSync(target) || !statSync(target).isDirectory()) {
+          if (!inside(rootAbs, target)) {
             sendJson(res, 400, { error: 'bad dir' });
+            return;
+          }
+          if (!existsSync(target) || !statSync(target).isDirectory()) {
+            sendJson(res, 404, { error: 'dir not found' });
             return;
           }
           openFolder(target);

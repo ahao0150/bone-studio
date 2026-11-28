@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { Player } from '../../core/player';
 import type { SymbolKind } from '../../core/armatureEdit';
 import type { StudioSettings } from '../../core/project/settings';
@@ -9,6 +10,7 @@ import { AiMcpDialog } from '../AiMcpDialog';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { ExportDialog } from '../ExportDialog';
 import { HelpDialog, type HelpTopic } from '../HelpDialog';
+import { ImportDataDialog, type ImportDataCommit } from '../ImportDataDialog';
 import { NewProjectDialog, type NewProjectKind } from '../NewProjectDialog';
 import { NewSymbolDialog } from '../NewSymbolDialog';
 import { PluginDialog } from '../PluginDialog';
@@ -20,6 +22,8 @@ import { directoryPicker, type SampleDef } from './appHelpers';
 export interface AppDialogsProps {
   player: Player | null;
   atlasUrl: string | null;
+  hasTexture?: boolean;
+  hasActiveProject?: boolean;
   projectNameFallback: string;
   symbolPicker: { slot: string; index: number } | null;
   onCloseSymbolPicker: () => void;
@@ -41,6 +45,9 @@ export interface AppDialogsProps {
   showNewProject: boolean;
   onCreateProject: (kind: NewProjectKind) => void;
   onCloseNewProject: () => void;
+  showImportData: boolean;
+  onImportData: (commit: ImportDataCommit, onProgress: (text: string) => void) => Promise<boolean>;
+  onCloseImportData: () => void;
   showPlugins: boolean;
   plugins: PluginManifest[];
   onInstallPluginFile: (file: File) => void;
@@ -81,6 +88,26 @@ export interface AppDialogsProps {
 
 export function AppDialogs(props: AppDialogsProps) {
   const { player } = props;
+
+  // 按弹窗叠放优先级响应 Escape（notice z150 > symbolPicker/pasteDialog z140 > confirmAsk z98）
+  useEffect(() => {
+    if (!props.notice && !props.symbolPicker && !props.pasteDialog && !props.confirmAsk) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (props.notice) { props.onCloseNotice(); return; }
+      if (props.symbolPicker) { props.onCloseSymbolPicker(); return; }
+      if (props.pasteDialog) { props.onChangePasteDialog(null); return; }
+      if (props.confirmAsk) { props.onCloseConfirm(); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [
+    props.confirmAsk, props.notice, props.onChangePasteDialog, props.onCloseConfirm,
+    props.onCloseNotice, props.onCloseSymbolPicker, props.pasteDialog, props.symbolPicker,
+  ]);
+
   return (
     <>
       {props.symbolPicker && (
@@ -187,6 +214,15 @@ export function AppDialogs(props: AppDialogsProps) {
         <NewProjectDialog onPick={props.onCreateProject} onClose={props.onCloseNewProject} />
       )}
 
+      {props.showImportData && (
+        <ImportDataDialog
+          hasActiveProject={Boolean(props.hasActiveProject ?? player)}
+          existingArmatures={player?.armatureNames() ?? []}
+          onImport={props.onImportData}
+          onClose={props.onCloseImportData}
+        />
+      )}
+
       {props.showPlugins && (
         <PluginDialog
           plugins={props.plugins}
@@ -264,8 +300,10 @@ export function AppDialogs(props: AppDialogsProps) {
       {props.showExport && player && (
         <ExportDialog
           armatureName={player.skeleton.armature.name || 'armature'}
+          armatureCount={player.doc.armatures.length}
           projectName={props.projectNameFallback || player.doc.name || player.skeleton.armature.name || 'project'}
           atlasUrl={props.atlasUrl}
+          hasTexture={props.hasTexture}
           canPickDirectory={directoryPicker() !== null}
           onExport={props.onExport}
           onClose={props.onCloseExport}
@@ -294,7 +332,7 @@ export function AppDialogs(props: AppDialogsProps) {
       {props.notice && (
         <div
           className="dialog-backdrop"
-          style={{ zIndex: 60 }}
+          style={{ zIndex: 150 }}
           onClick={props.onCloseNotice}
         >
           <div

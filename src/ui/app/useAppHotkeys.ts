@@ -6,27 +6,26 @@ import { bindingOf, matchHotkey } from '../../core/hotkeys';
 import { isSheetArmature } from '../../core/sheetEdit';
 import type { KeySelectionEntry } from '../../core/keyEdit';
 import type { TrackKeyRef } from '../../core/trackKeyEdit';
+import type { StageFilter } from '../../core/stageFilter';
 import type { ToolId } from '../chrome';
 import type { HelpTopic } from '../HelpDialog';
 import { HOTKEY_TOOL_KEYS } from './appHelpers';
 
 export const APP_SHORTCUTS_HELP = [
-  '工程   Ctrl+N 新建 · Ctrl+O 打开 · Ctrl+S 保存 · Ctrl+E 导出 · F12 首选项 · 关闭项目走「文件」菜单或页签的 ×',
-  '舞台   Ctrl+Tab 搭建/动画模式 · Ctrl+Z/Y 撤销重做 · Ctrl+A 全选 · ESC 取消选择 · H 拖动舞台',
-  '       Ctrl+X/C/V 剪切复制粘贴 · Ctrl+D 副本 · Delete 删除 · 方向键移动（Shift 快 / Ctrl 细）',
-  '       = / - 前后层级 · Ctrl+= / Ctrl+- 置顶置底 · Ctrl+1..0 存组 · 1..0 选组',
-  '       P 设置父级 · B 选父级 · N 选子级 · M 选兄弟',
-  '工具   Q 选择 · W 姿态 · E 创建骨骼 · R 权重',
-  '       Z 平移 · X 旋转 · C 缩放 · V 自由变换',
-  '       B 网格编辑 · N 加点 · M 删点 · D 编辑网格（属性区）',
-  '显示   Ctrl+B 显示骨骼 · Ctrl+I 显示图片',
-  '时间轴 Enter/空格 播放 · K 关键帧 · T/G 上一帧/下一帧 · J 添加补间 · Y/H 上一个/下一个关键帧',
-  '其他   F2 重命名 · Ctrl+Shift+C/V 复制/粘贴变换 · Alt+= / Alt+- 缩放舞台 · Ctrl+; 参考线',
-  'BoneStudio 额外：F 适应窗口 · ? 本帮助 · 滚轮以光标为中心缩放',
+  '工程   Ctrl+N 新建 · Ctrl+O 打开 · Ctrl+S 保存 · Ctrl+Shift+S 另存为 · Ctrl+E 导出 · Ctrl+, 偏好设置',
+  '舞台   Ctrl+Tab 装配/动画模式 · Ctrl+Z/Shift+Z/Y 撤销重做 · Ctrl+A 全选 · ESC 取消选择 · H 拖动舞台',
+  '       Delete 删除 · 方向键移动（Shift 快 / Ctrl 细）· = / - 前后层级 · Ctrl+= / Ctrl+- 置顶置底',
+  '       Ctrl+1..0 存组 · 1..0 选组 · P 设置父级 · B 选父级 · N 选子级 · M 选兄弟',
+  '工具   Q 选择 · W 姿态 · E 创建骨骼 · R 权重 · Z 平移 · X 旋转 · C 缩放 · V 自由变换',
+  '       B 网格编辑 · N 加点 · M 删点（网格模式）',
+  '显示   Ctrl+B 显示骨骼 · Ctrl+I 显示图片 · Ctrl+; 辅助标尺',
+  '时间轴 空格/Enter 播放 · Home 回到起点 · K 关键帧 · T/G 前后帧 · J 添加补间 · Y/H 上/下一关键帧',
+  '其他   F2 重命名 · Ctrl+Shift+C/V 复制/粘贴变换 · Alt+= / Alt+- 缩放舞台 · F 适应窗口 · ? 本帮助',
 ].join('\n');
 
 export interface UseAppHotkeysParams {
   playerRef: MutableRefObject<Player | null>;
+  showWelcome: boolean;
   editMode: 'armature' | 'animation';
   editModeRef: MutableRefObject<'armature' | 'animation'>;
   tool: ToolId;
@@ -52,7 +51,7 @@ export interface UseAppHotkeysParams {
   setShowExport: Dispatch<SetStateAction<boolean>>;
   setShowSettings: Dispatch<SetStateAction<boolean>>;
   setShowGuides: Dispatch<SetStateAction<boolean>>;
-  setShowBones: Dispatch<SetStateAction<boolean>>;
+  toggleStageFilterKey: (key: keyof StageFilter) => void;
   setSelectedMeshVertices: Dispatch<SetStateAction<Set<number>>>;
   setTlTab: Dispatch<SetStateAction<string>>;
   setParentPick: Dispatch<SetStateAction<boolean>>;
@@ -63,6 +62,7 @@ export interface UseAppHotkeysParams {
   setNotice: Dispatch<SetStateAction<string | null>>;
   openFileDialog: () => void;
   saveProject: (asNew?: boolean) => void;
+  saveProjectAs: () => void;
   openNewProject: () => void;
   deleteAnyKeys: () => void;
   copyAnyKeys: () => void;
@@ -70,7 +70,6 @@ export interface UseAppHotkeysParams {
   pasteAnyKeys: () => void;
   undo: () => void;
   redo: () => void;
-  toggleImages: () => void;
   copyTransform: () => void;
   pasteTransform: () => void;
   selectAllKeys: () => number;
@@ -81,6 +80,7 @@ export interface UseAppHotkeysParams {
   renameSelection: () => void;
   closeMeshEditor: () => void;
   togglePlay: () => void;
+  seek: (frame: number) => void;
   stepFrames: (delta: number) => void;
   jumpKey: (dir: -1 | 1) => void;
   toggleKey: () => void;
@@ -99,6 +99,7 @@ export interface UseAppHotkeysParams {
 export function useAppHotkeys(params: UseAppHotkeysParams) {
   const {
     playerRef,
+    showWelcome,
     editMode,
     editModeRef,
     tool,
@@ -124,7 +125,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     setShowExport,
     setShowSettings,
     setShowGuides,
-    setShowBones,
+    toggleStageFilterKey,
     setSelectedMeshVertices,
     setTlTab,
     setParentPick,
@@ -135,6 +136,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     setNotice,
     openFileDialog,
     saveProject,
+    saveProjectAs,
     openNewProject,
     deleteAnyKeys,
     copyAnyKeys,
@@ -142,7 +144,6 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     pasteAnyKeys,
     undo,
     redo,
-    toggleImages,
     copyTransform,
     pasteTransform,
     selectAllKeys,
@@ -153,6 +154,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     renameSelection,
     closeMeshEditor,
     togglePlay,
+    seek,
     stepFrames,
     jumpKey,
     toggleKey,
@@ -205,11 +207,23 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('.dialog-backdrop') !== null) return;
       const target = event.target as HTMLElement | null;
       if (target && (['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable)) {
         if (event.key === 'Escape') target.blur();
         return;
       }
+      const key = event.key.toLowerCase();
+      const meta = event.ctrlKey || event.metaKey;
+      const shift = event.shiftKey;
+      const alt = event.altKey;
+
+      if (meta && !shift && key === 'o') { event.preventDefault(); openFileDialog(); return; }
+      if (meta && !shift && key === 'n') { event.preventDefault(); openNewProject(); return; }
+      if (meta && !shift && key === ',') { event.preventDefault(); setShowSettings(true); return; }
+      if (event.key === '?') { event.preventDefault(); setHelpTopic('shortcuts'); return; }
+      if (showWelcome || !playerRef.current) return;
+
       if ((event.ctrlKey || event.metaKey) && event.key === 'Tab') {
         event.preventDefault();
         if (!isSheetArmature(playerRef.current?.skeleton.armature)) {
@@ -217,21 +231,15 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
         }
         return;
       }
-      const key = event.key.toLowerCase();
-      const meta = event.ctrlKey || event.metaKey;
-      const shift = event.shiftKey;
-      const alt = event.altKey;
       const timelineFocus = focusArea === 'timeline';
       const meshMode = tool === 'mesh' || tool === 'meshAdd' || tool === 'meshDelete' || tool === 'weight';
 
-      if (meta && !shift && key === 'o') { event.preventDefault(); openFileDialog(); return; }
-      if (meta && !shift && key === 'e') { event.preventDefault(); if (playerRef.current) setShowExport(true); return; }
+      if (meta && !shift && key === 'e') { event.preventDefault(); setShowExport(true); return; }
       if (meta && !shift && key === 's') { event.preventDefault(); saveProject(); return; }
-      if (meta && shift && key === 's') { event.preventDefault(); saveProject(true); return; }
-      if (meta && !shift && key === 'n') { event.preventDefault(); openNewProject(); return; }
-      if (meta && !shift && key === ',') { event.preventDefault(); setShowSettings(true); return; }
+      if (meta && shift && key === 's') { event.preventDefault(); saveProjectAs(); return; }
       if (meta && !alt && !shift && key === ';') { event.preventDefault(); setShowGuides((value) => !value); return; }
       if (meta && alt && !shift && key === ';') { event.preventDefault(); setShowGuides(true); return; }
+      if (!meta && !alt && !shift && event.key === 'Home') { event.preventDefault(); seek(0); return; }
 
       const anyKeySelected = keySelection.length > 0 || trackSelection.length > 0;
       if ((key === 'delete' || key === 'backspace') && anyKeySelected) {
@@ -256,8 +264,8 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
       }
       if (meta && key === 'z') { event.preventDefault(); if (shift) redo(); else undo(); return; }
       if (meta && !shift && key === 'y') { event.preventDefault(); redo(); return; }
-      if (meta && !shift && key === 'b') { event.preventDefault(); setShowBones((value) => !value); return; }
-      if (meta && !shift && key === 'i') { event.preventDefault(); toggleImages(); return; }
+      if (meta && !shift && key === 'b') { event.preventDefault(); toggleStageFilterKey('boneVisible'); return; }
+      if (meta && !shift && key === 'i') { event.preventDefault(); toggleStageFilterKey('imageVisible'); return; }
       if (meta && shift && key === 'c') { event.preventDefault(); copyTransform(); return; }
       if (meta && shift && key === 'v') { event.preventDefault(); pasteTransform(); return; }
       if (meta && !shift && key === 'a') {
@@ -287,8 +295,6 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
       if (meta && (key === '=' || key === '+')) { event.preventDefault(); changeSlotOrder('front'); return; }
       if (meta && (key === '-' || key === '_')) { event.preventDefault(); changeSlotOrder('bottom'); return; }
       if (meta && /^[0-9]$/.test(key)) { event.preventDefault(); storeGroup(key === '0' ? 9 : Number(key) - 1); return; }
-      if (meta && key === 'tab') { event.preventDefault(); setNotice('搭建 / 动画模式切换（Ctrl+Tab）随 M2 实现。'); return; }
-      if (meta && key === ';') { event.preventDefault(); setNotice('参考线（Ctrl+;）随 M2 舞台辅助实现。'); return; }
       if (alt && (key === '=' || key === '+')) { event.preventDefault(); setScale((value) => Math.min(24, value * 1.25)); return; }
       if (alt && (key === '-' || key === '_')) { event.preventDefault(); setScale((value) => Math.max(0.03, value / 1.25)); return; }
       if (event.key === 'F2') { event.preventDefault(); renameSelection(); return; }
@@ -303,7 +309,6 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
         setSelectedSlot(null);
         return;
       }
-      if (event.key === '?') { event.preventDefault(); setHelpTopic('shortcuts'); return; }
 
       if (!meta && !alt) {
         const hotkeyAction = matchHotkey(event, hotkeys);
@@ -410,10 +415,10 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     keyAtFrame, keySelection.length, meshEditMode, meshEditSlot, meshEditVertexCount, moveSelection,
     openFileDialog, openNewProject, parentPick, pasteAnyKeys, pasteTransform, playerRef, pushHistory,
     recallGroup, redo, refresh, renameSelection, requireArmatureMode, runHotkeyAction, saveProject,
-    selectAllBones, selectAllKeys, selectRelative, selectedBone, selectedMeshVertices.size,
-    selectedSlot, selectedTrack, setFfdMode, setFitToken, setHelpTopic, setNotice, setParentPick,
-    setScale, setSelectedBone, setSelectedMeshVertices, setSelectedSlot, setShowBones, setShowExport,
-    setShowGuides, setShowSettings, setTlTab, setTool, stepFrames, storeGroup, toggleImages,
-    toggleKey, togglePlay, tool, trackSelection.length, undo,
+    saveProjectAs, seek, selectAllBones, selectAllKeys, selectRelative, selectedBone,
+    selectedMeshVertices.size, selectedSlot, selectedTrack, setFfdMode, setFitToken, setHelpTopic,
+    setNotice, setParentPick, setScale, setSelectedBone, setSelectedMeshVertices, setSelectedSlot,
+    setShowExport, setShowGuides, setShowSettings, setTlTab, setTool, showWelcome, stepFrames,
+    storeGroup, toggleKey, togglePlay, toggleStageFilterKey, tool, trackSelection.length, undo,
   ]);
 }
