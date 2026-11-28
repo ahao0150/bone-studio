@@ -8,6 +8,7 @@ import type {
 import { itemOpaqueAt, type AlphaMask } from '../../core/alphaHit';
 import { boundingBoxOf, boundingBoxPoints } from '../../core/bboxEdit';
 import { effectiveTransform } from '../../core/editing';
+import { computeGroupTransformPatches, resolveEffectiveTransformMode } from '../../core/multiTransform';
 import { findMesh, readMesh } from '../../core/meshEdit';
 import { IDENTITY, invert } from '../../core/runtime/math';
 import { slotDisplayWorld, type RenderItem } from '../../core/runtime/skeleton';
@@ -61,6 +62,7 @@ export interface StagePointerContext {
   slotOutlineGeometry: (slot: string) => { positions: Float32Array; outline: Array<[number, number]> } | null;
   beginGizmoDrag: (clientX: number, clientY: number, kind: StageGizmoKind, boneName: string) => void;
   beginSlotGizmo: (clientX: number, clientY: number, kind: StageGizmoKind, slotName: string) => void;
+  beginGroupDrag: (clientX: number, clientY: number, kind: StageGizmoKind) => void;
   bumpCamera: () => void;
 }
 
@@ -70,7 +72,7 @@ export function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>,
     stateRef, pendingVertexRef, outlinePointsRef, connectTargetRef, meshMarqueeRef,
     cursorWorldRef, meshEditSlotRef, selectedMeshVerticesRef, createPreview, createFrom,
     setMarquee, setOutlinePick, toArmature, pick, pickSlot, pickWeight,
-    pickMeshEdge, pickMeshLocalInside, pickUserEdge, slotOutlineGeometry, beginGizmoDrag, beginSlotGizmo,
+    pickMeshEdge, pickMeshLocalInside, pickUserEdge, slotOutlineGeometry, beginGizmoDrag, beginGroupDrag,
   } = ctx;
 
   const target = event.currentTarget;
@@ -279,33 +281,16 @@ export function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>,
     }
   }
   const name = stateRef.current.selectedBone;
-  if (current && name && (toolNow === 'move' || toolNow === 'pose' || toolNow === 'free' || toolNow === 'rotate' || toolNow === 'scale')) {
+  if (current && name && toolNow === 'pose') {
     const picked = pick(event.clientX, event.clientY);
-    if (toolNow === 'pose' && (!picked || picked === name)) {
+    if (!picked || picked === name) {
       beginGizmoDrag(event.clientX, event.clientY, 'rotate', name);
-      return;
-    }
-    if (picked === name) {
-      const kind = toolNow === 'rotate' ? 'rotate' : toolNow === 'scale' ? 'scale-free' : 'move';
-      beginGizmoDrag(event.clientX, event.clientY, kind, name);
       return;
     }
   }
   const slotName = stateRef.current.selectedSlot;
-  if (
-    current && !name && slotName && stateRef.current.anatomyMode
-    && (toolNow === 'move' || toolNow === 'free' || toolNow === 'rotate' || toolNow === 'scale')
-    && event.button === 0
-  ) {
-    const pickedSlot = pickSlot(event.clientX, event.clientY);
-    if (pickedSlot === slotName) {
-      const kind = toolNow === 'rotate' ? 'rotate' : toolNow === 'scale' ? 'scale-free' : 'move';
-      beginSlotGizmo(event.clientX, event.clientY, kind, slotName);
-      return;
-    }
-  }
-  if (current && event.button === 0 && toolNow === 'select' && stateRef.current.selectedSlot) {
-    const slot = stateRef.current.selectedSlot;
+  if (current && event.button === 0 && toolNow === 'select' && slotName) {
+    const slot = slotName;
     const geometry = slotOutlineGeometry(slot);
     const host = hostRef.current;
     if (geometry && host && geometry.outline.length > 0) {
@@ -327,50 +312,47 @@ export function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>,
       }
     }
   }
-  if (stateRef.current.tool === 'select' && event.button === 0) {
+  const xformMode = resolveEffectiveTransformMode(toolNow);
+  if (xformMode && event.button === 0) {
     const host = hostRef.current;
     const rect = host?.getBoundingClientRect();
     const picked = pick(event.clientX, event.clientY);
-    if (picked && picked === stateRef.current.selectedBone && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
-      beginGizmoDrag(event.clientX, event.clientY, 'move', picked);
+    const slotUnder = !picked && !stateRef.current.disableSlotPick ? pickSlot(event.clientX, event.clientY) : null;
+    const modifier = event.shiftKey || event.ctrlKey || event.metaKey;
+    const hitSelectedBone = Boolean(
+      picked && (picked === stateRef.current.selectedBone || stateRef.current.selectedBones?.has(picked)),
+    );
+    const hitSelectedSlot = Boolean(
+      slotUnder && (slotUnder === stateRef.current.selectedSlot || stateRef.current.selectedSlots?.has(slotUnder)),
+    );
+    if (!modifier && !stateRef.current.readonlyMode && (hitSelectedBone || (hitSelectedSlot && stateRef.current.anatomyMode))) {
+      const bodyKind: StageGizmoKind = xformMode === 'rotate' ? 'rotate' : xformMode === 'scale' ? 'scale-free' : 'move';
+      beginGroupDrag(event.clientX, event.clientY, bodyKind);
       return;
     }
     if (rect) {
-      if (!picked) {
-        const slotUnder = !stateRef.current.disableSlotPick ? pickSlot(event.clientX, event.clientY) : null;
-        if (slotUnder && stateRef.current.onSelectSlot) {
-          dragRef.current = {
-            mode: 'pick',
-            lastX: event.clientX,
-            lastY: event.clientY,
-            moved: false,
-            originClientX: event.clientX,
-            originClientY: event.clientY,
-            canMarquee: true,
-          };
-          return;
-        }
-        const mx = event.clientX - rect.left;
-        const my = event.clientY - rect.top;
-        setMarquee({ x0: mx, y0: my, x1: mx, y1: my });
+      if (picked || (slotUnder && stateRef.current.onSelectSlot)) {
         dragRef.current = {
-          mode: 'marquee',
+          mode: 'pick',
           lastX: event.clientX,
           lastY: event.clientY,
           moved: false,
           originClientX: event.clientX,
           originClientY: event.clientY,
+          canMarquee: true,
         };
         return;
       }
+      const mx = event.clientX - rect.left;
+      const my = event.clientY - rect.top;
+      setMarquee({ x0: mx, y0: my, x1: mx, y1: my });
       dragRef.current = {
-        mode: 'pick',
+        mode: 'marquee',
         lastX: event.clientX,
         lastY: event.clientY,
         moved: false,
         originClientX: event.clientX,
         originClientY: event.clientY,
-        canMarquee: true,
       };
       return;
     }
@@ -423,7 +405,7 @@ export function handleStagePointerMove(event: ReactPointerEvent<HTMLDivElement>,
       hoverWeightRef.current = null;
       setWeightPointer(false);
     }
-    const nextSlot = now === 'select'
+    const nextSlot = resolveEffectiveTransformMode(now) !== null
       && !hoveredBone
       && !hoverEdgeRef.current
       && !hoverUserEdgeRef.current
@@ -501,6 +483,40 @@ export function handleStagePointerMove(event: ReactPointerEvent<HTMLDivElement>,
   if (drag.mode === 'create') {
     createPreview.current = toArmature(event.clientX, event.clientY);
     drag.lastX = event.clientX; drag.lastY = event.clientY;
+    return;
+  }
+  if (drag.mode === 'group' && drag.groupTransform) {
+    const current = stateRef.current.player;
+    if (!current || current.playing) { dragRef.current = null; return; }
+    const gt = drag.groupTransform;
+    const patch = computeGroupTransformPatches({
+      gizmo: gt.gizmo,
+      snapshot: gt.snapshot,
+      pivotWorld: gt.pivotWorld,
+      originScreenX: gt.originScreenX,
+      originScreenY: gt.originScreenY,
+      startClientX: gt.startClientX,
+      startClientY: gt.startClientY,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      startAngle: gt.startAngle,
+      startDistance: gt.startDistance,
+      startAxis: gt.startAxis,
+      startAxisY: gt.startAxisY,
+      stageScale: scaleRef.current || 1,
+      space: stateRef.current.transformSpace ?? 'world',
+    });
+    if (patch) {
+      if (stateRef.current.onEditGroup) {
+        stateRef.current.onEditGroup(patch);
+      } else {
+        for (const entry of patch.bones) stateRef.current.onEditBone?.(entry.name, entry.patch);
+        for (const entry of patch.slots) stateRef.current.onEditSlot?.(entry.name, entry.patch);
+      }
+    }
+    drag.moved = true;
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
     return;
   }
   if (drag.mode === 'bone' && drag.bone) {

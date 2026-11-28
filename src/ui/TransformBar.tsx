@@ -80,10 +80,11 @@ export function TransformBar({
       <Icon name="flag" size={13} />
     </button>
   );
+  const activeTool = tool === 'select' ? 'move' : tool;
   const toolButton = (id: ToolId, icon: 'move' | 'scale' | 'rotate' | 'free', title: string) => (
     <button
       type="button"
-      className={`tb-ico${tool === id ? ' on' : ''}`}
+      className={`tb-ico${activeTool === id ? ' on' : ''}`}
       data-transform-tool={id}
       title={playbackLock ? `${title}（播放中已锁定）` : title}
       disabled={!!playbackLock}

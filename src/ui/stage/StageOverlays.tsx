@@ -1,4 +1,5 @@
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
+import { resolveEffectiveTransformMode } from '../../core/multiTransform';
 import { niceStep, rulerTicks } from '../stageRuler';
 import type { ToolId } from '../chrome';
 import { RULER_STEP_X, RULER_STEP_Y, type StageGizmoKind } from './stageTypes';
@@ -10,9 +11,10 @@ export interface StageOverlaysProps {
   cursor: string;
   tool: ToolId;
   playing: boolean;
+  readonlyMode?: boolean;
   gizmo: { name: string } | null;
   slotGizmo: { name: string } | null;
-  handleGizmo: { x: number; y: number } | null;
+  handleGizmo: { x: number; y: number; count?: number; kind?: 'bone' | 'slot'; anchorName?: string } | null;
   outlinePick: { slot: string; kind: 'vertex' | 'edge'; vertices: number[] } | null;
   outlineGizmoPos: { x: number; y: number } | null;
   showGuides?: boolean;
@@ -43,6 +45,7 @@ export function StageOverlays({
   cursor,
   tool,
   playing,
+  readonlyMode,
   gizmo,
   slotGizmo,
   handleGizmo,
@@ -71,6 +74,7 @@ export function StageOverlays({
   const stepY = niceStep(view.scale, RULER_STEP_Y);
   const ticksX = rulerTicks(view.scale, view.panX, view.w, stepX);
   const ticksY = rulerTicks(view.scale, view.panY, view.h, stepY);
+  const effectiveTool = resolveEffectiveTransformMode(tool);
 
   return (
     <div className="stage-frame">
@@ -114,23 +118,38 @@ export function StageOverlays({
         style={{ cursor, background }}
         data-tool={tool}
       >
-        {handleGizmo && !playing && (tool === 'move' || tool === 'scale' || tool === 'free') && (
-          <div className="bone-gizmo" data-bone-gizmo={gizmo?.name} data-slot-gizmo={slotGizmo && !gizmo ? slotGizmo.name : undefined} data-gizmo-tool={tool} style={{ left: handleGizmo.x, top: handleGizmo.y }}>
-            {tool === 'move' && (
+        {handleGizmo && !playing && !readonlyMode && effectiveTool && (
+          <div
+            className="bone-gizmo"
+            data-bone-gizmo={gizmo?.name ?? (handleGizmo.kind === 'bone' ? handleGizmo.anchorName : undefined)}
+            data-slot-gizmo={slotGizmo && !gizmo ? slotGizmo.name : (handleGizmo.kind === 'slot' ? handleGizmo.anchorName : undefined)}
+            data-gizmo-tool={effectiveTool}
+            data-gizmo-count={handleGizmo.count ?? 1}
+            style={{ left: handleGizmo.x, top: handleGizmo.y }}
+          >
+            {effectiveTool === 'move' && (
               <>
+                <button className="gizmo-handle gizmo-center" data-gizmo="move" title="自由平移" onPointerDown={(event) => onStartGizmo(event, 'move')} />
                 <button className="gizmo-handle gizmo-move-x" data-gizmo="move-x" title="平移 X" onPointerDown={(event) => onStartGizmo(event, 'move-x')} />
                 <button className="gizmo-handle gizmo-move-y" data-gizmo="move-y" title="平移 Y" onPointerDown={(event) => onStartGizmo(event, 'move-y')} />
               </>
             )}
-            {tool === 'scale' && (
+            {effectiveTool === 'rotate' && (
+              <>
+                <div className="gizmo-rotate-ring" />
+                <button className="gizmo-handle gizmo-rotate" data-gizmo="rotate" title="旋转" onPointerDown={(event) => onStartGizmo(event, 'rotate')} />
+              </>
+            )}
+            {effectiveTool === 'scale' && (
               <>
                 <button className="gizmo-handle gizmo-scale-x" data-gizmo="scale-x" title="宽度" onPointerDown={(event) => onStartGizmo(event, 'scale-x')} />
                 <button className="gizmo-handle gizmo-scale-y" data-gizmo="scale-y" title="高度" onPointerDown={(event) => onStartGizmo(event, 'scale-y')} />
               </>
             )}
-            {tool === 'free' && (
+            {effectiveTool === 'free' && (
               <>
-                <button className="gizmo-handle gizmo-stretch" data-gizmo="stretch" title="缩放" onPointerDown={(event) => onStartGizmo(event, 'scale')} />
+                <button className="gizmo-handle gizmo-center" data-gizmo="move" title="自由平移" onPointerDown={(event) => onStartGizmo(event, 'move')} />
+                <button className="gizmo-handle gizmo-stretch" data-gizmo="scale" title="缩放" onPointerDown={(event) => onStartGizmo(event, 'scale')} />
                 <button className="gizmo-handle gizmo-move-x" data-gizmo="move-x" title="平移 X" onPointerDown={(event) => onStartGizmo(event, 'move-x')} />
                 <button className="gizmo-handle gizmo-move-y" data-gizmo="move-y" title="平移 Y" onPointerDown={(event) => onStartGizmo(event, 'move-y')} />
               </>

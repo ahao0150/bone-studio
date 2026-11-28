@@ -17,6 +17,7 @@ import { readSlotDisplayTransform, setSlotDisplayTransform, slotParentWorld, slo
 import { removeSlot, renameSlot } from '../../core/slotEdit';
 import { toggleStageFilter, writeStageFilter, type StageFilter } from '../../core/stageFilter';
 import { applyMarqueeSelection } from '../../core/stageMarquee';
+import type { GroupTransformPatch } from '../../core/multiTransform';
 import type { ToolId } from '../chrome';
 import type { ConfirmRequest } from '../ConfirmDialog';
 
@@ -307,8 +308,17 @@ export function useBoneAndIkActions({
     if (next.has(name)) next.delete(name);
     else next.add(name);
     setSelectedBones(next);
-    setSelectedBone(name);
+    setSelectedBone(next.has(name) ? name : (next.size > 0 ? [...next][0] : null));
   }, [selectedBones, setSelectedBone, setSelectedBones]);
+
+  const toggleSlotSelection = useCallback((name: string) => {
+    if (!stageFilterRef.current.imageSelectable) return;
+    const next = new Set(selectedSlots);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    setSelectedSlots(next);
+    setSelectedSlot(next.has(name) ? name : (next.size > 0 ? [...next][0] : null));
+  }, [selectedSlots, setSelectedSlot, setSelectedSlots, stageFilterRef]);
 
   const handleStageContextMenu = useCallback((info: { x: number; y: number; bone: string | null; slot: string | null }) => {
     if (!assertWritable('handleStageContextMenu')) return;
@@ -472,6 +482,27 @@ export function useBoneAndIkActions({
     setModelVersion((value) => value + 1);
     refresh();
   }, [applyPoseEdit, playerRef, refresh, setModelVersion]);
+
+  const commitGroupDrag = useCallback((groupPatch: GroupTransformPatch) => {
+    if (!assertWritable('commitGroupDrag')) return;
+    const current = playerRef.current;
+    if (!current || current.playing) return;
+    let changed = false;
+    if (current.animation) {
+      for (const entry of groupPatch.bones) {
+        if (applyPoseEdit(entry.name, entry.patch)) changed = true;
+      }
+    }
+    if (editModeRef.current === 'armature') {
+      for (const entry of groupPatch.slots) {
+        if (setSlotDisplayTransform(current, entry.name, entry.patch)) changed = true;
+      }
+    }
+    if (!changed) return;
+    current.applyPose();
+    setModelVersion((value) => value + 1);
+    refresh();
+  }, [applyPoseEdit, editModeRef, playerRef, refresh, setModelVersion]);
 
   const changeBoneLength = useCallback((value: number) => {
     if (!assertWritable('changeBoneLength')) return;
@@ -726,6 +757,7 @@ export function useBoneAndIkActions({
     deleteSceneSelection,
     selectAllBones,
     toggleBoneSelection,
+    toggleSlotSelection,
     handleStageContextMenu,
     selectBonesInRect,
     selectInRect,
@@ -736,6 +768,7 @@ export function useBoneAndIkActions({
     commitTransform,
     beginStageDrag,
     commitDrag,
+    commitGroupDrag,
     changeBoneLength,
     addIk,
     patchIk,

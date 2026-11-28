@@ -8,6 +8,7 @@ import { slotVisualCenter } from '../../core/slotPose';
 import { vertexWeightPies } from '../../core/weightPie';
 import { classifyMeshEdges, findMesh, meshEdges, outlineEdges, readUserEdges } from '../../core/meshEdit';
 import { boundingBoxOf, boundingBoxPoints } from '../../core/bboxEdit';
+import { computeSelectionGizmo } from '../../core/multiTransform';
 import { isSheetArmature } from '../../core/sheetEdit';
 import { ikRoleOf } from '../../core/ikEdit';
 import { drawOrder } from '../../core/zorderEdit';
@@ -512,8 +513,27 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
 
   if (import.meta.env.DEV) {
     const first = items[0];
+    const gizmoInfo = computeSelectionGizmo({
+      player,
+      selectedBone: state.selectedBone,
+      selectedBones: state.selectedBones,
+      selectedSlot: state.selectedSlot,
+      selectedSlots,
+      showBones: !!showBones,
+      anatomyMode,
+      scale,
+    });
     (window as unknown as Record<string, unknown>).__boneStudio = {
       items: items.length,
+      gizmoPos: gizmoInfo
+        ? {
+          kind: gizmoInfo.kind,
+          anchor: gizmoInfo.anchorName,
+          worldX: Number(gizmoInfo.worldX.toFixed(3)),
+          worldY: Number(gizmoInfo.worldY.toFixed(3)),
+          count: gizmoInfo.count,
+        }
+        : null,
       onion: !!state.onion,
       ghosts: ghostCount,
       frameBorder: frameEdgeCountRef.current,

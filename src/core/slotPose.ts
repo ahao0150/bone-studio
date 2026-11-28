@@ -100,7 +100,7 @@ export function slotVisualCenter(player: Player, slotName: string): { x: number;
 }
 
 /** 旋转 / 缩放后把平移补回去，让局部中心在父空间的位置保持拖动开始时的值。中心在原点时原样返回。 */
-function pinDisplayCenter(
+export function pinDisplayCenter(
   next: BoneTransformValues,
   start: BoneTransformValues,
   center: { x: number; y: number } | null | undefined,

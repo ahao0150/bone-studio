@@ -649,9 +649,9 @@ export function App() {
 
   const {
     toggleStageFilterKey, selectSlot, selectBone, undo, redo, commitRename,
-    createBoneSelection, deleteSceneSelection, selectAllBones, toggleBoneSelection,
+    createBoneSelection, deleteSceneSelection, selectAllBones, toggleBoneSelection, toggleSlotSelection,
     handleStageContextMenu, selectBonesInRect, selectInRect, toggleRowVisible, toggleRowLock,
-    armatureVisible, armatureSelectable, commitTransform, beginStageDrag, commitDrag,
+    armatureVisible, armatureSelectable, commitTransform, beginStageDrag, commitDrag, commitGroupDrag,
     changeBoneLength, addIk, patchIk, beginIk, toggleIkKey, pickIkTarget, dropIk,
     selectRelative, invertBoneSelection, moveSelection, applyBonePattern,
     copyTransform, pasteTransform, renameSelection, storeGroup, recallGroup,
@@ -1236,8 +1236,10 @@ export function App() {
           onBBoxDeletePoint={onBBoxDeletePoint}
           selectedBones={selectedBones}
           onToggleBone={toggleBoneSelection}
+          onToggleSlot={toggleSlotSelection}
           onSelectBonesRect={selectBonesInRect}
           onSelectRect={selectInRect}
+          onEditGroup={commitGroupDrag}
           onStageContextMenu={handleStageContextMenu}
           onRegionDrop={dropRegionOnStage}
           onImageFileDrop={(files, world) => { void dropImageFilesOnStage(files, world); }}

@@ -48,16 +48,27 @@ export const PLAYBACK_LOCKED_TOOLS: readonly ToolId[] = TOOLS
  */
 export const STRUCTURE_MESH_TOOLS: readonly ToolId[] = ['meshAdd', 'meshDelete', 'meshEdge', 'meshOutline'];
 
-/** 左侧工具栏精简集合：只保留 1 个网格/FFD 入口，拓扑子工具收进悬浮编辑栏。 */
-export const RAIL_TOOLS: readonly ToolDef[] = TOOLS.filter((entry) => !STRUCTURE_MESH_TOOLS.includes(entry.id));
+/**
+ * 变换子模式（官方 `TransformBar` / Z/X/C/V）：挂在「选择 (Q)」大工具下的 4 种摇杆样式，
+ * 不再在左侧主工具栏重复出现。
+ */
+export const TRANSFORM_TOOLS: readonly ToolId[] = ['move', 'rotate', 'scale', 'free'];
+
+/**
+ * 左侧工具栏精简集合（6 个主工具 + 适应窗口）：
+ * 移除冗余的 Z/X/C/V（收口到底部变换条）与结构网格子工具（收口到悬浮 MeshEditorBar）。
+ */
+export const RAIL_TOOLS: readonly ToolDef[] = TOOLS.filter(
+  (entry) => !STRUCTURE_MESH_TOOLS.includes(entry.id) && !TRANSFORM_TOOLS.includes(entry.id),
+);
 
 export interface ToolLock {
   ids: readonly ToolId[];
   reason: string;
 }
 
-/** 在这些工具前插入逻辑分组分隔线：选择/姿态/骨骼/权重 | 平移/旋转/缩放/自由变换 | 网格 | 抓手 | 适应窗口 */
-const RAIL_SEP_BEFORE = new Set<ToolId>(['move', 'mesh', 'pan']);
+/** 在这些工具前插入逻辑分组分隔线：选择/姿态/骨骼/权重 | 网格 | 抓手 | 适应窗口 */
+const RAIL_SEP_BEFORE = new Set<ToolId>(['mesh', 'pan']);
 
 function railEntryMeta(entry: ToolDef, editMode?: 'armature' | 'animation'): { name: string; hint: string } {
   if (entry.id === 'mesh') {
@@ -94,7 +105,9 @@ export function ToolRail({
       {RAIL_TOOLS.map((entry) => {
         const reason = reasonFor(entry.id);
         const meta = railEntryMeta(entry, editMode);
-        const isActive = entry.id === tool || (entry.id === 'mesh' && STRUCTURE_MESH_TOOLS.includes(tool));
+        const isActive = entry.id === tool
+          || (entry.id === 'select' && TRANSFORM_TOOLS.includes(tool))
+          || (entry.id === 'mesh' && STRUCTURE_MESH_TOOLS.includes(tool));
         return (
           <Fragment key={entry.id}>
             {RAIL_SEP_BEFORE.has(entry.id) && <div className="rail-sep" />}

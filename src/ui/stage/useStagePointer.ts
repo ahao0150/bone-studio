@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { AlphaMask } from '../../core/alphaHit';
 import { effectiveTransform } from '../../core/editing';
+import { captureGroupSnapshot, computeSelectionGizmo } from '../../core/multiTransform';
 import { selectInMarquee, worldRectFromScreen } from '../../core/stageMarquee';
 import { findMesh, readMesh } from '../../core/meshEdit';
 import type { Player } from '../../core/player';
@@ -244,6 +245,66 @@ export function useStagePointer(params: UseStagePointerParams) {
     }
   };
 
+  const beginGroupDrag = (clientX: number, clientY: number, kind: StageGizmoKind) => {
+    const current = stateRef.current.player;
+    const host = hostRef.current;
+    if (!current || !host || current.playing || stateRef.current.readonlyMode) return;
+    const snapshot = captureGroupSnapshot({
+      player: current,
+      selectedBone: stateRef.current.selectedBone,
+      selectedBones: stateRef.current.selectedBones,
+      selectedSlot: stateRef.current.selectedSlot,
+      selectedSlots: stateRef.current.selectedSlots,
+      anatomyMode: stateRef.current.anatomyMode,
+    });
+    if (snapshot.bones.length === 0 && snapshot.slots.length === 0) return;
+
+    const gizmoInfo = computeSelectionGizmo({
+      player: current,
+      selectedBone: stateRef.current.selectedBone,
+      selectedBones: stateRef.current.selectedBones,
+      selectedSlot: stateRef.current.selectedSlot,
+      selectedSlots: stateRef.current.selectedSlots,
+      showBones: stateRef.current.showBones,
+      anatomyMode: stateRef.current.anatomyMode,
+      scale: scaleRef.current,
+    });
+    const fallbackPivot = snapshot.bones[0]?.startWorld ?? snapshot.slots[0]?.startWorldCenter ?? { x: 0, y: 0 };
+    const pivotWorld = gizmoInfo ? { x: gizmoInfo.worldX, y: gizmoInfo.worldY } : fallbackPivot;
+
+    const rect = host.getBoundingClientRect();
+    const originScreenX = rect.left + pivotWorld.x * scaleRef.current + panRef.current.x;
+    const originScreenY = rect.top + pivotWorld.y * scaleRef.current + panRef.current.y;
+    const alongX = clientX - originScreenX;
+    const alongY = clientY - originScreenY;
+    const axis = (value: number) => (Math.abs(value) < 12 ? (value < 0 ? -12 : 12) : value);
+    const along = kind === 'scale-y' ? alongY : alongX;
+
+    stateRef.current.onBeginEdit?.(
+      snapshot.bones.length === 1 && snapshot.slots.length === 0 ? snapshot.bones[0].name : undefined,
+    );
+    dragRef.current = {
+      mode: 'group',
+      gizmo: kind,
+      lastX: clientX,
+      lastY: clientY,
+      moved: false,
+      groupTransform: {
+        gizmo: kind,
+        pivotWorld,
+        snapshot,
+        originScreenX,
+        originScreenY,
+        startClientX: clientX,
+        startClientY: clientY,
+        startAngle: Math.atan2(alongY, alongX),
+        startDistance: Math.max(60, Math.hypot(alongX, alongY)),
+        startAxis: axis(along),
+        startAxisY: axis(alongY),
+      },
+    };
+  };
+
   const beginGizmoDrag = (clientX: number, clientY: number, kind: StageGizmoKind, boneName: string) => {
     const current = stateRef.current.player;
     const host = hostRef.current;
@@ -297,10 +358,7 @@ export function useStagePointer(params: UseStagePointerParams) {
   const startGizmo = (event: ReactPointerEvent<HTMLButtonElement>, kind: StageGizmoKind) => {
     event.stopPropagation();
     event.preventDefault();
-    const name = stateRef.current.selectedBone;
-    if (name) { beginGizmoDrag(event.clientX, event.clientY, kind, name); return; }
-    const slotName = stateRef.current.selectedSlot;
-    if (slotName && stateRef.current.anatomyMode) beginSlotGizmo(event.clientX, event.clientY, kind, slotName);
+    beginGroupDrag(event.clientX, event.clientY, kind);
   };
 
   const ctx: StagePointerContext = {
@@ -310,7 +368,7 @@ export function useStagePointer(params: UseStagePointerParams) {
     cursorWorldRef, meshEditSlotRef, selectedMeshVerticesRef, createPreview, createFrom,
     setMarquee, setHoverBone, setHoverSlot, setOutlinePick, setMeshPointerKind,
     setWeightPointer, toArmature, pick, pickSlot, pickWeight, pickMeshEdge,
-    pickMeshLocalInside, pickUserEdge, slotOutlineGeometry, beginGizmoDrag, beginSlotGizmo, bumpCamera,
+    pickMeshLocalInside, pickUserEdge, slotOutlineGeometry, beginGizmoDrag, beginSlotGizmo, beginGroupDrag, bumpCamera,
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => handleStagePointerDown(event, ctx);
@@ -444,11 +502,17 @@ export function useStagePointer(params: UseStagePointerParams) {
         return;
       }
       const hit = pick(event.clientX, event.clientY);
-      const slotHit = pickSlot(event.clientX, event.clientY);
-      if (hit && (event.shiftKey || event.ctrlKey || event.metaKey)) stateRef.current.onToggleBone?.(hit);
+      const slotHit = hit ? null : pickSlot(event.clientX, event.clientY);
+      const modifier = event.shiftKey || event.ctrlKey || event.metaKey;
+      if (hit && modifier) stateRef.current.onToggleBone?.(hit);
       else if (hit) onSelectBone(hit);
-      else if (slotHit && stateRef.current.onSelectSlot && !stateRef.current.disableSlotPick) stateRef.current.onSelectSlot(slotHit);
-      else onSelectBone(null);
+      else if (slotHit && stateRef.current.onSelectSlot && !stateRef.current.disableSlotPick) {
+        if (modifier && stateRef.current.onToggleSlot) stateRef.current.onToggleSlot(slotHit);
+        else stateRef.current.onSelectSlot(slotHit);
+      } else if (!modifier) {
+        if (stateRef.current.onSelectRect) stateRef.current.onSelectRect({ bones: [], slots: [], additive: false });
+        else onSelectBone(null);
+      }
     }
   };
 

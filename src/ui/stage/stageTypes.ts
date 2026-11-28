@@ -1,6 +1,7 @@
 import { Texture } from 'pixi.js';
 import type { Player } from '../../core/player';
 import type { BoneTransformValues } from '../../core/editing';
+import type { GroupTargetSnapshot, GroupTransformPatch } from '../../core/multiTransform';
 import type { Mat2D } from '../../core/runtime/math';
 import type { ToolId } from '../chrome';
 
@@ -80,8 +81,11 @@ export interface StageViewProps {
   lockedSlots?: Set<string>;
   selectedSlots?: Set<string>;
   onToggleBone?: (name: string) => void;
+  onToggleSlot?: (name: string) => void;
   onSelectBonesRect?: (names: string[]) => void;
   onSelectRect?: (result: { bones: string[]; slots: string[]; additive?: boolean }) => void;
+  onEditGroup?: (patch: GroupTransformPatch) => void;
+  readonlyMode?: boolean;
   onStageContextMenu?: (info: { x: number; y: number; bone: string | null; slot: string | null }) => void;
   onRegionDrop?: (name: string, world: { x: number; y: number }) => void;
   onImageFileDrop?: (files: File[], world: { x: number; y: number }) => void;
@@ -94,7 +98,7 @@ export interface StageViewProps {
 }
 
 export type StageDragMode =
-  | 'pan' | 'bone' | 'slot' | 'pick' | 'ikTarget' | 'outlinePick'
+  | 'pan' | 'bone' | 'slot' | 'group' | 'pick' | 'ikTarget' | 'outlinePick'
   | 'create' | 'meshVertex' | 'meshConnect' | 'meshMarquee' | 'outlineVertex'
   | 'guide' | 'marquee' | 'sheet';
 
@@ -114,6 +118,19 @@ export interface StageDragState {
   originScreenX?: number;
   originScreenY?: number;
   canMarquee?: boolean;
+  groupTransform?: {
+    gizmo: StageGizmoKind;
+    pivotWorld: { x: number; y: number };
+    snapshot: GroupTargetSnapshot;
+    originScreenX: number;
+    originScreenY: number;
+    startClientX: number;
+    startClientY: number;
+    startAngle: number;
+    startDistance: number;
+    startAxis: number;
+    startAxisY: number;
+  };
   startAngle?: number;
   startDistance?: number;
   startAxis?: number;
@@ -171,6 +188,7 @@ export interface StageStateSnapshot {
   meshEditSlot: string | null;
   onSelectMeshVertices?: (next: Set<number>) => void;
   selectedSlot?: string | null;
+  selectedSlots?: Set<string>;
   bboxMode?: 'add' | 'delete' | null;
   weightBonePick: boolean;
   onAddWeightBone?: (bone: string) => void;
@@ -181,8 +199,11 @@ export interface StageStateSnapshot {
   onBBoxDeletePoint?: (index: number) => void;
   selectedBones?: Set<string>;
   onToggleBone?: (name: string) => void;
+  onToggleSlot?: (name: string) => void;
   onSelectBonesRect?: (names: string[]) => void;
   onSelectRect?: (result: { bones: string[]; slots: string[]; additive?: boolean }) => void;
+  onEditGroup?: (patch: GroupTransformPatch) => void;
+  readonlyMode?: boolean;
   ffdMode?: boolean;
   onFfdModeChange?: (value: boolean) => void;
   onFfdVertexMove?: (slot: string, vertex: number, dx: number, dy: number) => void;

@@ -32,6 +32,11 @@
 .bone-gizmo .gizmo-scale-y { left: -5px; top: 16px; width: 10px; height: 10px; background: #3dcc3d; }
 /* 自由变换（V）：关节正上方的黄圆点，拖它等比缩放 */
 .bone-gizmo .gizmo-stretch { left: -6px; top: -24px; width: 12px; height: 12px; border-radius: 50%; background: var(--warn); border: 1px solid var(--bg-app); }
+/* 平移 / 自由变换中心自由拖拽圆点 */
+.bone-gizmo .gizmo-center { left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: rgba(122, 184, 255, 0.92); }
+/* 旋转（X）：红色外环 + 可拖拽旋转把手 */
+.bone-gizmo .gizmo-rotate-ring { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; border-radius: 50%; border: 1.5px solid rgba(226, 59, 59, 0.85); pointer-events: none; }
+.bone-gizmo .gizmo-rotate { left: 17px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #e23b3b; border: 1.5px solid #ffffff; cursor: grab; }
 
 /* ---------- 舞台过滤器条（毛玻璃胶囊，覆盖 05 默认实色框） ---------- */
 .viewer .stage-filter-bar {

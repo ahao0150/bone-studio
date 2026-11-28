@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAIL_TOOLS, STRUCTURE_MESH_TOOLS, TOOLS } from '../src/ui/chrome';
+import { RAIL_TOOLS, STRUCTURE_MESH_TOOLS, TOOLS, TRANSFORM_TOOLS } from '../src/ui/chrome';
 import {
   buildToolLocks,
   resolveFallbackTool,
@@ -16,14 +16,13 @@ const BASE_CTX: ToolAvailabilityContext = {
 };
 
 describe('toolPolicy', () => {
-  it('streamlines RAIL_TOOLS to 10 tools while keeping all 14 in TOOLS', () => {
+  it('streamlines RAIL_TOOLS to 6 core tools without redundant Z/X/C/V while keeping all 14 in TOOLS', () => {
     expect(TOOLS).toHaveLength(14);
     expect(RAIL_TOOLS.map((t) => t.id)).toEqual([
       'select', 'pose', 'bone', 'weight',
-      'move', 'rotate', 'scale', 'free',
       'mesh', 'pan',
     ]);
-    for (const id of STRUCTURE_MESH_TOOLS) {
+    for (const id of [...STRUCTURE_MESH_TOOLS, ...TRANSFORM_TOOLS]) {
       expect(RAIL_TOOLS.some((t) => t.id === id)).toBe(false);
     }
   });

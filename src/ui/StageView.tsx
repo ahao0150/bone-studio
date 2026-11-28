@@ -4,8 +4,8 @@ import type { AlphaMask } from '../core/alphaHit';
 import type { RenderItem } from '../core/runtime/skeleton';
 import { StageRenderer } from '../render/pixiRenderer';
 import type { Player } from '../core/player';
+import { computeSelectionGizmo } from '../core/multiTransform';
 import { colorToNumber } from '../core/project/settings';
-import { slotPoseEditable, slotVisualCenter } from '../core/slotPose';
 import { loadAlphaMask } from './atlasAlpha';
 import { isImageFile } from './fileTypes';
 import { REGION_DRAG_MIME } from './SymbolLibraryTree';
@@ -35,8 +35,8 @@ export function StageView(props: StageViewProps) {
     onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle,
     onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot,
     onSelectSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget,
-    onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onSelectRect,
-    onStageContextMenu, sheetDrag, sheetSlot, onSheetDrag, ffdMode, onFfdModeChange,
+    onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onToggleSlot, onSelectBonesRect, onSelectRect,
+    onEditGroup, readonlyMode, onStageContextMenu, sheetDrag, sheetSlot, onSheetDrag, ffdMode, onFfdModeChange,
     onFfdVertexMove, onRegionDrop, onImageFileDrop, externalHover,
   } = props;
 
@@ -99,37 +99,49 @@ export function StageView(props: StageViewProps) {
   externalHoverRef.current = externalHover ?? null;
   const bumpCamera = () => setCameraVersion((value) => value + 1);
 
-  const gizmo = (() => {
+  const selectionGizmo = (() => {
     void cameraVersion;
-    const current = player;
-    const name = selectedBone;
-    if (!current || !name || !showBones) return null;
-    const bone = current.skeleton.bones.find((entry) => entry.name === name);
-    if (!bone) return null;
-    return {
-      name,
-      x: bone.world[4] * scale + panRef.current.x,
-      y: bone.world[5] * scale + panRef.current.y,
-      angle: (Math.atan2(bone.world[1], bone.world[0]) * 180) / Math.PI,
-      length: Math.max(12, (bone.length || 0) * scale),
-      rawLength: (bone.length || 0) * scale,
-      angleRad: Math.atan2(bone.world[1], bone.world[0]),
-    };
+    return computeSelectionGizmo({
+      player,
+      selectedBone,
+      selectedBones,
+      selectedSlot,
+      selectedSlots: props.selectedSlots,
+      showBones,
+      anatomyMode: !!props.anatomyMode,
+      scale,
+    });
   })();
 
-  const slotGizmo = (() => {
-    void cameraVersion;
-    if (!props.anatomyMode || !player || !selectedSlot || selectedBone) return null;
-    if (!slotPoseEditable(player, selectedSlot)) return null;
-    const center = slotVisualCenter(player, selectedSlot);
-    if (!center) return null;
-    return {
-      name: selectedSlot,
-      x: center.x * scale + panRef.current.x,
-      y: center.y * scale + panRef.current.y,
-    };
-  })();
-  const handleGizmo = gizmo ?? slotGizmo;
+  const gizmo = selectionGizmo?.kind === 'bone'
+    ? {
+      name: selectionGizmo.anchorName,
+      x: selectionGizmo.worldX * scale + panRef.current.x,
+      y: selectionGizmo.worldY * scale + panRef.current.y,
+      angle: selectionGizmo.angle ?? 0,
+      length: selectionGizmo.length ?? 12,
+      rawLength: selectionGizmo.rawLength ?? 0,
+      angleRad: selectionGizmo.angleRad ?? 0,
+    }
+    : null;
+
+  const slotGizmo = selectionGizmo?.kind === 'slot'
+    ? {
+      name: selectionGizmo.anchorName,
+      x: selectionGizmo.worldX * scale + panRef.current.x,
+      y: selectionGizmo.worldY * scale + panRef.current.y,
+    }
+    : null;
+
+  const handleGizmo = selectionGizmo
+    ? {
+      x: selectionGizmo.worldX * scale + panRef.current.x,
+      y: selectionGizmo.worldY * scale + panRef.current.y,
+      count: selectionGizmo.count,
+      kind: selectionGizmo.kind,
+      anchorName: selectionGizmo.anchorName,
+    }
+    : null;
 
   const hoverEdgeRef = useRef<{ slot: string; index: number; a: number; b: number; t: number; wx: number; wy: number } | null>(null);
   const hoverMeshVertexRef = useRef<{ slot: string; vertex: number } | null>(null);
@@ -150,9 +162,9 @@ export function StageView(props: StageViewProps) {
     onSelectBone, onEditBone, onEditSlot, anatomyMode: !!props.anatomyMode, onBeginEdit, onStats,
     onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside,
     onMeshLineToggle, onOutlineComplete, meshEditSlot: meshEditSlot ?? null, onSelectMeshVertices,
-    selectedSlot, bboxMode, weightBonePick: !!weightBonePick, onAddWeightBone, onClearWeightVertex,
+    selectedSlot, selectedSlots: props.selectedSlots, bboxMode, weightBonePick: !!weightBonePick, onAddWeightBone, onClearWeightVertex,
     ikTargetPick: !!ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones,
-    onToggleBone, onSelectBonesRect, onSelectRect, ffdMode, onFfdModeChange, onFfdVertexMove, guides,
+    onToggleBone, onToggleSlot, onSelectBonesRect, onSelectRect, onEditGroup, readonlyMode, ffdMode, onFfdModeChange, onFfdVertexMove, guides,
     onGuidesChange, showGuides, transformSpace, version, sheetDrag: !!sheetDrag,
     sheetSlot: sheetSlot ?? null, onSheetDrag, showFrameBorder: !!showFrameBorder,
   };
@@ -428,6 +440,7 @@ export function StageView(props: StageViewProps) {
       cursor={cursor}
       tool={tool}
       playing={!!player?.playing}
+      readonlyMode={readonlyMode}
       gizmo={gizmo}
       slotGizmo={slotGizmo}
       handleGizmo={handleGizmo}

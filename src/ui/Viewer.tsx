@@ -5,6 +5,7 @@ import { StageView, type StageStats } from './StageView';
 import type { Player } from '../core/player';
 import type { ToolId } from './chrome';
 import type { BoneTransformValues } from '../core/editing';
+import type { GroupTransformPatch } from '../core/multiTransform';
 import { WelcomeScreen, type WelcomeAiProject, type WelcomeSample } from './WelcomeScreen';
 import type { RecentEntry } from '../core/project/settings';
 import type { StageFilter } from '../core/stageFilter';
@@ -129,8 +130,10 @@ export interface ViewerProps {
   /** 多选：Ctrl+A 全选 / Shift 点选 / 舞台框选 */
   selectedBones?: Set<string>;
   onToggleBone?: (name: string) => void;
+  onToggleSlot?: (name: string) => void;
   onSelectBonesRect?: (names: string[]) => void;
   onSelectRect?: (result: { bones: string[]; slots: string[]; additive?: boolean }) => void;
+  onEditGroup?: (patch: GroupTransformPatch) => void;
   /** 画布下缘的变换控件条（官方 TransformPanel 的那条细长控件） */
   transformBar?: ReactNode;
   /** 画布右上角的非阻塞浮层（播放事件提示等），pointer-events: none */
@@ -334,8 +337,11 @@ export function Viewer(props: ViewerProps) {
             onBBoxDeletePoint={onBBoxDeletePoint}
             selectedBones={selectedBones}
             onToggleBone={onToggleBone}
+            onToggleSlot={props.onToggleSlot}
             onSelectBonesRect={onSelectBonesRect}
             onSelectRect={props.onSelectRect}
+            onEditGroup={props.onEditGroup}
+            readonlyMode={props.readonlyMode}
             onStageContextMenu={onStageContextMenu}
             onRegionDrop={onRegionDrop}
             onImageFileDrop={onImageFileDrop}
