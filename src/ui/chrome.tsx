@@ -19,49 +19,69 @@ export interface ToolDef {
 /** Tool list follows the original DragonBones single-key bindings. */
 export const TOOLS: ToolDef[] = [
   { id: 'select', name: '选择', key: 'Q', icon: 'cursor', hint: '选择骨骼 / 槽位 / 显示对象' },
-  { id: 'pose', name: '姿态', key: 'W', icon: 'star', hint: '调整姿态，改动自动写关键帧' },
-  { id: 'bone', name: '创建骨骼', key: 'E', icon: 'bone', hint: '绘制新骨骼（M2 里程碑）' },
-  { id: 'weight', name: '权重', key: 'R', icon: 'drop', hint: '网格权重绘制（M4 里程碑）' },
+  { id: 'pose', name: '姿态', key: 'W', icon: 'star', hint: '拖骨骼摆姿态（装配模式改绑定姿态，动画模式写关键帧）' },
+  { id: 'bone', name: '创建骨骼', key: 'E', icon: 'bone', hint: '在舞台拖拽绘制新骨骼（仅骨架装配模式）' },
+  { id: 'weight', name: '权重', key: 'R', icon: 'drop', hint: '编辑网格顶点权重（装配/动画模式均可用）' },
   { id: 'move', name: '平移', key: 'Z', icon: 'move', hint: '平移骨骼（拖动写关键帧）' },
   { id: 'rotate', name: '旋转', key: 'X', icon: 'rotate', hint: '拖骨片旋转（红拨杆同效）' },
   { id: 'scale', name: '缩放', key: 'C', icon: 'scale', hint: '拖绿块 / 骨片自由缩放（宽高各改各的）' },
   { id: 'free', name: '自由变换', key: 'V', icon: 'free', hint: '黄点缩放，红绿箭头分轴平移，按住骨片自由平移' },
   // 网格三工具是上下文快捷键：进入网格模式后 B/N/M 才切换它们，非网格模式下 B/N/M 是选父/子/兄弟
-  { id: 'mesh', name: '网格编辑', key: 'B', icon: 'mesh', hint: '拖动网格顶点（网格模式下 B）' },
+  { id: 'mesh', name: '网格编辑', key: 'B', icon: 'mesh', hint: '网格编辑 / FFD 变形（装配模式打开编辑栏，动画模式拖顶点做 FFD）' },
   { id: 'meshAdd', name: '添加网格点', key: 'N', icon: 'meshPlus', hint: '在网格边线上插入顶点（网格模式下 N）' },
   { id: 'meshDelete', name: '删除网格点', key: 'M', icon: 'meshMinus', hint: '删除网格顶点与相关三角形（网格模式下 M）' },
   // 官方 TOOL_ADD_EDGE(9)：两点画一条手绘边（点已有边则删除）
   { id: 'meshEdge', name: '添加边线', key: 'K', icon: 'grid', hint: '依次点两个顶点画一条边线；点已有的边线则删除它' },
   // 官方 TOOL_OUTLINE(3) / Mesh.tool.outline：连续点轮廓，点回起点闭合后重建网格
-  { id: 'meshOutline', name: '重绘网格边线', key: 'L', icon: 'grid', hint: '依次点击轮廓点，点回起点闭合即重建网格（会清空已有点 / 权重 / FFD 关键帧）' },
+  { id: 'meshOutline', name: '重绘网格边线', key: 'L', icon: 'meshOutline', hint: '依次点击轮廓点，点回起点闭合即重建网格（会清空已有点 / 权重 / FFD 关键帧）' },
   { id: 'pan', name: '抓手', key: 'H', icon: 'hand', hint: '拖动舞台（或鼠标中键；时间轴聚焦时 H = 下一关键帧）' },
 ];
 
-/** 播放中锁死的工具。适应窗口不在这张表里，播放时仍可用。 */
-export const PLAYBACK_LOCKED_TOOLS: readonly ToolId[] = TOOLS.map((entry) => entry.id);
+/** 播放中锁死的工具。抓手与适应窗口不在这张表里，播放时仍可用。 */
+export const PLAYBACK_LOCKED_TOOLS: readonly ToolId[] = TOOLS
+  .map((entry) => entry.id)
+  .filter((id) => id !== 'pan');
 
 /**
- * 会改网格拓扑或边线的工具。动画制作里锁住。
+ * 会改网格拓扑或边线的工具。动画制作里锁住，且收在悬浮 MeshEditorBar 内，不常驻左栏。
  * `mesh`（拖顶点）不在这里：动画模式下它写的是 FFD 偏移，不改基础网格。
  */
 export const STRUCTURE_MESH_TOOLS: readonly ToolId[] = ['meshAdd', 'meshDelete', 'meshEdge', 'meshOutline'];
+
+/** 左侧工具栏精简集合：只保留 1 个网格/FFD 入口，拓扑子工具收进悬浮编辑栏。 */
+export const RAIL_TOOLS: readonly ToolDef[] = TOOLS.filter((entry) => !STRUCTURE_MESH_TOOLS.includes(entry.id));
 
 export interface ToolLock {
   ids: readonly ToolId[];
   reason: string;
 }
 
-/** 在这些工具前插入逻辑分组分隔线：选择/姿态/骨骼/权重 | 平移/旋转/缩放/自由变换 | 网格工具组 | 抓手 | 适应窗口 */
+/** 在这些工具前插入逻辑分组分隔线：选择/姿态/骨骼/权重 | 平移/旋转/缩放/自由变换 | 网格 | 抓手 | 适应窗口 */
 const RAIL_SEP_BEFORE = new Set<ToolId>(['move', 'mesh', 'pan']);
 
+function railEntryMeta(entry: ToolDef, editMode?: 'armature' | 'animation'): { name: string; hint: string } {
+  if (entry.id === 'mesh') {
+    return editMode === 'animation'
+      ? { name: '网格 FFD 变形', hint: '拖动网格顶点写入当前帧 FFD 变形关键帧' }
+      : { name: '网格编辑', hint: '打开网格编辑栏（加点 / 删点 / 连线 / 重绘轮廓）' };
+  }
+  if (entry.id === 'pose') {
+    return editMode === 'animation'
+      ? { name: '姿态', hint: '拖动骨骼旋转摆姿态并记录关键帧' }
+      : { name: '姿态', hint: '拖动骨骼旋转调整绑定姿态' };
+  }
+  return { name: entry.name, hint: entry.hint };
+}
+
 export function ToolRail({
-  tool, onTool, onFit, locks,
+  tool, onTool, onFit, locks, editMode,
 }: {
   tool: ToolId;
   onTool: (id: ToolId) => void;
   onFit: () => void;
   /** 按顺序匹配，先命中的原因生效（播放锁放前面）。 */
   locks?: readonly ToolLock[];
+  editMode?: 'armature' | 'animation';
 }) {
   const reasonFor = (id: ToolId): string | undefined => {
     for (const lock of locks ?? []) {
@@ -71,18 +91,20 @@ export function ToolRail({
   };
   return (
     <div className="toolrail">
-      {TOOLS.map((entry) => {
+      {RAIL_TOOLS.map((entry) => {
         const reason = reasonFor(entry.id);
+        const meta = railEntryMeta(entry, editMode);
+        const isActive = entry.id === tool || (entry.id === 'mesh' && STRUCTURE_MESH_TOOLS.includes(tool));
         return (
           <Fragment key={entry.id}>
             {RAIL_SEP_BEFORE.has(entry.id) && <div className="rail-sep" />}
             <button
               data-tool={entry.id}
-              className={entry.id === tool ? 'active' : ''}
+              className={isActive ? 'active' : ''}
               disabled={reason !== undefined}
               title={reason
-                ? `${t(entry.name)} (${entry.key}) — ${reason}`
-                : `${t(entry.name)} (${entry.key}) — ${t(entry.hint)}`}
+                ? `${t(meta.name)} (${entry.key}) — ${reason}`
+                : `${t(meta.name)} (${entry.key}) — ${t(meta.hint)}`}
               onClick={() => { if (!reason) onTool(entry.id); }}
             >
               <Icon name={entry.icon} size={15} />
@@ -91,7 +113,7 @@ export function ToolRail({
         );
       })}
       <div className="rail-sep" />
-      <button title="适应窗口 (F)" onClick={onFit}><Icon name="fit" size={15} /></button>
+      <button data-tool="fit" title="适应窗口 (F)" onClick={onFit}><Icon name="fit" size={15} /></button>
     </div>
   );
 }

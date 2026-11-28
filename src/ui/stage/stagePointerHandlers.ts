@@ -77,7 +77,7 @@ export function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>,
   try { target.setPointerCapture(event.pointerId); } catch { /* ignore released pointer */ }
   suppressContextMenuRef.current = false;
   const current = stateRef.current.player;
-  if (event.button === 2 || event.button === 1 || (stateRef.current.tool === 'pan' && !current?.playing)) {
+  if (event.button === 2 || event.button === 1 || stateRef.current.tool === 'pan') {
     dragRef.current = {
       mode: 'pan', lastX: event.clientX, lastY: event.clientY, moved: false,
       button: event.button, originClientX: event.clientX, originClientY: event.clientY,

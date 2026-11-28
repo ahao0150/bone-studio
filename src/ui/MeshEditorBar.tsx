@@ -115,26 +115,31 @@ export function MeshEditorBar({
       </div>
       <div className="meb-row">
         <div className="meb-group">
-          {TOOL_BUTTONS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              className={`meb-tool${tool === entry.id ? ' active' : ''}`}
-              data-mesh-tool={entry.id}
-              title={`${entry.label}：${entry.hint}`}
-              onClick={() => onTool(entry.id)}
-            >
-              <Icon name={entry.icon} size={14} />
-            </button>
-          ))}
+          {TOOL_BUTTONS.map((entry) => {
+            const topoLocked = deform && entry.id !== 'mesh';
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                className={`meb-tool${tool === entry.id ? ' active' : ''}`}
+                data-mesh-tool={entry.id}
+                disabled={topoLocked}
+                title={topoLocked ? '切换到「基础网格」才能修改网格拓扑' : `${entry.label}：${entry.hint}`}
+                onClick={() => { if (!topoLocked) onTool(entry.id); }}
+              >
+                <Icon name={entry.icon} size={14} />
+              </button>
+            );
+          })}
           <button
             type="button"
             className={`meb-tool${tool === 'meshOutline' ? ' active' : ''}`}
             data-mesh-tool="meshOutline"
-            title="重绘轮廓 (L)：依次点轮廓点，点回起点闭合即重建网格"
-            onClick={() => onTool('meshOutline')}
+            disabled={deform}
+            title={deform ? '切换到「基础网格」才能修改网格拓扑' : '重绘轮廓 (L)：依次点轮廓点，点回起点闭合即重建网格'}
+            onClick={() => { if (!deform) onTool('meshOutline'); }}
           >
-            <Icon name="grid" size={14} />
+            <Icon name="meshOutline" size={14} />
           </button>
         </div>
         <span className="meb-sep" />

@@ -233,10 +233,10 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     flash(existing >= 0 ? '已解除约束边 ' + a + '–' + b : '已连接约束边 ' + a + '–' + b);
   }, [flash, playerRef, pushHistory, refresh, requireArmatureMode]);
 
-  const openMeshEditor = useCallback(() => {
+  const openMeshEditor = useCallback((slotOverride?: string) => {
     if (!requireArmatureMode('编辑网格')) return;
     const current = playerRef.current;
-    const target = selectedSlot;
+    const target = typeof slotOverride === 'string' ? slotOverride : selectedSlot;
     if (!current || !target) { flash('编辑网格：先选中一个网格插槽'); return; }
     const slot = current.skeleton.slots.find((entry) => entry.name === target);
     const display = current.skeleton.skinSlots.get(target)?.display?.[slot?.displayIndex ?? 0];

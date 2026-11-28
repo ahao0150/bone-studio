@@ -46,7 +46,7 @@ export interface UseAppHotkeysParams {
   hasKeyClipboard: boolean;
   keyAtFrame: boolean;
   changeEditMode: (mode: 'armature' | 'animation') => void;
-  setTool: Dispatch<SetStateAction<ToolId>>;
+  selectTool: (id: ToolId) => void;
   setFitToken: Dispatch<SetStateAction<number>>;
   setScale: Dispatch<SetStateAction<number>>;
   setShowExport: Dispatch<SetStateAction<boolean>>;
@@ -59,7 +59,6 @@ export interface UseAppHotkeysParams {
   setSelectedBone: Dispatch<SetStateAction<string | null>>;
   setSelectedSlot: Dispatch<SetStateAction<string | null>>;
   setHelpTopic: Dispatch<SetStateAction<HelpTopic | null>>;
-  setFfdMode: Dispatch<SetStateAction<boolean>>;
   setNotice: Dispatch<SetStateAction<string | null>>;
   openFileDialog: () => void;
   saveProject: (asNew?: boolean) => void;
@@ -88,7 +87,6 @@ export interface UseAppHotkeysParams {
   addTween: (stepped: boolean) => void;
   selectRelative: (kind: 'parent' | 'child' | 'brother') => void;
   moveSelection: (dx: number, dy: number) => void;
-  requireArmatureMode: (what: string) => boolean;
   deleteSelectedMeshVertices: () => void;
   deleteTrackKeyAt: (trackKey: string, frame: number) => void;
   deleteSlotSelection: () => void;
@@ -121,7 +119,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     hasKeyClipboard,
     keyAtFrame,
     changeEditMode,
-    setTool,
+    selectTool,
     setFitToken,
     setScale,
     setShowExport,
@@ -134,7 +132,6 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     setSelectedBone,
     setSelectedSlot,
     setHelpTopic,
-    setFfdMode,
     setNotice,
     openFileDialog,
     saveProject,
@@ -163,7 +160,6 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     addTween,
     selectRelative,
     moveSelection,
-    requireArmatureMode,
     deleteSelectedMeshVertices,
     deleteTrackKeyAt,
     deleteSlotSelection,
@@ -185,8 +181,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
       case 'tool.rotate':
       case 'tool.scale':
       case 'tool.free':
-        if (playerRef.current?.playing) return true;
-        setTool(id === 'tool.select' ? 'select'
+        selectTool(id === 'tool.select' ? 'select'
           : id === 'tool.pose' ? 'pose'
           : id === 'tool.bone' ? 'bone'
           : id === 'tool.weight' ? 'weight'
@@ -206,7 +201,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
       case 'layer.backward': changeSlotOrder('backward'); return true;
       default: return false;
     }
-  }, [addTween, changeSlotOrder, jumpKey, playerRef, setFitToken, setTool, stepFrames, toggleKey, togglePlay]);
+  }, [addTween, changeSlotOrder, jumpKey, selectTool, setFitToken, stepFrames, toggleKey, togglePlay]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -235,7 +230,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
         return;
       }
       const timelineFocus = focusArea === 'timeline';
-      const meshMode = tool === 'mesh' || tool === 'meshAdd' || tool === 'meshDelete' || tool === 'weight';
+      const meshMode = meshEditMode || tool === 'mesh' || tool === 'meshAdd' || tool === 'meshDelete' || tool === 'meshEdge' || tool === 'meshOutline' || tool === 'weight';
 
       if (meta && !shift && key === 'e') { event.preventDefault(); setShowExport(true); return; }
       if (meta && !shift && key === 's') { event.preventDefault(); saveProject(); return; }
@@ -349,28 +344,23 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
       if (!meta && !alt) {
         const toolKey = HOTKEY_TOOL_KEYS[key];
         if (toolKey && bound(toolKey[0], key)) {
-          if (playerRef.current?.playing) return;
-          setTool(toolKey[1]);
+          selectTool(toolKey[1]);
           return;
         }
       }
       switch (key) {
         case 'b':
-          if (playerRef.current?.playing) break;
-          if (editModeRef.current === 'animation') setFfdMode(true);
-          setTool('mesh');
+          selectTool('mesh');
           break;
         case 'n':
-          if (playerRef.current?.playing) break;
-          if (!requireArmatureMode('添加网格点')) break;
-          setTool('meshAdd');
+          selectTool('meshAdd');
           break;
         case 'm':
-          if (playerRef.current?.playing) break;
-          if (!requireArmatureMode('删除网格点')) break;
-          setTool('meshDelete');
+          selectTool('meshDelete');
           break;
-        case 'h': if (!playerRef.current?.playing) setTool('pan'); break;
+        case 'h':
+          selectTool('pan');
+          break;
         case 'f': if (bound('view.fit', 'f')) setFitToken((value) => value + 1); break;
         case 'p':
           if (!selectedBone) { setNotice('先选中一根骨骼，再按 P 设置父级'); break; }
@@ -430,11 +420,11 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     deleteTrackKeyAt, editMode, editModeRef, flash, focusArea, hasKeyClipboard, hotkeys, jumpKey,
     keyAtFrame, keySelection.length, meshEditMode, meshEditSlot, meshEditVertexCount, moveSelection,
     openFileDialog, openNewProject, parentPick, pasteAnyKeys, pasteTransform, playerRef, pushHistory,
-    recallGroup, redo, refresh, renameSelection, requireArmatureMode, runHotkeyAction, saveProject,
-    saveProjectAs, seek, selectAllBones, selectAllKeys, selectRelative, selectedBone,
-    selectedMeshVertices.size, selectedSlot, selectedTrack, setConfirmAsk, setFfdMode, setFitToken, setHelpTopic,
+    recallGroup, redo, refresh, renameSelection, runHotkeyAction, saveProject,
+    saveProjectAs, seek, selectAllBones, selectAllKeys, selectRelative, selectTool, selectedBone,
+    selectedMeshVertices.size, selectedSlot, selectedTrack, setConfirmAsk, setFitToken, setHelpTopic,
     setNotice, setParentPick, setScale, setSelectedBone, setSelectedMeshVertices, setSelectedSlot,
-    setShowExport, setShowGuides, setShowSettings, setTlTab, setTool, showWelcome, stepFrames,
+    setShowExport, setShowGuides, setShowSettings, setTlTab, showWelcome, stepFrames,
     storeGroup, toggleKey, togglePlay, toggleStageFilterKey, tool, trackSelection.length, undo,
   ]);
 }

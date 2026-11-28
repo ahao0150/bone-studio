@@ -367,7 +367,7 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 }
 .toolrail button:hover { background: var(--bg-hover); color: var(--text-bright); }
 .toolrail button:disabled,
-.toolrail button:disabled:hover { opacity: 0.35; background: transparent; color: var(--text-dim); cursor: default; }
+.toolrail button:disabled:hover { opacity: 0.35; background: transparent; color: var(--text-dim); cursor: not-allowed; }
 .toolrail button.active {
   background: var(--accent-bg); border-color: var(--accent-border);
   color: var(--text-bright); box-shadow: var(--inner-highlight);

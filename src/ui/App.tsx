@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Player } from '../core/player';
 import type { DbTextureAtlasData } from '../core/types';
 import { readCovers } from '../core/project/covers';
 import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_ASSET } from './fileTypes';
 import { addBoneBetween } from '../core/boneEdit';
-import { HeadButton, MenuBar, Panel, StatusBar, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, PLAYBACK_LOCKED_TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
+import { HeadButton, MenuBar, Panel, StatusBar, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
 import { InfoPanel, ProjectBrowser, PropertiesPanel } from './panels';
 import { TimelineDock } from './TimelineDock';
 import { addEventFrame, eventsAt, removeEventFrame, updateEventParams } from '../core/eventEdit';
@@ -32,7 +32,7 @@ import { TransformBar } from './TransformBar';
 import { Sash, useStoredSize } from './Sash';
 import type { WelcomeSample } from './WelcomeScreen';
 import { type HelpTopic } from './HelpDialog';
-import { allowTool, assertWritable, isReadonly } from '../core/readonlyGuard';
+import { assertWritable, isReadonly } from '../core/readonlyGuard';
 import { LiveSync } from './LiveSync';
 import {
   DEFAULT_SETTINGS, RECENTS_KEY, readGuides, readRecents, readSettings, writeGuides, writeSettings,
@@ -58,6 +58,8 @@ import { useSheetActions } from './app/useSheetActions';
 import { useSlotAndOrderActions } from './app/useSlotAndOrderActions';
 import { useStageMenuActions } from './app/useStageMenuActions';
 import { useTimelineActions } from './app/useTimelineActions';
+import { armatureHasMesh, resolveFallbackTool } from './app/toolPolicy';
+import { useToolSelection } from './app/useToolSelection';
 import {
   setBoneTransform, snapshotArmature, type BoneTransformValues,
 } from '../core/editing';
@@ -428,17 +430,22 @@ export function App() {
     setNotice, setModelVersion, setConfirmAsk,
   });
 
+  const hasMesh = useMemo(() => armatureHasMesh(player), [player, modelVersion, version]);
+  const readonlyModeRef = useRef(false);
+
   const changeEditMode = useCallback((mode: 'armature' | 'animation') => {
     setEditMode(mode);
     setMeshEditMode(false);
     setMeshEditSlot(null);
-    if (mode === 'animation') {
-      setTool((current) => (STRUCTURE_MESH_TOOLS.includes(current) ? 'select' : current));
-      setFfdMode(true);
-    } else {
-      setFfdMode(false);
-    }
-  }, [setFfdMode, setMeshEditMode, setMeshEditSlot]);
+    setTool((current) => resolveFallbackTool(current, {
+      editMode: mode,
+      playing: false,
+      readonlyMode: readonlyModeRef.current,
+      hasMesh,
+      meshEditMode: false,
+    }));
+    setFfdMode(mode === 'animation');
+  }, [hasMesh, setFfdMode, setMeshEditMode, setMeshEditSlot]);
 
   const {
     onionPrev, setOnionPrev, onionNext, setOnionNext, onion, setOnion,
@@ -529,6 +536,14 @@ export function App() {
   const { liveParams, setLiveParams, readonlyMode, exitWatch, onLiveApplied } = useLiveWatch({
     player, playerRef, modelVersion, tool, setTool, changeEditMode, closeProject,
     flash, setModelVersion, setVersion,
+  });
+  readonlyModeRef.current = readonlyMode;
+
+  const { toolLocks, selectTool } = useToolSelection({
+    player, playerRef, editMode, editModeRef, readonlyMode, hasMesh, meshEditMode,
+    selectedBone, selectedSlot, setTool, setFfdMode,
+    setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
+    openMeshEditor, flash,
   });
 
   const showWelcome = welcomeActive || !player;
@@ -700,13 +715,13 @@ export function App() {
     deleteConfirmation: settings.deleteConfirmation, parentPick, selectedBone, selectedSlot,
     selectedTrack, meshEditMode, meshEditSlot, meshEditVertexCount, selectedMeshVertices,
     keySelection, trackSelection, hasKeyClipboard, keyAtFrame, changeEditMode,
-    setTool, setFitToken, setScale, setShowExport, setShowSettings, setShowGuides,
+    selectTool, setFitToken, setScale, setShowExport, setShowSettings, setShowGuides,
     toggleStageFilterKey, setSelectedMeshVertices, setTlTab, setParentPick, setSelectedBone,
-    setSelectedSlot, setHelpTopic, setFfdMode, setNotice, openFileDialog, saveProject,
+    setSelectedSlot, setHelpTopic, setNotice, openFileDialog, saveProject,
     saveProjectAs, openNewProject, deleteAnyKeys, copyAnyKeys, cutAnyKeys, pasteAnyKeys,
     undo, redo, copyTransform, pasteTransform, selectAllKeys, selectAllBones, changeSlotOrder,
     storeGroup, recallGroup, renameSelection, closeMeshEditor, togglePlay, seek, stepFrames,
-    jumpKey, toggleKey, addTween, selectRelative, moveSelection, requireArmatureMode,
+    jumpKey, toggleKey, addTween, selectRelative, moveSelection,
     deleteSelectedMeshVertices, deleteTrackKeyAt, deleteSlotSelection, pushHistory, refresh, flash, setConfirmAsk,
   });
 
@@ -885,16 +900,10 @@ export function App() {
         {!sheetEditing && (
         <ToolRail
           tool={tool}
-          onTool={(id) => {
-            if (editMode === 'animation' && id === 'mesh') setFfdMode(true);
-            setTool(id);
-          }}
+          editMode={editMode}
+          onTool={selectTool}
           onFit={() => setFitToken((value) => value + 1)}
-          locks={[
-            ...(readonlyMode ? [{ ids: TOOLS.map((t) => t.id).filter((id) => !allowTool(id)), reason: '只读观看模式' }] : []),
-            ...(player?.playing ? [{ ids: PLAYBACK_LOCKED_TOOLS, reason: '播放中已禁用' }] : []),
-            ...(editMode === 'animation' ? [{ ids: STRUCTURE_MESH_TOOLS, reason: '骨架装配模式下才能使用（Ctrl+Tab 切换）' }] : []),
-          ]}
+          locks={toolLocks}
         />
         )}
 
@@ -1088,9 +1097,12 @@ export function App() {
               triangleCount={meshEditStats.triangles}
               selectedCount={selectedMeshVertices.size}
               tool={tool}
-              onTool={setTool}
+              onTool={selectTool}
               deform={ffdMode}
-              onDeform={setFfdMode}
+              onDeform={(next) => {
+                setFfdMode(next);
+                if (next && STRUCTURE_MESH_TOOLS.includes(tool)) setTool('mesh');
+              }}
               uvLinked={meshUvLinked}
               onUvLinked={setMeshUvLinked}
               interiorPoints={meshInteriorPoints}
@@ -1131,7 +1143,7 @@ export function App() {
               keyed={channelKeyed}
               animationMode={editMode === 'animation'}
               tool={tool}
-              onTool={setTool}
+              onTool={selectTool}
               onChange={(patch) => { if (selectedBone) commitTransform(patch); else commitSlotPose(patch); }}
               onLength={changeBoneLength}
               onKey={toggleKey}

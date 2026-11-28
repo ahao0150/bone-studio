@@ -104,6 +104,10 @@ const PATHS: Record<string, { d: string; fill?: boolean }[]> = {
     { d: 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18' },
     { d: 'M18 5.5h3.5' },
   ],
+  meshOutline: [
+    { d: 'M12 4L19.5 9.2 16.8 19H7.2L4.5 9.2z' },
+    { d: 'M12 4h.01M19.5 9.2h.01M16.8 19h.01M7.2 19h.01M4.5 9.2h.01' },
+  ],
   /** 变换条：解锁宽高比 / 打关键帧的旗标 */
   unlock: [
     { d: 'M5 10h14v10H5z' },
