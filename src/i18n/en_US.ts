@@ -44,6 +44,12 @@ export const EN_US: Record<string, string> = {
   // 编辑菜单
   撤销: 'Undo',
   重做: 'Redo',
+  复制: 'Copy',
+  粘贴: 'Paste',
+  '选择性粘贴…': 'Paste Special…',
+  '选择性粘贴...': 'Paste Special...',
+  全选: 'Select All',
+  显示并解锁全部: 'Show & Unlock All',
   自动关键帧: 'Auto Key',
   '在当前帧打 / 删关键帧': 'Toggle Key at Current Frame',
   重置为绑定姿态: 'Reset to Bind Pose',

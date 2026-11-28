@@ -600,6 +600,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
 
   return {
     assetInputRef,
+    replaceActiveAtlasUrl,
     openFileDialog,
     openAssetDialog,
     importAssetFiles,

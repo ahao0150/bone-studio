@@ -16,6 +16,10 @@ export interface AppContextMenusProps {
   sheetEditing: boolean;
   lockedBones: Set<string>;
   hiddenBones: Set<string>;
+  hasObjectClipboard: boolean;
+  clipboardKind: 'bone' | 'slot' | 'display' | null;
+  clipboardSummary: string | null;
+  guidesCount: number;
   onClose: () => void;
   onInsertBone: (bone: string) => void;
   onInsertSlot: (bone: string) => void;
@@ -24,6 +28,7 @@ export interface AppContextMenusProps {
   onCopyBone: (bone: string) => void;
   onPasteBone: (bone: string) => void;
   onSelectivePaste: (bone: string) => void;
+  onSelectivePasteRoot: () => void;
   onSetParent: (bone: string) => void;
   onCopyTransform: () => void;
   onPasteTransform: () => void;
@@ -40,6 +45,12 @@ export interface AppContextMenusProps {
   onReorderSlot: (slot: string, mode: SlotOrderMode) => void;
   onCopySlotProperty: (slot: string) => void;
   onPasteSlotProperty: (slot: string) => void;
+  onCopySlot: (slot: string) => void;
+  onPasteSlot: (slot: string) => void;
+  onPasteObject: () => void;
+  onSelectAllBlank: () => void;
+  onImportImagesBlank: () => void;
+  onClearGuidesBlank: () => void;
   onSwapImage: (slot: string) => void;
   onApplySlotPattern: (slot: string, kind: 'hide' | 'lock') => void;
   onShowInLibrary: (slot: string) => void;
@@ -141,6 +152,8 @@ export function AppContextMenus(props: AppContextMenusProps) {
             <button data-stage-action="convertToImage" onClick={() => { onClose(); props.onConvertToImage(slot); }}>转换为图片</button>
             <button data-stage-action="convertToSymbol" onClick={() => { onClose(); props.onConvertToSymbol(slot); }}>转换为元件...</button>
             <hr />
+            <button data-stage-action="copySlot" onClick={() => { onClose(); props.onCopySlot(slot); }}>复制插槽</button>
+            <button data-stage-action="pasteSlot" onClick={() => { onClose(); props.onPasteSlot(slot); }}>粘贴插槽</button>
             <button data-stage-action="copyDisplay" onClick={() => { onClose(); props.onCopyDisplay(slot); }}>复制显示对象</button>
             <button data-stage-action="pasteDisplay" onClick={() => { onClose(); props.onPasteDisplay(slot); }}>粘贴显示对象</button>
             <button data-stage-action="switchDisplay" onClick={() => { onClose(); props.onSwitchDisplay(slot); }}>切换显示对象</button>
@@ -154,5 +167,45 @@ export function AppContextMenus(props: AppContextMenusProps) {
     );
   }
 
-  return null;
+  const pasteDisabled = !props.hasObjectClipboard || editMode !== 'armature' || sheetEditing;
+  const selectiveDisabled = props.clipboardKind !== 'bone' || editMode !== 'armature' || sheetEditing;
+  const pasteTitle = !props.hasObjectClipboard
+    ? '剪贴板里还没有对象（先复制骨骼、插槽或显示对象）'
+    : editMode !== 'armature'
+      ? '粘贴对象只在骨架装配模式下可用（Ctrl+Tab 切换）'
+      : '粘贴对象到当前骨架（支持跨项目）';
+
+  return (
+    <>
+      <div className="stage-menu-backdrop" onClick={onClose} onContextMenu={onClose} />
+      <div className="stage-menu" data-stage-blank-menu="" ref={stageMenuRef} style={stageMenuStyle}>
+        <div className="stage-menu-scroll">
+          <button
+            data-stage-action="pasteObject"
+            disabled={pasteDisabled}
+            title={pasteTitle}
+            onClick={() => { onClose(); props.onPasteObject(); }}
+          >{props.clipboardSummary ? `粘贴（${props.clipboardSummary}）` : '粘贴'}</button>
+          <button
+            data-stage-action="selectivePasteBlank"
+            disabled={selectiveDisabled}
+            title={selectiveDisabled ? '需要先复制骨骼，且处于骨架装配模式' : '选择粘贴子骨骼与动画关键帧'}
+            onClick={() => { onClose(); props.onSelectivePasteRoot(); }}
+          >选择性粘贴...</button>
+          <hr />
+          <button data-stage-action="selectAll" onClick={() => { onClose(); props.onSelectAllBlank(); }}>全选</button>
+          <hr />
+          <button data-stage-action="importImages" onClick={() => { onClose(); props.onImportImagesBlank(); }}>导入资源到舞台...</button>
+          <hr />
+          <button data-stage-action="showAll" onClick={() => { onClose(); props.onShowAll(); }}>显示并解锁全部</button>
+          <button
+            data-stage-action="clearGuides"
+            disabled={props.guidesCount === 0}
+            title={props.guidesCount === 0 ? '当前没有辅助线' : '清除舞台上的所有辅助线'}
+            onClick={() => { onClose(); props.onClearGuidesBlank(); }}
+          >清除所有辅助线</button>
+        </div>
+      </div>
+    </>
+  );
 }

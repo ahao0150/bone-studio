@@ -309,16 +309,23 @@ export function useBoneAndIkActions({
   const handleStageContextMenu = useCallback((info: { x: number; y: number; bone: string | null; slot: string | null }) => {
     if (!assertWritable('handleStageContextMenu')) return;
     if (!info.bone && !info.slot) {
-      setStageMenu(null);
-      setSelectedBone(null);
-      setSelectedBones(new Set());
-      setSelectedSlot(null);
+      const hasSelection = Boolean(selectedBone || selectedBones.size > 0 || selectedSlot || selectedSlots.size > 0);
+      if (hasSelection) {
+        setStageMenu(null);
+        setSelectedBone(null);
+        setSelectedBones(new Set());
+        setSelectedSlot(null);
+        setSelectedSlots(new Set());
+        return;
+      }
+      setStageMenu(info);
       return;
     }
     if (info.slot) {
       setSelectedBone(null);
       setSelectedBones(new Set());
       setSelectedSlot(info.slot);
+      setSelectedSlots((current) => (current.has(info.slot!) ? current : new Set([info.slot!])));
       setStageMenu(info);
       return;
     }
@@ -326,8 +333,9 @@ export function useBoneAndIkActions({
     setSelectedBone(name);
     setSelectedBones((current) => (current.has(name) ? current : new Set([name])));
     setSelectedSlot(null);
+    setSelectedSlots(new Set());
     setStageMenu(info);
-  }, [setSelectedBone, setSelectedBones, setSelectedSlot, setStageMenu]);
+  }, [selectedBone, selectedBones, selectedSlot, selectedSlots, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots, setStageMenu]);
 
   const selectBonesInRect = useCallback((names: string[]) => {
     setSelectedBones(new Set(names));

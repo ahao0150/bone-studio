@@ -21,7 +21,7 @@ export const APP_SHORTCUTS_HELP = [
   '       B 网格编辑 · N 加点 · M 删点（网格模式）',
   '显示   Ctrl+B 显示骨骼 · Ctrl+I 显示图片 · Ctrl+; 辅助标尺',
   '时间轴 空格/Enter 播放 · Home 回到起点 · K 关键帧 · T/G 前后帧 · J 添加补间 · Y/H 上/下一关键帧',
-  '其他   F2 重命名 · Ctrl+Shift+C/V 复制/粘贴变换 · Alt+= / Alt+- 缩放舞台 · F 适应窗口 · ? 本帮助',
+  '其他   F2 重命名 · Ctrl+C/V 复制/粘贴对象 · Ctrl+Shift+C/V 复制/粘贴变换 · Alt+= / Alt+- 缩放舞台 · F 适应窗口 · ? 本帮助',
 ].join('\n');
 
 export interface UseAppHotkeysParams {
@@ -44,6 +44,7 @@ export interface UseAppHotkeysParams {
   keySelection: KeySelectionEntry[];
   trackSelection: TrackKeyRef[];
   hasKeyClipboard: boolean;
+  hasObjectClipboard: boolean;
   keyAtFrame: boolean;
   changeEditMode: (mode: 'armature' | 'animation') => void;
   selectTool: (id: ToolId) => void;
@@ -68,6 +69,8 @@ export interface UseAppHotkeysParams {
   copyAnyKeys: () => void;
   cutAnyKeys: () => void;
   pasteAnyKeys: () => void;
+  onCopyObject: () => void;
+  onPasteObject: () => void;
   undo: () => void;
   redo: () => void;
   copyTransform: () => void;
@@ -117,6 +120,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     keySelection,
     trackSelection,
     hasKeyClipboard,
+    hasObjectClipboard,
     keyAtFrame,
     changeEditMode,
     selectTool,
@@ -141,6 +145,8 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
     copyAnyKeys,
     cutAnyKeys,
     pasteAnyKeys,
+    onCopyObject,
+    onPasteObject,
     undo,
     redo,
     copyTransform,
@@ -250,15 +256,32 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
         copyAnyKeys();
         return;
       }
+      if (meta && !shift && key === 'c' && !timelineFocus && (selectedBone || selectedSlot)) {
+        event.preventDefault();
+        onCopyObject();
+        return;
+      }
       if (meta && !shift && key === 'x' && anyKeySelected) {
         event.preventDefault();
         cutAnyKeys();
         return;
       }
-      if (meta && !shift && key === 'v' && hasKeyClipboard) {
-        event.preventDefault();
-        pasteAnyKeys();
-        return;
+      if (meta && !shift && key === 'v') {
+        if (timelineFocus && hasKeyClipboard) {
+          event.preventDefault();
+          pasteAnyKeys();
+          return;
+        }
+        if (hasObjectClipboard) {
+          event.preventDefault();
+          onPasteObject();
+          return;
+        }
+        if (hasKeyClipboard) {
+          event.preventDefault();
+          pasteAnyKeys();
+          return;
+        }
       }
       if (meta && key === 'z') { event.preventDefault(); if (shift) redo(); else undo(); return; }
       if (meta && !shift && key === 'y') { event.preventDefault(); redo(); return; }
@@ -417,9 +440,9 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
   }, [
     addTween, bound, changeEditMode, changeSlotOrder, closeMeshEditor, copyAnyKeys, copyTransform,
     cutAnyKeys, deleteAnyKeys, deleteConfirmation, deleteSelectedMeshVertices, deleteSlotSelection,
-    deleteTrackKeyAt, editMode, editModeRef, flash, focusArea, hasKeyClipboard, hotkeys, jumpKey,
+    deleteTrackKeyAt, editMode, editModeRef, flash, focusArea, hasKeyClipboard, hasObjectClipboard, hotkeys, jumpKey,
     keyAtFrame, keySelection.length, meshEditMode, meshEditSlot, meshEditVertexCount, moveSelection,
-    openFileDialog, openNewProject, parentPick, pasteAnyKeys, pasteTransform, playerRef, pushHistory,
+    onCopyObject, onPasteObject, openFileDialog, openNewProject, parentPick, pasteAnyKeys, pasteTransform, playerRef, pushHistory,
     recallGroup, redo, refresh, renameSelection, runHotkeyAction, saveProject,
     saveProjectAs, seek, selectAllBones, selectAllKeys, selectRelative, selectTool, selectedBone,
     selectedMeshVertices.size, selectedSlot, selectedTrack, setConfirmAsk, setFitToken, setHelpTopic,

@@ -617,7 +617,7 @@ export function App() {
   });
 
   const {
-    assetInputRef, openFileDialog, openAssetDialog, importAssetFiles,
+    assetInputRef, replaceActiveAtlasUrl, openFileDialog, openAssetDialog, importAssetFiles,
     dropImageFilesOnStage, importDataCommit, runExport, saveProject, saveProjectAs, exportProject,
   } = useExportAndImport({
     playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData, setDocuments,
@@ -667,12 +667,13 @@ export function App() {
   });
 
   const stageMenuActions = useStageMenuActions({
-    player, playerRef, editMode, selectedBones, selectedSlots, lockedBones, hiddenBones,
+    player, playerRef, activeDocId, atlasUrl, replaceActiveAtlasUrl, editMode,
+    selectedBone, selectedSlot, selectedBones, selectedSlots, lockedBones, hiddenBones,
     setStageMenu, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
     setPasteDialog, setSwapTarget, setSymbolPicker, setParentPick, setLockedBones, setLockedSlots,
     setHiddenSlots, setHiddenBones, setLibraryHighlight, setLibraryNode, setSceneHover,
-    setModelVersion, requireArmatureMode, runSlotEdit, autoOutlineSelection, pushHistory, refresh,
-    flash, setNotice,
+    setModelVersion, setGuides, selectAllBones, openAssetDialog, requireArmatureMode, runSlotEdit,
+    autoOutlineSelection, pushHistory, refresh, flash, setNotice,
   });
 
   const openImportData = useCallback(() => {
@@ -693,7 +694,10 @@ export function App() {
 
   const menus: MenuDef[] = buildAppMenus({
     player: effectivePlayer, showWelcome, editMode, sheetEditing, hasAutosave,
-    historyState, guidesCount: guides.length, selectedBone, loop, animations, currentAnimation,
+    historyState, guidesCount: guides.length, selectedBone, selectedSlot,
+    hasObjectClipboard: Boolean(stageMenuActions.clipboardMeta),
+    clipboardKind: stageMenuActions.clipboardMeta?.kind ?? null,
+    loop, animations, currentAnimation,
     stageFilter, showGuides, showLeft, showRight, showTimeline,
     openNewProject, openFileDialog, saveProject: () => saveProject(), saveProjectAs,
     closeProject: () => (activeDocId ? closeDocumentById(activeDocId) : closeProject()),
@@ -701,6 +705,11 @@ export function App() {
     onShowNewSymbol: () => setShowNewSymbol(true), onShowExport: () => setShowExport(true),
     exportProject: () => { void exportProject(); }, restoreAutosave,
     onShowSettings: () => setShowSettings(true), undo, redo,
+    onCopyObject: stageMenuActions.onCopySelection, onPasteObject: stageMenuActions.onPasteObject,
+    onSelectivePasteObject: () => (selectedBone
+      ? stageMenuActions.onSelectivePaste(selectedBone)
+      : stageMenuActions.onSelectivePasteRoot()),
+    onSelectAllObjects: stageMenuActions.onSelectAllBlank,
     clearGuides: () => { setGuides([]); flash('已清除所有辅助线'); },
     toggleKey, resetBone, togglePlay, seekStart: () => seek(0), jumpKey, setLoop,
     selectAnimation, toggleStageFilterKey, setShowGuides,
@@ -714,11 +723,14 @@ export function App() {
     playerRef, showWelcome, editMode, editModeRef, tool, focusArea, hotkeys,
     deleteConfirmation: settings.deleteConfirmation, parentPick, selectedBone, selectedSlot,
     selectedTrack, meshEditMode, meshEditSlot, meshEditVertexCount, selectedMeshVertices,
-    keySelection, trackSelection, hasKeyClipboard, keyAtFrame, changeEditMode,
+    keySelection, trackSelection, hasKeyClipboard,
+    hasObjectClipboard: Boolean(stageMenuActions.clipboardMeta),
+    keyAtFrame, changeEditMode,
     selectTool, setFitToken, setScale, setShowExport, setShowSettings, setShowGuides,
     toggleStageFilterKey, setSelectedMeshVertices, setTlTab, setParentPick, setSelectedBone,
     setSelectedSlot, setHelpTopic, setNotice, openFileDialog, saveProject,
     saveProjectAs, openNewProject, deleteAnyKeys, copyAnyKeys, cutAnyKeys, pasteAnyKeys,
+    onCopyObject: stageMenuActions.onCopySelection, onPasteObject: stageMenuActions.onPasteObject,
     undo, redo, copyTransform, pasteTransform, selectAllKeys, selectAllBones, changeSlotOrder,
     storeGroup, recallGroup, renameSelection, closeMeshEditor, togglePlay, seek, stepFrames,
     jumpKey, toggleKey, addTween, selectRelative, moveSelection,
@@ -1562,6 +1574,10 @@ export function App() {
         sheetEditing={sheetEditing}
         lockedBones={lockedBones}
         hiddenBones={hiddenBones}
+        hasObjectClipboard={Boolean(stageMenuActions.clipboardMeta)}
+        clipboardKind={stageMenuActions.clipboardMeta?.kind ?? null}
+        clipboardSummary={stageMenuActions.clipboardMeta?.summary ?? null}
+        guidesCount={guides.length}
         onClose={() => setStageMenu(null)}
         onInsertBone={stageMenuActions.onInsertBone}
         onInsertSlot={stageMenuActions.onInsertSlot}
@@ -1570,6 +1586,7 @@ export function App() {
         onCopyBone={stageMenuActions.onCopyBone}
         onPasteBone={stageMenuActions.onPasteBone}
         onSelectivePaste={stageMenuActions.onSelectivePaste}
+        onSelectivePasteRoot={stageMenuActions.onSelectivePasteRoot}
         onSetParent={stageMenuActions.onSetParent}
         onCopyTransform={copyTransform}
         onPasteTransform={pasteTransform}
@@ -1586,6 +1603,12 @@ export function App() {
         onReorderSlot={reorderFromMenu}
         onCopySlotProperty={stageMenuActions.onCopySlotProperty}
         onPasteSlotProperty={stageMenuActions.onPasteSlotProperty}
+        onCopySlot={stageMenuActions.onCopySlot}
+        onPasteSlot={stageMenuActions.onPasteSlot}
+        onPasteObject={stageMenuActions.onPasteObject}
+        onSelectAllBlank={stageMenuActions.onSelectAllBlank}
+        onImportImagesBlank={stageMenuActions.onImportImagesBlank}
+        onClearGuidesBlank={stageMenuActions.onClearGuidesBlank}
         onSwapImage={stageMenuActions.onSwapImage}
         onApplySlotPattern={applySlotPattern}
         onShowInLibrary={stageMenuActions.onShowInLibrary}

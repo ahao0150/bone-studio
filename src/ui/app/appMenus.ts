@@ -12,6 +12,9 @@ export interface AppMenuContext {
   historyState: { canUndo: boolean; canRedo: boolean };
   guidesCount: number;
   selectedBone: string | null;
+  selectedSlot: string | null;
+  hasObjectClipboard: boolean;
+  clipboardKind: 'bone' | 'slot' | 'display' | null;
   loop: boolean;
   animations: string[];
   currentAnimation: string;
@@ -34,6 +37,10 @@ export interface AppMenuContext {
   onShowSettings: () => void;
   undo: () => void;
   redo: () => void;
+  onCopyObject: () => void;
+  onPasteObject: () => void;
+  onSelectivePasteObject: () => void;
+  onSelectAllObjects: () => void;
   clearGuides: () => void;
   toggleKey: () => void;
   resetBone: () => void;
@@ -90,6 +97,11 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
       items: [
         { label: '撤销', accel: 'Ctrl+Z', onSelect: ctx.undo, disabled: !player || !ctx.historyState.canUndo },
         { label: '重做', accel: 'Ctrl+Shift+Z', onSelect: ctx.redo, disabled: !player || !ctx.historyState.canRedo },
+        { kind: 'sep' },
+        { label: '复制', accel: 'Ctrl+C', onSelect: ctx.onCopyObject, disabled: !player || (!ctx.selectedBone && !ctx.selectedSlot) },
+        { label: '粘贴', accel: 'Ctrl+V', onSelect: ctx.onPasteObject, disabled: !player || !ctx.hasObjectClipboard || ctx.editMode !== 'armature' || ctx.sheetEditing },
+        { label: '选择性粘贴…', onSelect: ctx.onSelectivePasteObject, disabled: !player || ctx.clipboardKind !== 'bone' || ctx.editMode !== 'armature' || ctx.sheetEditing },
+        { label: '全选', accel: 'Ctrl+A', onSelect: ctx.onSelectAllObjects, disabled: !player },
         { kind: 'sep' },
         { label: '在当前帧打 / 删关键帧', accel: 'K', onSelect: ctx.toggleKey, disabled: !canKey },
         { label: '重置为绑定姿态', onSelect: ctx.resetBone, disabled: !canResetBone },

@@ -1,18 +1,41 @@
-import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import type { Player } from '../../core/player';
+import type { GuideLine } from '../../core/project/settings';
+import type { DbTextureAtlasData } from '../../core/types';
+import { assertWritable } from '../../core/readonlyGuard';
 import { addBoundingBoxSlot } from '../../core/bboxEdit';
 import { addBone, cloneBone, removeBone } from '../../core/boneEdit';
-import { copyBoneSubtree, pasteBoneSubtree, type BoneClipboard } from '../../core/boneClipboard';
+import {
+  copyBonesToClipboard,
+  copyDisplayToClipboard,
+  copySlotsToClipboard,
+  pasteObjectClipboard,
+  type ObjectClipboardPayload,
+} from '../../core/objectClipboard';
 import { convertMeshToImage } from '../../core/meshEdit';
 import {
-  addSlot, appendSlotDisplay, convertDisplayToArmature, readSlotColor, removeSlot,
+  addSlot, convertDisplayToArmature, readSlotColor, removeSlot,
   removeSlotDisplay, setSlotBlendMode, setSlotColor, setSlotDisplayIndex, slotData, swapDisplayImage,
 } from '../../core/slotEdit';
+import {
+  attachClipboardRegions,
+  describeClipboardPayload,
+  mergeClipboardRegionsIntoAtlas,
+  OBJECT_CLIPBOARD_EVENT,
+  OBJECT_CLIPBOARD_STORAGE_KEY,
+  readSharedObjectClipboard,
+  writeSharedObjectClipboard,
+} from './crossProjectClipboard';
 
 export interface UseStageMenuActionsParams {
   player: Player | null;
   playerRef: MutableRefObject<Player | null>;
+  activeDocId: string | null;
+  atlasUrl: string | null;
+  replaceActiveAtlasUrl: (nextUrl: string, nextTexture: DbTextureAtlasData) => void;
   editMode: 'armature' | 'animation';
+  selectedBone: string | null;
+  selectedSlot: string | null;
   selectedBones: Set<string>;
   selectedSlots: Set<string>;
   lockedBones: Set<string>;
@@ -34,6 +57,9 @@ export interface UseStageMenuActionsParams {
   setLibraryNode: Dispatch<SetStateAction<string | null>>;
   setSceneHover: Dispatch<SetStateAction<{ kind: 'bone' | 'slot'; name: string } | null>>;
   setModelVersion: Dispatch<SetStateAction<number>>;
+  setGuides: Dispatch<SetStateAction<GuideLine[]>>;
+  selectAllBones: () => number;
+  openAssetDialog: (target: 'stage' | 'library') => void;
   requireArmatureMode: (what: string) => boolean;
   runSlotEdit: (edit: (current: Player) => boolean) => boolean;
   autoOutlineSelection: (density: number, opts?: { slot?: string }) => Promise<void>;
@@ -46,7 +72,12 @@ export interface UseStageMenuActionsParams {
 export function useStageMenuActions({
   player,
   playerRef,
+  activeDocId,
+  atlasUrl,
+  replaceActiveAtlasUrl,
   editMode,
+  selectedBone,
+  selectedSlot,
   selectedBones,
   selectedSlots,
   lockedBones,
@@ -68,6 +99,9 @@ export function useStageMenuActions({
   setLibraryNode,
   setSceneHover,
   setModelVersion,
+  setGuides,
+  selectAllBones,
+  openAssetDialog,
   requireArmatureMode,
   runSlotEdit,
   autoOutlineSelection,
@@ -77,8 +111,28 @@ export function useStageMenuActions({
   setNotice,
 }: UseStageMenuActionsParams) {
   const slotPropertyClipboardRef = useRef<{ color: ReturnType<typeof readSlotColor>; blendMode: number | string | undefined } | null>(null);
-  const displayClipboardRef = useRef<Parameters<typeof appendSlotDisplay>[2] | null>(null);
-  const boneClipboardRef = useRef<BoneClipboard | null>(null);
+  const [clipboardMeta, setClipboardMeta] = useState<{ kind: ObjectClipboardPayload['kind']; summary: string } | null>(() => {
+    const existing = readSharedObjectClipboard();
+    const summary = describeClipboardPayload(existing);
+    return existing && summary ? { kind: existing.kind, summary } : null;
+  });
+
+  useEffect(() => {
+    const sync = () => {
+      const existing = readSharedObjectClipboard();
+      const summary = describeClipboardPayload(existing);
+      setClipboardMeta(existing && summary ? { kind: existing.kind, summary } : null);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === OBJECT_CLIPBOARD_STORAGE_KEY || event.key === null) sync();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(OBJECT_CLIPBOARD_EVENT, sync);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(OBJECT_CLIPBOARD_EVENT, sync);
+    };
+  }, []);
 
   const onInsertBone = useCallback((name: string) => {
     const current = playerRef.current;
@@ -118,53 +172,132 @@ export function useStageMenuActions({
     } else setNotice('克隆失败：骨骼不存在');
   }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, setModelVersion, setNotice, setSelectedBone, setSelectedSlot]);
 
+  const copyPayloadWithRegions = useCallback(async (payload: ObjectClipboardPayload, label: string) => {
+    const current = playerRef.current;
+    if (!current) return;
+    let enriched = payload;
+    try {
+      enriched = await attachClipboardRegions(payload, current, atlasUrl);
+    } catch {
+      // 贴图裁剪失败时退回纯结构剪贴板，不中断复制
+    }
+    const { persisted } = writeSharedObjectClipboard(enriched);
+    const regionCount = enriched.regions?.length ?? 0;
+    const texNote = regionCount > 0 ? ` · ${regionCount} 张贴图` : '';
+    const storeNote = persisted ? '（可跨项目粘贴）' : '（当前窗口有效，贴图超出本地存储配额）';
+    flash(`${label}${texNote}${storeNote}`);
+  }, [atlasUrl, flash, playerRef]);
+
+  const pasteFromSharedClipboard = useCallback(async (target: {
+    bone?: string | null;
+    slot?: string | null;
+    options?: { children?: boolean; keyFrames?: boolean };
+  }) => {
+    const current = playerRef.current;
+    if (!current || !requireArmatureMode('粘贴对象') || !assertWritable('pasteObject')) return;
+    const payload = readSharedObjectClipboard();
+    if (!payload) {
+      setNotice('剪贴板里还没有可粘贴的对象（先复制骨骼、插槽或显示对象）');
+      return;
+    }
+    const sameProject = Boolean(activeDocId && payload.sourceProjectId === activeDocId);
+    let merged: Awaited<ReturnType<typeof mergeClipboardRegionsIntoAtlas>> = null;
+    try {
+      if ((payload.regions?.length ?? 0) > 0) {
+        merged = await mergeClipboardRegionsIntoAtlas({
+          targetAtlas: current.atlas,
+          targetAtlasUrl: atlasUrl,
+          regions: payload.regions!,
+          sameProject,
+        });
+      }
+    } catch (error) {
+      setNotice(`合并剪贴板贴图失败：${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    pushHistory();
+    if (merged) {
+      current.atlases[0] = merged.atlas;
+      const nextUrl = URL.createObjectURL(merged.pngBlob);
+      replaceActiveAtlasUrl(nextUrl, merged.json);
+    }
+    const result = pasteObjectClipboard(current, payload, {
+      targetBone: target.bone,
+      targetSlot: target.slot,
+      children: target.options?.children,
+      keyFrames: target.options?.keyFrames,
+      regionRenameMap: merged?.renameMap,
+      sameProject,
+    });
+    if (!result) {
+      setNotice('粘贴失败：目标骨架或剪贴板数据不可用');
+      return;
+    }
+    if (result.createdBones.length > 0) {
+      setSelectedBone(result.createdBones[0]);
+      setSelectedBones(new Set(result.createdBones));
+      setSelectedSlot(null);
+      setSelectedSlots(new Set());
+    } else if (result.createdSlots.length > 0 || result.targetSlot) {
+      const primarySlot = result.createdSlots[0] ?? result.targetSlot ?? null;
+      setSelectedBone(null);
+      setSelectedBones(new Set());
+      setSelectedSlot(primarySlot);
+      setSelectedSlots(new Set(result.createdSlots.length > 0 ? result.createdSlots : primarySlot ? [primarySlot] : []));
+    }
+    setModelVersion((value) => value + 1);
+    refresh();
+    const texNote = merged ? `（已合并 ${payload.regions?.length ?? 0} 张贴图）` : '';
+    const armNote = result.mergedArmatures.length > 0 ? ` · 并入元件 ${result.mergedArmatures.join('、')}` : '';
+    if (result.kind === 'bone') {
+      flash(`已粘贴 ${result.createdBones.length} 根骨骼（${result.createdBones[0]}）${texNote}${armNote}`);
+    } else if (result.kind === 'slot') {
+      flash(`已粘贴 ${result.createdSlots.length} 个插槽（${result.createdSlots[0]}）${texNote}${armNote}`);
+    } else {
+      flash(`已粘贴显示对象到 ${result.targetSlot ?? '插槽'}${texNote}${armNote}`);
+    }
+  }, [
+    activeDocId, atlasUrl, flash, playerRef, pushHistory, refresh, replaceActiveAtlasUrl,
+    requireArmatureMode, setModelVersion, setNotice, setSelectedBone, setSelectedBones,
+    setSelectedSlot, setSelectedSlots,
+  ]);
+
   const onCopyBone = useCallback((name: string) => {
-    const clip = copyBoneSubtree(playerRef.current, name);
-    if (clip) {
-      boneClipboardRef.current = clip;
-      flash(`已复制骨骼 ${name}（含子树 ${clip.bones.length} 根）`);
-    } else setNotice('复制失败：骨骼不存在');
-  }, [flash, playerRef, setNotice]);
+    const current = playerRef.current;
+    const targets = selectedBones.has(name) && selectedBones.size > 1 ? [...selectedBones] : [name];
+    const clip = copyBonesToClipboard(current, targets, activeDocId ?? 'local');
+    if (!clip) { setNotice('复制失败：骨骼不存在'); return; }
+    void copyPayloadWithRegions(
+      clip,
+      targets.length > 1
+        ? `已复制 ${targets.length} 根骨骼（共 ${clip.bones?.length ?? 0} 根）`
+        : `已复制骨骼 ${name}（含子树 ${clip.bones?.length ?? 0} 根）`,
+    );
+  }, [activeDocId, copyPayloadWithRegions, playerRef, selectedBones, setNotice]);
 
   const onPasteBone = useCallback((name: string) => {
-    const current = playerRef.current;
-    if (!current || !requireArmatureMode('粘贴骨骼')) return;
-    const clip = boneClipboardRef.current;
-    if (!clip) { setNotice('剪贴板里还没有骨骼（先「复制」）'); return; }
-    pushHistory();
-    const created = pasteBoneSubtree(current, name, clip);
-    if (created) {
-      current.rebuildSkeleton();
-      setSelectedBone(created);
-      setSelectedSlot(null);
-      setModelVersion((value) => value + 1);
-      refresh();
-      flash(`已粘贴骨骼到 ${name} 下`);
-    } else setNotice('粘贴失败');
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, setModelVersion, setNotice, setSelectedBone, setSelectedSlot]);
+    void pasteFromSharedClipboard({ bone: name });
+  }, [pasteFromSharedClipboard]);
 
   const onSelectivePaste = useCallback((name: string) => {
-    if (!boneClipboardRef.current) { setNotice('剪贴板里还没有骨骼（先「复制」）'); return; }
+    const clip = readSharedObjectClipboard();
+    if (!clip || clip.kind !== 'bone') { setNotice('剪贴板里还没有骨骼（先「复制」骨骼）'); return; }
     setPasteDialog({ parent: name, children: true, keyFrames: true });
   }, [setNotice, setPasteDialog]);
 
+  const onSelectivePasteRoot = useCallback(() => {
+    const root = playerRef.current?.skeleton.armature.bone[0]?.name;
+    if (!root) { setNotice('当前骨架没有根骨骼'); return; }
+    onSelectivePaste(root);
+  }, [onSelectivePaste, playerRef, setNotice]);
+
   const onConfirmPasteDialog = useCallback((dialog: { parent: string; children: boolean; keyFrames: boolean }) => {
-    const current = playerRef.current;
-    const clip = boneClipboardRef.current;
-    const options = { children: dialog.children, keyFrames: dialog.keyFrames };
     setPasteDialog(null);
-    if (!current || !clip || !requireArmatureMode('粘贴骨骼')) return;
-    pushHistory();
-    const created = pasteBoneSubtree(current, dialog.parent, clip, options);
-    if (created) {
-      current.rebuildSkeleton();
-      setSelectedBone(created);
-      setSelectedSlot(null);
-      setModelVersion((value) => value + 1);
-      refresh();
-      flash(`已选择性粘贴到 ${dialog.parent} 下（子骨骼 ${options.children ? '开' : '关'} · 关键帧 ${options.keyFrames ? '开' : '关'}）`);
-    } else setNotice('选择性粘贴失败');
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, setModelVersion, setNotice, setPasteDialog, setSelectedBone, setSelectedSlot]);
+    void pasteFromSharedClipboard({
+      bone: dialog.parent,
+      options: { children: dialog.children, keyFrames: dialog.keyFrames },
+    });
+  }, [pasteFromSharedClipboard, setPasteDialog]);
 
   const onSetParent = useCallback((name: string) => {
     setSelectedBone(name);
@@ -337,18 +470,57 @@ export function useStageMenuActions({
     const current = playerRef.current;
     if (!current) return;
     const index = slotData(current.skeleton.armature, slot)?.displayIndex ?? 0;
-    const display = current.skeleton.currentSkin()?.slot.find((entry) => entry.name === slot)?.display?.[index];
-    if (!display) { setNotice('这个插槽没有显示对象'); return; }
-    displayClipboardRef.current = JSON.parse(JSON.stringify(display));
-    flash(`已复制显示对象：${display.path ?? display.name ?? slot}`);
-  }, [flash, playerRef, setNotice]);
+    const clip = copyDisplayToClipboard(current, slot, index, activeDocId ?? 'local');
+    if (!clip) { setNotice('这个插槽没有显示对象'); return; }
+    const label = clip.display?.path ?? clip.display?.name ?? slot;
+    void copyPayloadWithRegions(clip, `已复制显示对象：${label}`);
+  }, [activeDocId, copyPayloadWithRegions, playerRef, setNotice]);
 
   const onPasteDisplay = useCallback((slot: string) => {
-    const clip = displayClipboardRef.current;
-    if (!clip) { setNotice('剪贴板里还没有显示对象（先「复制显示对象」）'); return; }
-    setSelectedSlot(slot);
-    runSlotEdit((target) => appendSlotDisplay(target, slot, clip));
-  }, [runSlotEdit, setNotice, setSelectedSlot]);
+    void pasteFromSharedClipboard({ slot });
+  }, [pasteFromSharedClipboard]);
+
+  const onCopySlot = useCallback((slot: string) => {
+    const current = playerRef.current;
+    if (!current) return;
+    const targets = selectedSlots.has(slot) && selectedSlots.size > 1 ? [...selectedSlots] : [slot];
+    const clip = copySlotsToClipboard(current, targets, activeDocId ?? 'local');
+    if (!clip) { setNotice('复制失败：插槽不存在'); return; }
+    void copyPayloadWithRegions(
+      clip,
+      targets.length > 1 ? `已复制 ${targets.length} 个插槽` : `已复制插槽：${slot}`,
+    );
+  }, [activeDocId, copyPayloadWithRegions, playerRef, selectedSlots, setNotice]);
+
+  const onPasteSlot = useCallback((slot: string) => {
+    void pasteFromSharedClipboard({ slot });
+  }, [pasteFromSharedClipboard]);
+
+  const onCopySelection = useCallback(() => {
+    if (selectedBone) { onCopyBone(selectedBone); return; }
+    if (selectedBones.size > 0) { onCopyBone([...selectedBones][0]); return; }
+    if (selectedSlot) { onCopySlot(selectedSlot); return; }
+    if (selectedSlots.size > 0) { onCopySlot([...selectedSlots][0]); return; }
+    setNotice('先选中一根骨骼或一个插槽再复制');
+  }, [onCopyBone, onCopySlot, selectedBone, selectedBones, selectedSlot, selectedSlots, setNotice]);
+
+  const onPasteObject = useCallback(() => {
+    void pasteFromSharedClipboard({ bone: selectedBone, slot: selectedSlot });
+  }, [pasteFromSharedClipboard, selectedBone, selectedSlot]);
+
+  const onSelectAllBlank = useCallback(() => {
+    const count = selectAllBones();
+    flash(count > 0 ? `已全选 ${count} 根骨骼` : '没有可选中的骨骼');
+  }, [flash, selectAllBones]);
+
+  const onImportImagesBlank = useCallback(() => {
+    openAssetDialog('stage');
+  }, [openAssetDialog]);
+
+  const onClearGuidesBlank = useCallback(() => {
+    setGuides([]);
+    flash('已清除所有辅助线');
+  }, [flash, setGuides]);
 
   const onSwitchDisplay = useCallback((slot: string) => {
     const current = playerRef.current;
@@ -400,6 +572,7 @@ export function useStageMenuActions({
   }, [flash, player, pushHistory, refresh, setModelVersion, setSwapTarget]);
 
   return {
+    clipboardMeta,
     onInsertBone,
     onInsertSlot,
     onInsertBBox,
@@ -407,6 +580,7 @@ export function useStageMenuActions({
     onCopyBone,
     onPasteBone,
     onSelectivePaste,
+    onSelectivePasteRoot,
     onConfirmPasteDialog,
     onSetParent,
     onDeleteBone,
@@ -417,6 +591,13 @@ export function useStageMenuActions({
     onDeleteSlot,
     onCopySlotProperty,
     onPasteSlotProperty,
+    onCopySlot,
+    onPasteSlot,
+    onCopySelection,
+    onPasteObject,
+    onSelectAllBlank,
+    onImportImagesBlank,
+    onClearGuidesBlank,
     onSwapImage,
     onShowInLibrary,
     onConvertToMesh,
