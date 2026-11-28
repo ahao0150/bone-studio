@@ -130,19 +130,16 @@ export interface ViewerProps {
   onSelectBonesRect?: (names: string[]) => void;
   /** 画布下缘的变换控件条（官方 TransformPanel 的那条细长控件） */
   transformBar?: ReactNode;
-  /** 吸附工具栏（参考垫图吸附 / 关节吸附开关） */
-  snapBar?: ReactNode;
   /** 画布右上角的非阻塞浮层（播放事件提示等），pointer-events: none */
   stageOverlay?: ReactNode;
-  onSlotDragEnd?: (name: string) => void;
-  onBoneDragEnd?: (name: string) => void;
-  referenceOverlay?: { url: string; width: number; height: number; originX: number; originY: number; pxPerUnit: number; opacity: number } | null;
   /** 网格编辑悬浮工具栏（官方 `_877/_11511`）：进入「编辑网格」后浮在变换条上方 */
   meshEditorBar?: ReactNode;
   /** 舞台右键菜单（官方 MenuItem-*） */
   onStageContextMenu?: (info: { x: number; y: number; bone: string | null; slot: string | null }) => void;
   /** 资源树拖切片到舞台（§109）：`world` 为落点的 armature 世界坐标 */
   onRegionDrop?: (name: string, world: { x: number; y: number }) => void;
+  /** 本地图片文件拖到舞台：`world` 为落点的 armature 世界坐标 */
+  onImageFileDrop?: (files: File[], world: { x: number; y: number }) => void;
   /** 序列帧「绝对」：拖当前帧 */
   sheetDrag?: boolean;
   sheetSlot?: string | null;
@@ -174,7 +171,7 @@ export function Viewer(props: ViewerProps) {
     player, atlasUrl, showBones, background, backgroundId, backgrounds, onBackground, hiddenSlots, lockedBones, settings, onion, onionPrev, onionNext, onionBefore, onionAfter, showFrameBorder, guides, onGuidesChange, showGuides, transformSpace, stageFilter, onStageFilterToggle, sheetMode,
     documents, activeDocId, onActivateDoc, onCloseDoc, onCloseOtherDocs, onCloseAllDocs, onRevealDoc, transformBar, meshEditorBar,
     samples, recents, onNewProject, onLoadRecent, selectedBone, onSelectBone, onSelectSlot, scale, onScaleChange,
-    fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats, stats, duration, position,
+    fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, onImageFileDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats, stats, duration, position,
     frameRate, error, onOpenFiles, onLoadSample, onFit,
   } = props;
   const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -297,9 +294,6 @@ export function Viewer(props: ViewerProps) {
             onBeginEdit={onBeginEdit}
             onEditBone={onEditBone}
             onEditSlot={onEditSlot}
-            onSlotDragEnd={props.onSlotDragEnd}
-            onBoneDragEnd={props.onBoneDragEnd}
-            referenceOverlay={props.referenceOverlay}
             onPaintWeight={onPaintWeight}
             weightVertex={weightVertex}
             onClearWeightVertex={onClearWeightVertex}
@@ -325,6 +319,7 @@ export function Viewer(props: ViewerProps) {
             onSelectBonesRect={onSelectBonesRect}
             onStageContextMenu={onStageContextMenu}
             onRegionDrop={onRegionDrop}
+            onImageFileDrop={onImageFileDrop}
             sheetDrag={props.sheetDrag}
             sheetSlot={props.sheetSlot}
             onSheetDrag={props.onSheetDrag}
@@ -356,7 +351,6 @@ export function Viewer(props: ViewerProps) {
         {/* 网格编辑悬浮栏与底部变换条（z/x/c/v）互斥：进入网格编辑时只出网格栏 */}
         {!showingWelcome && meshEditorBar}
         {!showingWelcome && !meshEditorBar && transformBar}
-        {!showingWelcome && props.snapBar}
         {!showingWelcome && props.stageOverlay}
       </div>
       {!showingWelcome && <div className="viewer-footer">

@@ -17,6 +17,7 @@ import { niceStep, rulerTicks } from './stageRuler';
 import { itemOpaqueAt, type AlphaMask } from '../core/alphaHit';
 import { loadAlphaMask } from './atlasAlpha';
 import { REGION_DRAG_MIME } from './SymbolLibraryTree';
+import { isImageFile } from './fileTypes';
 import { isSheetArmature } from '../core/sheetEdit';
 import { ikRoleOf } from '../core/ikEdit';
 import { drawOrder } from '../core/zorderEdit';
@@ -101,12 +102,6 @@ export interface StageViewProps {
   onEditBone?: (name: string, patch: Partial<BoneTransformValues>) => void;
   /** 骨架装配：选中图片或网格插槽时，Z/X/C/V 改显示对象变换 */
   onEditSlot?: (name: string, patch: Partial<BoneTransformValues>) => void;
-  /** 部件（插槽显示对象）拖动松手：宿主在这里做参考垫图吸附 / 关节吸附 */
-  onSlotDragEnd?: (name: string) => void;
-  /** 骨骼拖动松手：宿主做骨骼关节吸附 */
-  onBoneDragEnd?: (name: string) => void;
-  /** 参考垫图（半透明叠在舞台上）：refPx → world = (refPx - origin) / pxPerUnit */
-  referenceOverlay?: { url: string; width: number; height: number; originX: number; originY: number; pxPerUnit: number; opacity: number } | null;
   /** weight painting: assign the selected bone to one mesh vertex */
   onPaintWeight?: (slot: string, vertex: number) => void;
   /** 宿主已选中的权重顶点；舞台用它同步饼图选中环，并据此判断是否已退出顶点编辑 */
@@ -170,6 +165,8 @@ export interface StageViewProps {
    * 官方口径：父骨骼固定取元件第一根骨骼，落点只用于摆放显示对象。
    */
   onRegionDrop?: (name: string, world: { x: number; y: number }) => void;
+  /** 本地图片文件拖到舞台：`world` 为落点换算到 armature 世界坐标的位置 */
+  onImageFileDrop?: (files: File[], world: { x: number; y: number }) => void;
   /** 序列帧「绝对」：拖当前帧的图，增量是舞台世界坐标 */
   sheetDrag?: boolean;
   sheetSlot?: string | null;
@@ -224,7 +221,7 @@ export function StageView(props: StageViewProps) {
     guides, onGuidesChange, showGuides, transformSpace, selectedBone, onSelectBone,
     scale, onScaleChange, fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onFocusArea, onStats,
     onPaintWeight, weightVertex, onClearWeightVertex, onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, onSelectSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, sheetDrag, sheetSlot, onSheetDrag,
-    ffdMode, onFfdModeChange, onFfdVertexMove, onRegionDrop, externalHover,
+    ffdMode, onFfdModeChange, onFfdVertexMove, onRegionDrop, onImageFileDrop, externalHover,
   } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<StageRenderer | null>(null);
@@ -1682,8 +1679,6 @@ export function StageView(props: StageViewProps) {
     const drag = dragRef.current;
     dragRef.current = null;
     if (!drag) return;
-    if (drag.mode === 'slot' && drag.slot && drag.moved) { props.onSlotDragEnd?.(drag.slot); return; }
-    if (drag.mode === 'bone' && drag.bone && drag.moved) props.onBoneDragEnd?.(drag.bone);
     // 点轮廓只是「选中轮廓元素」，不该顺手把骨骼/插槽的选择清掉（官方点轮廓不会丢选择）
     if (drag.mode === 'outlinePick') return;
     if (drag.mode === 'create') {
@@ -2512,28 +2507,40 @@ export function StageView(props: StageViewProps) {
       }}
       onPointerCancel={() => { dragRef.current = null; meshMarqueeRef.current = null; connectTargetRef.current = null; }}
       onPointerLeave={() => { dragRef.current = null; setHoverBone(null); setHoverSlot(null); hoverWeightRef.current = null; setWeightPointer(false); }}
-      onDragOver={onRegionDrop ? (event) => {
-        // 只有资源树拖来的切片才认；其余（外部文件）交给根节点处理
-        if (!event.dataTransfer.types.includes(REGION_DRAG_MIME)) return;
+      onDragOver={(onRegionDrop || onImageFileDrop) ? (event) => {
+        const types = event.dataTransfer.types;
+        const hasRegion = !!onRegionDrop && types.includes(REGION_DRAG_MIME);
+        const hasFiles = !!onImageFileDrop && types.includes('Files');
+        if (!hasRegion && !hasFiles) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
       } : undefined}
-      onDrop={onRegionDrop ? (event) => {
-        const name = event.dataTransfer.getData(REGION_DRAG_MIME);
-        if (!name) return;
+      onDrop={(onRegionDrop || onImageFileDrop) ? (event) => {
         const host = hostRef.current;
         if (!host) return;
-        event.preventDefault();
-        event.stopPropagation();
         const rect = host.getBoundingClientRect();
         const s = scaleRef.current;
         const pan = panRef.current;
-        onRegionDrop(name, {
+        const world = {
           x: (event.clientX - rect.left - pan.x) / s,
           y: (event.clientY - rect.top - pan.y) / s,
-        });
+        };
+        const name = onRegionDrop ? event.dataTransfer.getData(REGION_DRAG_MIME) : '';
+        if (name && onRegionDrop) {
+          event.preventDefault();
+          event.stopPropagation();
+          onRegionDrop(name, world);
+          return;
+        }
+        if (onImageFileDrop && event.dataTransfer.files.length > 0) {
+          const files = Array.from(event.dataTransfer.files);
+          if (!files.every((file) => isImageFile(file.name))) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onImageFileDrop(files, world);
+        }
       } : undefined}
-      data-stage-drop={onRegionDrop ? '' : undefined}
+      data-stage-drop={(onRegionDrop || onImageFileDrop) ? '' : undefined}
       onContextMenu={(event) => {
         event.preventDefault();
         if (suppressContextMenuRef.current) {
@@ -2548,23 +2555,6 @@ export function StageView(props: StageViewProps) {
       style={{ cursor: ikTargetPick ? 'crosshair' : weightBonePick ? 'crosshair' : tool === 'pan' ? 'grab' : (tool === 'meshAdd' || tool === 'meshEdge' || tool === 'meshOutline') ? 'crosshair' : meshPointerKind !== 'default' ? meshPointerKind : weightPointer ? 'pointer' : 'default', background }}
       data-tool={tool}
     >
-      {props.referenceOverlay && (
-        <img
-          className="stage-reference"
-          data-stage-reference=""
-          src={props.referenceOverlay.url}
-          alt=""
-          draggable={false}
-          style={{
-            position: 'absolute', pointerEvents: 'none', zIndex: 1, imageRendering: 'auto',
-            left: view.panX - (props.referenceOverlay.originX / props.referenceOverlay.pxPerUnit) * view.scale,
-            top: view.panY - (props.referenceOverlay.originY / props.referenceOverlay.pxPerUnit) * view.scale,
-            width: (props.referenceOverlay.width / props.referenceOverlay.pxPerUnit) * view.scale,
-            height: (props.referenceOverlay.height / props.referenceOverlay.pxPerUnit) * view.scale,
-            opacity: props.referenceOverlay.opacity,
-          }}
-        />
-      )}
       {handleGizmo && !player?.playing && (tool === 'move' || tool === 'scale' || tool === 'free') && (
         <div className="bone-gizmo" data-bone-gizmo={gizmo?.name} data-slot-gizmo={slotGizmo && !gizmo ? slotGizmo.name : undefined} data-gizmo-tool={tool} style={{ left: handleGizmo.x, top: handleGizmo.y }}>
           {tool === 'move' && (

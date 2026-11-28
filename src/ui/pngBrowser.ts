@@ -4,20 +4,27 @@
  */
 import type { RasterImage } from '../core/raster';
 
+export async function decodeImageFileInBrowser(blob: Blob): Promise<RasterImage> {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    // 尺寸必须在 close() 前取出：Chrome 里关闭后 width/height 会归零
+    const width = bitmap.width;
+    const height = bitmap.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('无法创建 2D 画布');
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, width, height);
+    return { width, height, rgba: new Uint8Array(data.data) };
+  } finally {
+    bitmap.close?.();
+  }
+}
+
 export async function decodePngInBrowser(bytes: Uint8Array): Promise<RasterImage> {
-  const bitmap = await createImageBitmap(new Blob([bytes as unknown as BlobPart], { type: 'image/png' }));
-  // 尺寸必须在 close() 前取出：Chrome 里关闭后 width/height 会归零
-  const width = bitmap.width;
-  const height = bitmap.height;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('无法创建 2D 画布');
-  ctx.drawImage(bitmap, 0, 0);
-  const data = ctx.getImageData(0, 0, width, height);
-  bitmap.close?.();
-  return { width, height, rgba: new Uint8Array(data.data) };
+  return decodeImageFileInBrowser(new Blob([bytes as unknown as BlobPart], { type: 'image/png' }));
 }
 
 export async function encodePngInBrowser(image: RasterImage): Promise<Blob> {

@@ -12,10 +12,9 @@ import { renderCoverAnimation, type CoverAnimation } from '../render/coverAnimat
 import { ExportDialog } from './ExportDialog';
 import type { ExportRequest } from './exportFormats';
 import { importImageIntoAtlas } from '../core/assetImport';
-import type { RasterImage } from '../core/raster';
 import { classifyJsonFile } from '../core/import/spineDetect';
 import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_DATA, ACCEPT_IMPORT_ASSET } from './fileTypes';
-import { decodePngInBrowser, encodePngInBrowser } from './pngBrowser';
+import { decodeImageFileInBrowser, decodePngInBrowser, encodePngInBrowser } from './pngBrowser';
 import { decodeDbbin } from '../core/parse/dbbinDecode';
 import {
   parseDbproj, serializeDbproj, unwrapProjectSkeleton, wrapSkeletonAsProject,
@@ -55,23 +54,7 @@ import { BoneFramePanel } from './BoneFramePanel';
 import { EventPanel } from './EventPanel';
 import { CurvePanel } from './CurvePanel';
 import { SheetPanel, SheetProperties, SheetToolbar } from './SheetPanel';
-import { SnapBar, readSnapSettings, writeSnapSettings, type SnapSettings } from './SnapBar';
-import { prepareReference, type SnapReference } from '../core/snapFit';
-import { boneTipSnap, fitMeshContour, jointCoverSnap, referenceIoU, snapOrder, snapSlot, weldAllWeights, type RefFrame } from '../core/snapAssemble';
-
-/** 浏览器里把图片 URL 读成 straight RGBA 光栅 */
-async function rasterFromUrl(url: string): Promise<RasterImage | null> {
-  const image = new Image();
-  image.src = url;
-  try { await image.decode(); } catch { return null; }
-  const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.drawImage(image, 0, 0);
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-  return { width: canvas.width, height: canvas.height, rgba: new Uint8Array(data.buffer.slice(0)) };
-}
+import { weldAllWeights } from '../core/snapAssemble';
 import { SheetFrameBar } from './SheetFrameBar';
 import { SymbolLibraryTree } from './SymbolLibraryTree';
 import { DrawOrderPanel } from './DrawOrderPanel';
@@ -2838,126 +2821,7 @@ export function App() {
     refresh();
   }, [refresh]);
 
-  /* ---------------- 吸附拼接：参考垫图吸附 / 关节吸附 ---------------- */
-  const [snapSettings, setSnapSettings] = useState<SnapSettings>(() => readSnapSettings(window.localStorage));
-  const snapSettingsRef = useRef(snapSettings);
-  snapSettingsRef.current = snapSettings;
-  const patchSnapSettings = useCallback((patch: Partial<SnapSettings>) => {
-    setSnapSettings((prev) => { const next = { ...prev, ...patch }; writeSnapSettings(window.localStorage, next); return next; });
-  }, []);
-  const [snapReference, setSnapReference] = useState<{ name: string; url: string; width: number; height: number; ref: SnapReference } | null>(null);
-  const snapReferenceRef = useRef(snapReference);
-  snapReferenceRef.current = snapReference;
-  const [snapBusy, setSnapBusy] = useState(false);
-  const atlasRasterRef = useRef<{ url: string; raster: RasterImage } | null>(null);
-  const atlasRaster = useCallback(async (): Promise<RasterImage | null> => {
-    if (!atlasUrl) return null;
-    if (atlasRasterRef.current?.url === atlasUrl) return atlasRasterRef.current.raster;
-    const raster = await rasterFromUrl(atlasUrl);
-    if (raster) atlasRasterRef.current = { url: atlasUrl, raster };
-    return raster;
-  }, [atlasUrl]);
-  const loadSnapReference = useCallback(async (file: File) => {
-    const url = URL.createObjectURL(file);
-    const raster = await rasterFromUrl(url);
-    if (!raster) { flash('垫图读不出来'); URL.revokeObjectURL(url); return; }
-    setSnapReference((prev) => { if (prev) URL.revokeObjectURL(prev.url); return { name: file.name, url, width: raster.width, height: raster.height, ref: prepareReference(raster) }; });
-    // 第一次载入：默认把垫图底边中点放在世界原点（与流水线角色的原点约定一致）
-    if (!snapSettingsRef.current.originX && !snapSettingsRef.current.originY) patchSnapSettings({ originX: Math.round(raster.width / 2), originY: raster.height, showReference: true });
-    flash(`已载入垫图 ${file.name}（${raster.width}×${raster.height}）`);
-  }, [flash, patchSnapSettings]);
-  const clearSnapReference = useCallback(() => {
-    setSnapReference((prev) => { if (prev) URL.revokeObjectURL(prev.url); return null; });
-  }, []);
-  const refFrame = (): RefFrame => ({ origin: [snapSettingsRef.current.originX, snapSettingsRef.current.originY], scale: snapSettingsRef.current.pxPerUnit || 1 });
-  /** 对若干部件做吸附；pushUndo=false 时并入当前这一笔拖动（拖动开始已经入过撤销栈） */
-  const runSnap = useCallback(async (slots: string[], opts: { pushUndo: boolean; reference: boolean; joint: boolean }) => {
-    const current = playerRef.current;
-    if (!current || current.playing || editModeRef.current !== 'armature' || !slots.length) return;
-    const page = await atlasRaster();
-    if (!page) return;
-    const before = opts.pushUndo ? snapshotArmature(current) : null;
-    const s = snapSettingsRef.current;
-    const ref = snapReferenceRef.current;
-    let moved = 0;
-    const notes: string[] = [];
-    const iou0 = ref && opts.reference ? referenceIoU(current, page, ref.ref, refFrame()) : null;
-    for (const name of snapOrder(current.skeleton.armature, slots)) {
-      if (opts.reference && ref) {
-        const r = snapSlot(current, page, ref.ref, refFrame(), name, { radius: s.radius, strength: s.strength, joints: s.jointSnap });
-        if (r.applied) { moved++; current.rebuildSkeleton(); } else if (r.skipped && slots.length === 1) notes.push(r.skipped);
-      }
-      if (opts.joint) {
-        const j = jointCoverSnap(current, page, name, { radius: Math.max(12, s.radius), overlap: 4 });
-        if (j.moved) { moved++; current.rebuildSkeleton(); notes.push(`${name} 关节接上`); }
-      }
-    }
-    if (!moved) { if (notes.length) flash(notes.join('；')); return; }
-    if (before) pushHistory(before);
-    current.applyPose();
-    setModelVersion((value) => value + 1);
-    refresh();
-    const iou1 = ref && opts.reference ? referenceIoU(current, page, ref.ref, refFrame()) : null;
-    flash(`吸附 ${moved} 处${iou0 !== null && iou1 !== null ? `，重合度 IoU ${iou0.toFixed(3)} → ${iou1.toFixed(3)}` : ''}${notes.length ? `（${notes.slice(0, 3).join('；')}）` : ''}`);
-  }, [atlasRaster, flash, pushHistory, refresh]);
-  const onSlotDragEnd = useCallback((slot: string) => {
-    const s = snapSettingsRef.current;
-    const useRef_ = s.refSnap && !!snapReferenceRef.current;
-    if (!useRef_ && !s.jointSnap) return;
-    setSnapBusy(true);
-    void runSnap([slot], { pushUndo: false, reference: useRef_, joint: s.jointSnap }).finally(() => setSnapBusy(false));
-  }, [runSnap]);
-  const onBoneDragEnd = useCallback((bone: string) => {
-    const current = playerRef.current;
-    if (!snapSettingsRef.current.jointSnap || !current || !current.setupPose || editModeRef.current !== 'armature') return;
-    const tip = boneTipSnap(current.skeleton.armature, bone, Math.max(6, snapSettingsRef.current.radius / 2));
-    if (!tip) return;
-    const values = effectiveTransform(current, bone, current.position);
-    if (Math.abs(values.x - tip.x) < 1e-3 && Math.abs(values.y - tip.y) < 1e-3) return;
-    if (applyPoseEdit(bone, tip)) { current.applyPose(); setModelVersion((value) => value + 1); refresh(); flash(`${bone} 已吸到父骨骼末端`); }
-  }, [applyPoseEdit, flash, refresh]);
-  const snapSelectedParts = useCallback(() => {
-    if (!assertWritable('snapSelected')) return;
-    if (!requireArmatureMode('吸附')) return;
-    const list = selectedSlots && selectedSlots.size ? [...selectedSlots] : selectedSlot ? [selectedSlot] : [];
-    if (!list.length) { flash('先选中要吸附的部件'); return; }
-    setSnapBusy(true);
-    void runSnap(list, { pushUndo: true, reference: true, joint: snapSettingsRef.current.jointSnap }).finally(() => setSnapBusy(false));
-  }, [flash, runSnap, selectedSlot, selectedSlots]);
-  const snapAllParts = useCallback(() => {
-    if (!assertWritable('snapAll')) return;
-    if (!requireArmatureMode('全部吸附')) return;
-    const current = playerRef.current;
-    if (!current) return;
-    setSnapBusy(true);
-    void runSnap(current.skeleton.armature.slot.map((x) => x.name), { pushUndo: true, reference: true, joint: false }).finally(() => setSnapBusy(false));
-  }, [runSnap]);
-  const fitContourParts = useCallback(() => {
-    if (!assertWritable('fitContour')) return;
-    if (!requireArmatureMode('轮廓贴合')) return;
-    const current = playerRef.current;
-    const ref = snapReferenceRef.current;
-    if (!current || !ref) return;
-    const picked = selectedSlots && selectedSlots.size ? [...selectedSlots] : selectedSlot ? [selectedSlot] : current.skeleton.armature.slot.map((x) => x.name);
-    setSnapBusy(true);
-    void (async () => {
-      const page = await atlasRaster();
-      if (!page) return;
-      const before = snapshotArmature(current);
-      const iou0 = referenceIoU(current, page, ref.ref, refFrame());
-      let moved = 0;
-      for (let it = 0; it < 2; it++) for (const name of picked) {
-        const r = fitMeshContour(current, page, ref.ref, refFrame(), name, { maxShift: 12, jointKeep: 22 });
-        if (r.vertices) { moved += r.vertices; current.rebuildSkeleton(); }
-      }
-      if (!moved) { flash('轮廓贴合：没有需要调整的网格边界（只处理网格部件，先建网格）'); return; }
-      pushHistory(before);
-      current.applyPose();
-      setModelVersion((value) => value + 1);
-      refresh();
-      flash(`轮廓贴合：移动 ${moved} 个顶点，IoU ${iou0.toFixed(3)} → ${referenceIoU(current, page, ref.ref, refFrame()).toFixed(3)}`);
-    })().finally(() => setSnapBusy(false));
-  }, [atlasRaster, flash, pushHistory, refresh, selectedSlot, selectedSlots]);
+  /* ---------------- 关节权重焊接 ---------------- */
   const weldAllJoints = useCallback(() => {
     if (!assertWritable('weldJoints')) return;
     if (!requireArmatureMode('焊接关节')) return;
@@ -3613,6 +3477,87 @@ export function App() {
     refresh();
     flash(`已把「${name}」加到 ${rootBone.name} 下的新插槽 ${slotName}`);
   }, [addSheetImage, flash, pushHistory, refresh]);
+
+  /** 本地图片拖入舞台：并入当前图集并按落点创建新图片插槽（序列帧元件则追加到帧尾） */
+  const dropImageFilesOnStage = useCallback(async (files: File[], world: { x: number; y: number }) => {
+    if (!assertWritable('dropImageFilesOnStage')) return;
+    const current = playerRef.current;
+    if (!current || !files.length) return;
+    const armature = current.skeleton.armature;
+    const isSheet = isSheetArmature(armature);
+    const rootBone = armature.bone[0];
+    if (!isSheet && !rootBone) { flash('这个工程没有骨骼，无法新建插槽'); return; }
+    try {
+      let atlas = current.atlas ?? null;
+      let baseRaster = (atlas && atlasUrl)
+        ? await decodeImageFileInBrowser(await (await fetch(atlasUrl)).blob())
+        : null;
+      if (!baseRaster) atlas = null;
+      let lastJson: DbTextureAtlasData | null = null;
+      let lastPage = baseRaster;
+      const createdSlots: string[] = [];
+      const addedRegions: string[] = [];
+      if (!isSheet) pushHistory();
+      const bone = !isSheet && rootBone ? current.skeleton.bones.find((entry) => entry.name === rootBone.name) : undefined;
+      const toLocal = bone ? invert(bone.world) : IDENTITY;
+      const rotation = bone ? -Math.atan2(bone.world[1], bone.world[0]) * 180 / Math.PI : 0;
+      for (let i = 0; i < files.length; i++) {
+        const incoming = await decodeImageFileInBrowser(files[i]);
+        const result = importImageIntoAtlas({ atlas, baseRaster, raster: incoming, name: files[i].name });
+        atlas = result.atlas;
+        baseRaster = result.page;
+        lastJson = result.json;
+        lastPage = result.page;
+        addedRegions.push(result.name);
+        if (!isSheet && rootBone) {
+          const slotName = addSlot(current, rootBone.name, result.name);
+          if (slotName) {
+            const [lx, ly] = apply(toLocal, world.x + i * 20, world.y + i * 20);
+            const skinSlot = armature.skin?.[0]?.slot.find((entry) => entry.name === slotName);
+            skinSlot?.display.push({
+              name: result.name, path: result.name, type: 'image',
+              transform: { x: lx, y: ly, skX: rotation, skY: rotation },
+            });
+            const slot = slotData(armature, slotName);
+            if (slot) slot.displayIndex = 0;
+            createdSlots.push(slotName);
+          }
+        }
+      }
+      if (!atlas || !lastJson || !lastPage) return;
+      current.atlases[0] = atlas;
+      setTextureData(lastJson);
+      const pngBlob = await encodePngInBrowser(lastPage);
+      const nextUrl = URL.createObjectURL(pngBlob);
+      setAtlasUrl((prev) => {
+        if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev);
+        return nextUrl;
+      });
+      setDocuments((prev) => prev.map((entry) => (
+        entry.id === activeDocId ? { ...entry, atlasUrl: nextUrl, texture: lastJson } : entry
+      )));
+      if (isSheet) {
+        for (const region of addedRegions) addSheetImage(armature.name, region);
+        flash(`已拖入 ${addedRegions.length} 张图片到序列帧「${armature.name}」`);
+        return;
+      }
+      current.rebuildSkeleton();
+      const lastSlot = createdSlots[createdSlots.length - 1] ?? null;
+      if (lastSlot) {
+        setSelectedSlot(lastSlot);
+        setSelectedSlots(new Set(createdSlots));
+        setSelectedBone(null);
+        setSelectedBones(new Set());
+      }
+      setModelVersion((value) => value + 1);
+      refresh();
+      flash(createdSlots.length === 1
+        ? `已拖入「${addedRegions[0]}」到舞台（新建插槽 ${createdSlots[0]}）`
+        : `已拖入 ${createdSlots.length} 张图片到舞台（新建插槽 ${createdSlots.join('、')}）`);
+    } catch (error) {
+      setNotice(`拖入图片失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, [activeDocId, addSheetImage, atlasUrl, flash, pushHistory, refresh]);
 
   const libraryArmatures = useMemo(
     () => (player?.doc.armatures ?? []).map((arm) => ({ name: arm.name, sheet: isSheetArmature(arm) })),
@@ -5480,6 +5425,7 @@ export function App() {
                      if (selectedSlot) setSwapTarget({ slot: selectedSlot, index });
                    }}
                    onAutoWeight={autoWeightSelection}
+                   onWeldJoints={weldAllJoints}
                    onMeshEdit={toggleMeshEditor}
                    onConvertAndEditMesh={() => { void autoOutlineSelection(meshDensity, { openEditor: true }); }}
                    onMeshReset={resetMeshSelection}
@@ -5702,24 +5648,6 @@ export function App() {
           onBeginEdit={beginStageDrag}
           onEditBone={commitDrag}
           onEditSlot={commitSlotDrag}
-          onSlotDragEnd={onSlotDragEnd}
-          onBoneDragEnd={onBoneDragEnd}
-          referenceOverlay={snapReference && snapSettings.showReference ? { url: snapReference.url, width: snapReference.width, height: snapReference.height, originX: snapSettings.originX, originY: snapSettings.originY, pxPerUnit: snapSettings.pxPerUnit || 1, opacity: snapSettings.opacity } : null}
-          snapBar={player && editMode !== 'animation' && !sheetEditing ? (
-            <SnapBar
-              settings={snapSettings}
-              onChange={patchSnapSettings}
-              referenceName={snapReference?.name ?? null}
-              onLoadReference={(file) => { void loadSnapReference(file); }}
-              onClearReference={clearSnapReference}
-              onSnapAll={snapAllParts}
-              onSnapSelected={snapSelectedParts}
-              onWeld={weldAllJoints}
-              onFitContour={fitContourParts}
-              busy={snapBusy}
-              canEdit={!isReadonly()}
-            />
-          ) : null}
           stageOverlay={eventToasts.length > 0 ? (
             <div className="event-toasts" data-event-toasts="" role="status" aria-live="polite">
               {eventToasts.map((t) => <div key={t.id} className="event-toast" data-event-toast={t.text}>{t.text}</div>)}
@@ -5750,6 +5678,7 @@ export function App() {
           onSelectBonesRect={selectBonesInRect}
           onStageContextMenu={handleStageContextMenu}
           onRegionDrop={dropRegionOnStage}
+          onImageFileDrop={(files, world) => { void dropImageFilesOnStage(files, world); }}
           sheetDrag={sheetEditing && sheetPlace === 'absolute'}
           sheetSlot={sheetFrames?.slot ?? null}
           onSheetDrag={dragSheetBy}

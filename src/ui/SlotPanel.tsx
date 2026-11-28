@@ -26,6 +26,8 @@ export interface SlotPanelProps {
   onSwapImage?: (displayIndex: number) => void;
   /** 自动权重（官方 Property.weight.autoWeight）：按到骨骼线段的距离重新分配 */
   onAutoWeight?: () => void;
+  /** 焊接关节：把关节两侧的加权网格在过渡带内统一平滑权重 */
+  onWeldJoints?: () => void;
   /** 官方 Mesh.property.edit：进入 / 退出网格编辑（底部悬浮工具栏由宿主渲染） */
   onMeshEdit?: () => void;
   /** 一键将图片转为自适应网格并立即进入网格编辑 */
@@ -80,7 +82,7 @@ export interface SlotPanelProps {
 const WEIGHT_COLORS = WEIGHT_HEX;
 
 export function SlotPanel({
-  player, slotName, onRename, onBlendMode, onDisplayIndex, onColor, onDelete, onSwapImage, onAutoWeight, onBBoxRedraw, onBBoxMode,
+  player, slotName, onRename, onBlendMode, onDisplayIndex, onColor, onDelete, onSwapImage, onAutoWeight, onWeldJoints, onBBoxRedraw, onBBoxMode,
   onMeshEdit, onConvertAndEditMesh, onMeshReset, meshEditing,
   onAddWeightBone, onRemoveWeightBone, weightBonePick, armatureMode, sheetMode, onWeightBonePick, weightVertex, weightShares, onBeginWeight, onWeightShare,
   ffdKeyed, onToggleFfdKey,
@@ -379,6 +381,20 @@ export function SlotPanel({
             >
               自动权重
             </button>
+            {onWeldJoints && (
+              <button
+                type="button"
+                className="link"
+                data-weld-joints=""
+                title={!armatureMode
+                  ? (armatureLock || '焊接关节只在骨架装配模式下可用（Ctrl+Tab 切换）')
+                  : '把关节两侧的加权网格统一为平滑过渡权重，弯曲时切口一起动、不断缝（可撤销）'}
+                disabled={!armatureMode}
+                onClick={() => onWeldJoints()}
+              >
+                焊接关节
+              </button>
+            )}
           </div>
           <div className="weight-add">
             <button

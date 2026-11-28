@@ -546,7 +546,7 @@ button {
 .prop-group > .group-head .spacer { flex: 1; }
 .prop-group > .group-head .link {
   color: var(--accent); cursor: default; background: transparent; border: 0; padding: 0;
-  font: inherit; letter-spacing: inherit;
+  font: inherit; letter-spacing: inherit; white-space: nowrap; flex-shrink: 0;
 }
 .prop-group > .group-head .link:hover { text-decoration: underline; }
 .prop-group > .group-head .link:disabled { color: var(--text-mute); text-decoration: none; }
@@ -1333,22 +1333,3 @@ button.tree-toggle:hover { opacity: 1; }
 .wl-ai-new { margin-top: 4px; width: 100%; padding: 4px 6px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--bg-sunken);
   color: var(--text-mute); font: inherit; font-size: 10px; white-space: nowrap; cursor: pointer; }
 .wl-ai-new:hover { color: var(--text); border-color: var(--accent-soft); background: var(--bg-hover); }
-
-/* 吸附工具栏（垫图吸附 / 关节吸附） */
-.snap-bar { position: absolute; left: calc(50% + var(--stage-gutter, 34px) / 2); top: 28px; transform: translateX(-50%); z-index: 41; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 8px; padding: 5px 10px; max-width: min(760px, calc(100% - 120px)); border: 1px solid var(--line-soft); border-radius: 8px; background: rgba(23, 24, 30, 0.88); backdrop-filter: blur(12px); box-shadow: 0 10px 28px rgba(0,0,0,.48); white-space: nowrap; font-size: 12px; }
-.snap-bar .snap-toggle { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg-input); color: var(--text-mute); font-weight: 500; cursor: pointer; font-size: 11px; }
-.snap-bar .snap-toggle .dot { width: 6px; height: 6px; border-radius: 50%; background: #555; }
-.snap-bar .snap-toggle.on { border-color: var(--ok); background: rgba(70, 177, 123, .12); color: var(--text-bright); }
-.snap-bar .snap-toggle.on .dot { background: var(--ok); }
-.snap-bar .snap-btn { height: 22px; padding: 0 8px; border: 1px solid #3a3a3a; border-radius: 3px; background: #262626; color: inherit; cursor: pointer; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.snap-bar .snap-btn:disabled { opacity: .45; cursor: default; }
-.snap-bar .snap-btn.ghost { background: transparent; border-color: transparent; }
-.snap-bar .snap-field { display: inline-flex; align-items: center; gap: 4px; color: var(--text-mute, #aaa); }
-.snap-bar .snap-field input[type=range] { width: 70px; }
-.snap-bar .snap-num {
-  width: 48px; background: var(--bg-input); border: 1px solid var(--line-soft); border-radius: 4px;
-  padding: 1px 5px; text-align: right; font-family: var(--mono); color: var(--text); outline: none;
-}
-.snap-bar .snap-num::-webkit-inner-spin-button,
-.snap-bar .snap-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.snap-bar .snap-sep { width: 1px; height: 18px; background: #333; }
