@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { AlphaMask } from '../../core/alphaHit';
 import { effectiveTransform } from '../../core/editing';
+import { selectInMarquee, worldRectFromScreen } from '../../core/stageMarquee';
 import { findMesh, readMesh } from '../../core/meshEdit';
 import type { Player } from '../../core/player';
 import type { RenderItem } from '../../core/runtime/skeleton';
@@ -134,7 +135,7 @@ export function useStagePointer(params: UseStagePointerParams) {
       rect, current, scaleRef.current, panRef.current, clientX, clientY,
       stateRef.current.lockedBones ?? new Set<string>(),
       hiddenBonesRef.current,
-      !!stateRef.current.disableBonePick,
+      !!stateRef.current.disableBonePick || !stateRef.current.showBones,
       joints,
     );
   }, [boneGeometry, hiddenBonesRef, hostRef, panRef, scaleRef, stateRef]);
@@ -356,17 +357,37 @@ export function useStagePointer(params: UseStagePointerParams) {
     if (dragRef.current?.mode === 'marquee') {
       const current = stateRef.current.player;
       if (current && marquee) {
-        const left = Math.min(marquee.x0, marquee.x1);
-        const right = Math.max(marquee.x0, marquee.x1);
-        const top = Math.min(marquee.y0, marquee.y1);
-        const bottom = Math.max(marquee.y0, marquee.y1);
-        const inside: string[] = [];
-        for (const bone of current.skeleton.bones) {
-          const sx = bone.world[4] * scaleRef.current + panRef.current.x;
-          const sy = bone.world[5] * scaleRef.current + panRef.current.y;
-          if (sx >= left && sx <= right && sy >= top && sy <= bottom) inside.push(bone.name);
+        const span = Math.hypot(marquee.x1 - marquee.x0, marquee.y1 - marquee.y0);
+        const additive = Boolean(event.shiftKey || event.ctrlKey || event.metaKey);
+        if (span < 4) {
+          if (!additive) {
+            if (stateRef.current.onSelectRect) {
+              stateRef.current.onSelectRect({ bones: [], slots: [], additive: false });
+            } else {
+              stateRef.current.onSelectBonesRect?.([]);
+            }
+          }
+        } else {
+          const rect = worldRectFromScreen(marquee, scaleRef.current || 1, panRef.current);
+          const result = selectInMarquee({
+            rect,
+            bones: current.skeleton.bones,
+            items: itemsRef.current,
+            showBones: stateRef.current.showBones,
+            disableBonePick: stateRef.current.disableBonePick,
+            hideImages: stateRef.current.hideImages,
+            disableSlotPick: stateRef.current.disableSlotPick,
+            hiddenBones: hiddenBonesRef.current,
+            lockedBones: stateRef.current.lockedBones,
+            hiddenSlots: stateRef.current.hiddenSlots,
+            lockedSlots: lockedSlotsRef.current,
+          });
+          if (stateRef.current.onSelectRect) {
+            stateRef.current.onSelectRect({ bones: result.bones, slots: result.slots, additive });
+          } else {
+            stateRef.current.onSelectBonesRect?.(result.bones);
+          }
         }
-        stateRef.current.onSelectBonesRect?.(inside);
       }
       setMarquee(null);
       dragRef.current = null;

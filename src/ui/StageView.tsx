@@ -35,7 +35,7 @@ export function StageView(props: StageViewProps) {
     onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle,
     onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot,
     onSelectSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget,
-    onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect,
+    onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onSelectRect,
     onStageContextMenu, sheetDrag, sheetSlot, onSheetDrag, ffdMode, onFfdModeChange,
     onFfdVertexMove, onRegionDrop, onImageFileDrop, externalHover,
   } = props;
@@ -145,14 +145,14 @@ export function StageView(props: StageViewProps) {
   const createFrom = useRef<null | { x: number; y: number }>(null);
 
   const stateSnapshot: StageStateSnapshot = {
-    player, scale, tool, selectedBone, hiddenSlots, lockedBones, hideImages, disableBonePick,
+    player, showBones, scale, tool, selectedBone, hiddenSlots, lockedBones, hideImages, disableBonePick,
     disableSlotPick, onSelectSlot, onion, onionPrev, onionNext, onionBefore, onionAfter,
     onSelectBone, onEditBone, onEditSlot, anatomyMode: !!props.anatomyMode, onBeginEdit, onStats,
     onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside,
     onMeshLineToggle, onOutlineComplete, meshEditSlot: meshEditSlot ?? null, onSelectMeshVertices,
     selectedSlot, bboxMode, weightBonePick: !!weightBonePick, onAddWeightBone, onClearWeightVertex,
     ikTargetPick: !!ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones,
-    onToggleBone, onSelectBonesRect, ffdMode, onFfdModeChange, onFfdVertexMove, guides,
+    onToggleBone, onSelectBonesRect, onSelectRect, ffdMode, onFfdModeChange, onFfdVertexMove, guides,
     onGuidesChange, showGuides, transformSpace, version, sheetDrag: !!sheetDrag,
     sheetSlot: sheetSlot ?? null, onSheetDrag, showFrameBorder: !!showFrameBorder,
   };
@@ -446,7 +446,7 @@ export function StageView(props: StageViewProps) {
       onPointerMove={pointer.onPointerMove}
       onPointerUp={pointer.onPointerUp}
       onDoubleClick={pointer.onDoubleClick}
-      onPointerCancel={() => { dragRef.current = null; meshMarqueeRef.current = null; connectTargetRef.current = null; }}
+      onPointerCancel={() => { dragRef.current = null; setMarquee(null); meshMarqueeRef.current = null; connectTargetRef.current = null; }}
       onPointerLeave={() => { dragRef.current = null; setHoverBone(null); setHoverSlot(null); hoverWeightRef.current = null; setWeightPointer(false); }}
       onDragOver={onDragOver}
       onDrop={onDrop}

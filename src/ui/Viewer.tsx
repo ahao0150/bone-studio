@@ -130,6 +130,7 @@ export interface ViewerProps {
   selectedBones?: Set<string>;
   onToggleBone?: (name: string) => void;
   onSelectBonesRect?: (names: string[]) => void;
+  onSelectRect?: (result: { bones: string[]; slots: string[]; additive?: boolean }) => void;
   /** 画布下缘的变换控件条（官方 TransformPanel 的那条细长控件） */
   transformBar?: ReactNode;
   /** 画布右上角的非阻塞浮层（播放事件提示等），pointer-events: none */
@@ -334,6 +335,7 @@ export function Viewer(props: ViewerProps) {
             selectedBones={selectedBones}
             onToggleBone={onToggleBone}
             onSelectBonesRect={onSelectBonesRect}
+            onSelectRect={props.onSelectRect}
             onStageContextMenu={onStageContextMenu}
             onRegionDrop={onRegionDrop}
             onImageFileDrop={onImageFileDrop}

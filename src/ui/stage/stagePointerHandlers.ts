@@ -331,20 +331,47 @@ export function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>,
     const host = hostRef.current;
     const rect = host?.getBoundingClientRect();
     const picked = pick(event.clientX, event.clientY);
-    if (picked && picked === stateRef.current.selectedBone) {
+    if (picked && picked === stateRef.current.selectedBone && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
       beginGizmoDrag(event.clientX, event.clientY, 'move', picked);
       return;
     }
-    if (rect && !picked) {
-      const slotUnder = pickSlot(event.clientX, event.clientY);
-      if (slotUnder && stateRef.current.onSelectSlot && !stateRef.current.disableSlotPick) {
-        dragRef.current = { mode: 'pick', lastX: event.clientX, lastY: event.clientY, moved: false };
+    if (rect) {
+      if (!picked) {
+        const slotUnder = !stateRef.current.disableSlotPick ? pickSlot(event.clientX, event.clientY) : null;
+        if (slotUnder && stateRef.current.onSelectSlot) {
+          dragRef.current = {
+            mode: 'pick',
+            lastX: event.clientX,
+            lastY: event.clientY,
+            moved: false,
+            originClientX: event.clientX,
+            originClientY: event.clientY,
+            canMarquee: true,
+          };
+          return;
+        }
+        const mx = event.clientX - rect.left;
+        const my = event.clientY - rect.top;
+        setMarquee({ x0: mx, y0: my, x1: mx, y1: my });
+        dragRef.current = {
+          mode: 'marquee',
+          lastX: event.clientX,
+          lastY: event.clientY,
+          moved: false,
+          originClientX: event.clientX,
+          originClientY: event.clientY,
+        };
         return;
       }
-      const mx = event.clientX - rect.left;
-      const my = event.clientY - rect.top;
-      setMarquee({ x0: mx, y0: my, x1: mx, y1: my });
-      dragRef.current = { mode: 'marquee', lastX: event.clientX, lastY: event.clientY, moved: false };
+      dragRef.current = {
+        mode: 'pick',
+        lastX: event.clientX,
+        lastY: event.clientY,
+        moved: false,
+        originClientX: event.clientX,
+        originClientY: event.clientY,
+        canMarquee: true,
+      };
       return;
     }
   }
@@ -411,6 +438,23 @@ export function handleStagePointerMove(event: ReactPointerEvent<HTMLDivElement>,
   const dx = event.clientX - drag.lastX;
   const dy = event.clientY - drag.lastY;
   if (Math.abs(dx) > 0 || Math.abs(dy) > 0) drag.moved = true;
+  if (drag.mode === 'pick' && drag.canMarquee) {
+    const ox = drag.originClientX ?? event.clientX;
+    const oy = drag.originClientY ?? event.clientY;
+    const rect = hostRef.current?.getBoundingClientRect();
+    if (rect && Math.hypot(event.clientX - ox, event.clientY - oy) >= 5) {
+      drag.mode = 'marquee';
+      setMarquee({
+        x0: ox - rect.left,
+        y0: oy - rect.top,
+        x1: event.clientX - rect.left,
+        y1: event.clientY - rect.top,
+      });
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
+      return;
+    }
+  }
   if (drag.mode === 'guide' && drag.guide !== undefined) {
     const rect = hostRef.current?.getBoundingClientRect();
     const list = stateRef.current.guides ?? [];

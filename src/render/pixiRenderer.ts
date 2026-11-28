@@ -111,6 +111,8 @@ export class StageRenderer {
   readonly hoverOutline = new Graphics();
   /** 最近一次 `drawHoverOutline` 真正描出的轮廓段数（headless 判据的渲染侧证据） */
   private hoverOutlinePrimitives = 0;
+  /** 最近一次 `drawBoneOverlay` 是否绘制了舞台框选矩形（headless 判据用） */
+  private hasMarquee = false;
   /** 骨架装配模式：骨片更醒目，图片保持不透明 */
   private anatomy = false;
   /** 短连线的箭头朝向：距离太短时方向会来回翻，沿用上一次稳定的角度 */
@@ -171,14 +173,21 @@ export class StageRenderer {
     edges?: Array<[number, number, number, number]>;
     points?: Array<[number, number]>;
     rect?: [number, number, number, number];
+    rects?: Array<[number, number, number, number]>;
   } = {}): void {
     this.slotOverlay.clear();
-    const { edges = [], points = [], rect } = options;
+    const { edges = [], points = [], rect, rects = [] } = options;
     const px = 1 / (Math.abs(this.slotOverlay.scale.x) || 1);
     if (rect) {
       const [x0, y0, x1, y1] = rect;
       this.slotOverlay.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
       this.slotOverlay.stroke({ width: 1.2 * px, color: 0x6b7280, alpha: 0.95 });
+    }
+    if (rects.length > 0) {
+      for (const [x0, y0, x1, y1] of rects) {
+        this.slotOverlay.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+      }
+      this.slotOverlay.stroke({ width: 1.3 * px, color: 0x67e8f9, alpha: 0.95 });
     }
     if (edges.length > 0) {
       for (const [ax, ay, bx, by] of edges) this.slotOverlay.moveTo(ax, ay).lineTo(bx, by);
@@ -286,6 +295,10 @@ export class StageRenderer {
     this.overlay.stroke();
   }
 
+  marqueeVisible(): boolean {
+    return this.hasMarquee;
+  }
+
   /**
    * Bone wireframe overlay. highlight marks the selected bone so the editor
    * can show selection even while the wireframe is hidden.
@@ -302,6 +315,7 @@ export class StageRenderer {
     marquee?: [number, number, number, number],
   ): void {
     this.overlay.clear();
+    this.hasMarquee = Boolean(marquee);
     if (this.showOriginCross) this.drawOriginCross();
     const px = 1 / (Math.abs(this.overlay.scale.x) || 1);
     if (marquee) {

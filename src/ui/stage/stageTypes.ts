@@ -81,6 +81,7 @@ export interface StageViewProps {
   selectedSlots?: Set<string>;
   onToggleBone?: (name: string) => void;
   onSelectBonesRect?: (names: string[]) => void;
+  onSelectRect?: (result: { bones: string[]; slots: string[]; additive?: boolean }) => void;
   onStageContextMenu?: (info: { x: number; y: number; bone: string | null; slot: string | null }) => void;
   onRegionDrop?: (name: string, world: { x: number; y: number }) => void;
   onImageFileDrop?: (files: File[], world: { x: number; y: number }) => void;
@@ -112,6 +113,7 @@ export interface StageDragState {
   originClientY?: number;
   originScreenX?: number;
   originScreenY?: number;
+  canMarquee?: boolean;
   startAngle?: number;
   startDistance?: number;
   startAxis?: number;
@@ -138,6 +140,7 @@ export interface StageDragState {
 
 export interface StageStateSnapshot {
   player: Player | null;
+  showBones: boolean;
   scale: number;
   tool: ToolId;
   selectedBone: string | null;
@@ -179,6 +182,7 @@ export interface StageStateSnapshot {
   selectedBones?: Set<string>;
   onToggleBone?: (name: string) => void;
   onSelectBonesRect?: (names: string[]) => void;
+  onSelectRect?: (result: { bones: string[]; slots: string[]; additive?: boolean }) => void;
   ffdMode?: boolean;
   onFfdModeChange?: (value: boolean) => void;
   onFfdVertexMove?: (slot: string, vertex: number, dx: number, dy: number) => void;

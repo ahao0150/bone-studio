@@ -16,6 +16,7 @@ import { assertWritable } from '../../core/readonlyGuard';
 import { readSlotDisplayTransform, setSlotDisplayTransform, slotParentWorld, slotPoseEditable } from '../../core/slotPose';
 import { removeSlot, renameSlot } from '../../core/slotEdit';
 import { toggleStageFilter, writeStageFilter, type StageFilter } from '../../core/stageFilter';
+import { applyMarqueeSelection } from '../../core/stageMarquee';
 import type { ToolId } from '../chrome';
 import type { ConfirmRequest } from '../ConfirmDialog';
 
@@ -147,10 +148,13 @@ export function useBoneAndIkActions({
     }
     setSelectedBone(name);
     if (tool === 'weight' && name) setWeightVertex(null);
-    else setSelectedSlot(null);
+    else {
+      setSelectedSlot(null);
+      setSelectedSlots(new Set());
+    }
   }, [
     flash, parentPick, player, pushHistory, refresh, selectedBone, setNotice,
-    setParentPick, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedTrack, setWeightVertex, tool,
+    setParentPick, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots, setSelectedTrack, setWeightVertex, tool,
   ]);
 
   const applySnapshot = useCallback((index: number) => {
@@ -343,6 +347,29 @@ export function useBoneAndIkActions({
     setSelectedSlot(null);
     flash(names.length > 0 ? `框选 ${names.length} 根骨骼` : '已清空选择');
   }, [flash, setSelectedBone, setSelectedBones, setSelectedSlot]);
+
+  const selectInRect = useCallback((result: { bones: string[]; slots: string[]; additive?: boolean }) => {
+    const { bones, slots } = applyMarqueeSelection(
+      selectedBones,
+      selectedSlots,
+      result.bones,
+      result.slots,
+      Boolean(result.additive),
+    );
+    setSelectedBones(new Set(bones));
+    setSelectedBone(bones[0] ?? null);
+    setSelectedSlots(new Set(slots));
+    setSelectedSlot(bones.length > 0 ? null : (slots[0] ?? null));
+    if (bones.length > 0 && slots.length > 0) {
+      flash(`框选 ${bones.length} 根骨骼、${slots.length} 个插槽`);
+    } else if (bones.length > 0) {
+      flash(`框选 ${bones.length} 根骨骼`);
+    } else if (slots.length > 0) {
+      flash(`框选 ${slots.length} 个插槽`);
+    } else {
+      flash('已清空选择');
+    }
+  }, [flash, selectedBones, selectedSlots, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots]);
 
   const toggleRowVisible = useCallback((name: string) => {
     const targets = selectedBones.has(name) && selectedBones.size > 1 ? [...selectedBones] : [name];
@@ -701,6 +728,7 @@ export function useBoneAndIkActions({
     toggleBoneSelection,
     handleStageContextMenu,
     selectBonesInRect,
+    selectInRect,
     toggleRowVisible,
     toggleRowLock,
     armatureVisible,

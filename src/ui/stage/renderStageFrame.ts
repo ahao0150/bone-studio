@@ -169,20 +169,20 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
   }
   const selected = state.selectedBone;
   const index = selected ? player.skeleton.boneIndexByName.get(selected) ?? -1 : -1;
+  const marqueeWorld: [number, number, number, number] | undefined = marquee
+    ? [
+        (marquee.x0 - pan.x) / Math.max(0.0001, scale),
+        (marquee.y0 - pan.y) / Math.max(0.0001, scale),
+        (marquee.x1 - pan.x) / Math.max(0.0001, scale),
+        (marquee.y1 - pan.y) / Math.max(0.0001, scale),
+      ]
+    : undefined;
   if (showBones) {
     const selectedIdx = state.selectedBones
       ? [...state.selectedBones]
           .map((boneName) => player.skeleton.boneIndexByName.get(boneName) ?? -1)
           .filter((i2) => i2 >= 0)
       : [];
-    const marqueeWorld: [number, number, number, number] | undefined = marquee
-      ? [
-          (marquee.x0 - pan.x) / Math.max(0.0001, scale),
-          (marquee.y0 - pan.y) / Math.max(0.0001, scale),
-          (marquee.x1 - pan.x) / Math.max(0.0001, scale),
-          (marquee.y1 - pan.y) / Math.max(0.0001, scale),
-        ]
-      : undefined;
     const extBoneHover = externalHover?.kind === 'bone' ? externalHover.name : null;
     const linkName = hoverBone ?? extBoneHover ?? selected;
     const bones = player.skeleton.bones;
@@ -231,9 +231,9 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
     }
     renderer.drawBoneOverlay(segments, joints, links, selectedIdx, marqueeWorld);
   } else if (index >= 0) {
-    renderer.drawBoneOverlay([], [joints[index]]);
+    renderer.drawBoneOverlay([], [joints[index]], undefined, undefined, marqueeWorld);
   } else {
-    renderer.drawBoneOverlay([], []);
+    renderer.drawBoneOverlay([], [], undefined, undefined, marqueeWorld);
   }
 
   const bboxSlotName = state.selectedSlot;
@@ -480,10 +480,30 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
     }
     return out;
   };
-  const isEditingActiveSlot = !!activeMeshSlot && gridTool && outlineSlot === activeMeshSlot;
-  renderer.drawSlotOverlay(outlineSlot && !isEditingActiveSlot ? outlineOf(outlineSlot) : {});
+  const selectedSlotSet = new Set<string>(selectedSlots);
+  if (outlineSlot) selectedSlotSet.add(outlineSlot);
+  const drawSlotSet = new Set<string>(
+    [...selectedSlotSet].filter((slotName) => !(gridTool && activeMeshSlot && slotName === activeMeshSlot)),
+  );
+  if (drawSlotSet.size === 0) {
+    renderer.drawSlotOverlay({});
+  } else if (drawSlotSet.size === 1) {
+    const [only] = drawSlotSet;
+    renderer.drawSlotOverlay(outlineOf(only));
+  } else {
+    const mergedEdges: Array<[number, number, number, number]> = [];
+    const mergedPoints: Array<[number, number]> = [];
+    const mergedRects: Array<[number, number, number, number]> = [];
+    for (const slotName of drawSlotSet) {
+      const part = outlineOf(slotName);
+      if (part.edges) mergedEdges.push(...part.edges);
+      if (part.points && slotName === outlineSlot) mergedPoints.push(...part.points);
+      if (part.rect) mergedRects.push(part.rect);
+    }
+    renderer.drawSlotOverlay({ edges: mergedEdges, points: mergedPoints, rects: mergedRects });
+  }
   const hoverSlotName = hoverSlot ?? (externalHover?.kind === 'slot' ? externalHover.name : null);
-  renderer.drawHoverOutline(hoverSlotName && hoverSlotName !== outlineSlot ? outlineOf(hoverSlotName) : {});
+  renderer.drawHoverOutline(hoverSlotName && !selectedSlotSet.has(hoverSlotName) ? outlineOf(hoverSlotName) : {});
 
   renderer.setAnatomyMode(anatomyMode);
   renderer.render();
@@ -509,6 +529,8 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       weightPies: weightPieCountRef.current,
       anatomyMode,
       showBones: !!showBones,
+      marqueeVisible: renderer.marqueeVisible(),
+      marquee: marqueeWorld ?? null,
       hoverSlot: hoverSlot ?? (externalHover?.kind === 'slot' ? externalHover.name : null),
       externalHover: externalHover ? { ...externalHover } : null,
       hoverMesh: renderer.hoverDebug(),
