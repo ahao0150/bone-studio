@@ -166,7 +166,15 @@ export function SlotPanel({
           <Icon name="image" size={12} />
           <span>槽位</span>
           <span className="spacer" />
-          <button className="chip" title="删除槽位（Delete）" onClick={onDelete}>删除</button>
+          <button
+            type="button"
+            className="link danger"
+            data-slot-delete=""
+            title="删除槽位（Delete）"
+            onClick={onDelete}
+          >
+            删除
+          </button>
         </div>
         <div className="prop-row">
           <span className="ico"><Icon name="layers" size={12} /></span>

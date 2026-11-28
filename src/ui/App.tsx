@@ -912,8 +912,8 @@ export function App() {
           <Panel
             title="属性"
             icon="layers"
-            actions={selectedSlot
-              ? <HeadButton icon="x" title="删除槽位（Delete）" onClick={deleteSlotSelection} />
+            actions={sheetEditing || selectedTrack === 'events' || selectedSlot
+              ? undefined
               : <HeadButton icon="reset" title="重置为绑定姿态" onClick={resetBone} />}
             bodyClassName="dock-body"
             className="h-0"

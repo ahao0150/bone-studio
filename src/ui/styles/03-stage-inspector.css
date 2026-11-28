@@ -292,6 +292,9 @@
 }
 .prop-group > .group-head .link:hover { color: var(--text-bright); text-decoration: underline; }
 .prop-group > .group-head .link:disabled { color: var(--text-mute); text-decoration: none; cursor: default; }
+.prop-group > .group-head .link.danger { color: var(--rec); }
+.prop-group > .group-head .link.danger:hover { color: #ff8a91; text-decoration: underline; }
+.prop-group > .group-head .link.danger:disabled { color: var(--text-mute); text-decoration: none; }
 .bone-frame-pill {
   padding: 1px 6px; border-radius: 999px; background: var(--bg-sunken);
   border: 1px solid var(--line); color: var(--text-dim); font-family: var(--mono); font-size: 10px; font-weight: 500;
