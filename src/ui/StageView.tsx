@@ -8,7 +8,7 @@ import { effectiveTransform, sampleTransform, type BoneTransformValues } from '.
 import { poseFromGizmo, readSlotDisplayTransform, slotCenterLocal, slotParentWorld, slotPoseEditable, slotVisualCenter } from '../core/slotPose';
 import { vertexWeightPies } from '../core/weightPie';
 import { IDENTITY, invert, type Mat2D } from '../core/runtime/math';
-import { findMesh, isBakedMesh, meshEdges, outlineEdges, readMesh, readUserEdges } from '../core/meshEdit';
+import { classifyMeshEdges, findMesh, isBakedMesh, meshEdges, outlineEdges, readMesh, readUserEdges } from '../core/meshEdit';
 import { pickOutlineEdge, pickOutlineVertex } from '../core/slotOutlinePick';
 import { boundingBoxOf, boundingBoxPoints } from '../core/bboxEdit';
 import type { ToolId } from './chrome';
@@ -121,6 +121,8 @@ export interface StageViewProps {
   onMeshVertexRemove?: (slot: string, vertex: number) => void;
   /** M4 mesh edit: insert a vertex on the triangle edge (a,b) at parameter t */
   onMeshEdgeAdd?: (slot: string, a: number, b: number, t: number) => void;
+  /** M4 mesh edit: insert a vertex inside a triangle at slot-local (x, y) */
+  onMeshVertexInsertInside?: (slot: string, x: number, y: number) => void;
   /** M4：勾选后拖动网格顶点写的是 FFD 关键帧（官方 Mesh.property.ffd） */
   ffdMode?: boolean;
   onFfdModeChange?: (value: boolean) => void;
@@ -130,6 +132,11 @@ export interface StageViewProps {
   onMeshLineToggle?: (slot: string, a: number, b: number) => void;
   /** 官方 TOOL_OUTLINE(3)：用户依次点出的轮廓点（armature 空间），点回起点闭合后回调 */
   onOutlineComplete?: (points: Array<{ x: number; y: number }>) => void;
+  /** 当前网格编辑锁定的插槽 */
+  meshEditSlot?: string | null;
+  /** 当前网格编辑多选顶点 */
+  selectedMeshVertices?: Set<number>;
+  onSelectMeshVertices?: (next: Set<number>) => void;
   /** 当前选中的槽位（边界框显示 / 拾取要用） */
   selectedSlot?: string | null;
   /** 官方 BoundingBoxPanel.btn.create / btn.delete 的舞台拾取模式 */
@@ -216,7 +223,7 @@ export function StageView(props: StageViewProps) {
     player, atlasUrl, showBones, onion, onionPrev, onionNext, onionBefore = 1, onionAfter = 1, background, hiddenSlots, lockedBones, hideImages, disableBonePick, disableSlotPick, boneColor, imageSmooth, showFrameBorder,
     guides, onGuidesChange, showGuides, transformSpace, selectedBone, onSelectBone,
     scale, onScaleChange, fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onFocusArea, onStats,
-    onPaintWeight, weightVertex, onClearWeightVertex, onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshLineToggle, onOutlineComplete, selectedSlot, onSelectSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, sheetDrag, sheetSlot, onSheetDrag,
+    onPaintWeight, weightVertex, onClearWeightVertex, onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, onSelectSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, sheetDrag, sheetSlot, onSheetDrag,
     ffdMode, onFfdModeChange, onFfdVertexMove, onRegionDrop, externalHover,
   } = props;
   const hostRef = useRef<HTMLDivElement>(null);
@@ -239,7 +246,7 @@ export function StageView(props: StageViewProps) {
     setView((prev) => (prev.scale === next.scale && prev.panX === next.panX && prev.panY === next.panY && prev.w === next.w && prev.h === next.h ? prev : next));
   }, []);
   const dragRef = useRef<null | {
-    mode: 'pan' | 'bone' | 'slot' | 'pick' | 'ikTarget' | 'outlinePick' | 'create' | 'meshVertex' | 'outlineVertex' | 'guide' | 'marquee' | 'sheet';
+    mode: 'pan' | 'bone' | 'slot' | 'pick' | 'ikTarget' | 'outlinePick' | 'create' | 'meshVertex' | 'meshConnect' | 'meshMarquee' | 'outlineVertex' | 'guide' | 'marquee' | 'sheet';
     /** 正在拖动的辅助线下标（mode === 'guide'） */
     guide?: number;
     /** 新拉的辅助线还没进 state 时先记住轴 */
@@ -269,11 +276,15 @@ export function StageView(props: StageViewProps) {
     moved: boolean;
     /** armature-space start point of the bone being drawn */
     from?: { x: number; y: number };
+    /** Ctrl+拖连线起点 */
+    connectFrom?: { slot: string; vertex: number };
+    /** 网格顶点框选起点（armature 世界坐标） */
+    marqueeOrigin?: { x: number; y: number };
     /** mesh drag: local start position plus the inverted world-per-local 2x2 map */
     mesh?: {
       slot: string; vertex: number; startX: number; startY: number;
       originX: number; originY: number; inv: [number, number, number, number] | null;
-      /** 轮廓线条：一次拖动整条边的所有端点（每端各自的局部起点与逆矩阵） */
+      /** 轮廓线条或网格多选：一次拖动多个顶点（每端各自的局部起点与逆矩阵） */
       group?: Array<{ vertex: number; originX: number; originY: number; inv: [number, number, number, number] | null }>;
     };
   }>(null);
@@ -388,14 +399,27 @@ export function StageView(props: StageViewProps) {
   })();
   const handleGizmo = gizmo ?? slotGizmo;
   /** edge under the cursor while the "添加网格点" tool is active (for the highlight) */
-  const hoverEdgeRef = useRef<{ slot: string; index: number } | null>(null);
+  const hoverEdgeRef = useRef<{ slot: string; index: number; a: number; b: number; t: number; wx: number; wy: number } | null>(null);
+  /** 网格编辑悬停顶点 */
+  const hoverMeshVertexRef = useRef<{ slot: string; vertex: number } | null>(null);
+  /** Ctrl+拖连线时吸附到的目标顶点 */
+  const connectTargetRef = useRef<{ slot: string; vertex: number } | null>(null);
+  /** 网格顶点框选实时世界矩形 */
+  const meshMarqueeRef = useRef<[number, number, number, number] | null>(null);
+  /** 光标实时 armature 坐标（用于连线/轮廓橡皮筋预览） */
+  const cursorWorldRef = useRef<{ x: number; y: number } | null>(null);
+  const [meshPointerKind, setMeshPointerKind] = useState<'default' | 'move' | 'crosshair'>('default');
+  const meshEditSlotRef = useRef<string | null>(meshEditSlot ?? null);
+  meshEditSlotRef.current = meshEditSlot ?? null;
+  const selectedMeshVerticesRef = useRef<Set<number>>(new Set());
+  selectedMeshVerticesRef.current = selectedMeshVertices ?? new Set<number>();
   /** live rubber band for the bone tool */
   const createPreview = useRef<null | { x: number; y: number }>(null);
   const createFrom = useRef<null | { x: number; y: number }>(null);
 
-  const stateRef = useRef({ player, scale, tool, selectedBone, hiddenSlots, lockedBones, hideImages, disableBonePick, disableSlotPick, onSelectSlot, onion, onionPrev, onionNext, onionBefore, onionAfter, onSelectBone, onEditBone, onEditSlot, anatomyMode: !!props.anatomyMode, onBeginEdit, onStats, onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshLineToggle, onOutlineComplete, selectedSlot, bboxMode, weightBonePick: !!weightBonePick, onAddWeightBone, onClearWeightVertex, ikTargetPick: !!ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, ffdMode, onFfdModeChange, onFfdVertexMove,
+  const stateRef = useRef({ player, scale, tool, selectedBone, hiddenSlots, lockedBones, hideImages, disableBonePick, disableSlotPick, onSelectSlot, onion, onionPrev, onionNext, onionBefore, onionAfter, onSelectBone, onEditBone, onEditSlot, anatomyMode: !!props.anatomyMode, onBeginEdit, onStats, onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot: meshEditSlot ?? null, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick: !!weightBonePick, onAddWeightBone, onClearWeightVertex, ikTargetPick: !!ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, ffdMode, onFfdModeChange, onFfdVertexMove,
     guides, onGuidesChange, showGuides, transformSpace, version, sheetDrag: !!sheetDrag, sheetSlot: sheetSlot ?? null, onSheetDrag, showFrameBorder: !!showFrameBorder });
-  stateRef.current = { player, scale, tool, selectedBone, hiddenSlots, lockedBones, hideImages, disableBonePick, disableSlotPick, onSelectSlot, onion, onionPrev, onionNext, onionBefore, onionAfter, onSelectBone, onEditBone, onEditSlot, anatomyMode: !!props.anatomyMode, onBeginEdit, onStats, onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshLineToggle, onOutlineComplete, selectedSlot, bboxMode, weightBonePick: !!weightBonePick, onAddWeightBone, onClearWeightVertex, ikTargetPick: !!ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, ffdMode, onFfdModeChange, onFfdVertexMove, guides, onGuidesChange, showGuides, transformSpace, version, sheetDrag: !!sheetDrag, sheetSlot: sheetSlot ?? null, onSheetDrag, showFrameBorder: !!showFrameBorder };
+  stateRef.current = { player, scale, tool, selectedBone, hiddenSlots, lockedBones, hideImages, disableBonePick, disableSlotPick, onSelectSlot, onion, onionPrev, onionNext, onionBefore, onionAfter, onSelectBone, onEditBone, onEditSlot, anatomyMode: !!props.anatomyMode, onBeginEdit, onStats, onCreateBone, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot: meshEditSlot ?? null, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick: !!weightBonePick, onAddWeightBone, onClearWeightVertex, ikTargetPick: !!ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, ffdMode, onFfdModeChange, onFfdVertexMove, guides, onGuidesChange, showGuides, transformSpace, version, sheetDrag: !!sheetDrag, sheetSlot: sheetSlot ?? null, onSheetDrag, showFrameBorder: !!showFrameBorder };
   scaleRef.current = scale;
   // 宿主状态是真相源：属性面板清空选中顶点后，舞台的饼图选中环要跟着消失（反之亦然）。
   useEffect(() => { weightVertexRef.current = weightVertex ?? null; }, [weightVertex]);
@@ -514,8 +538,8 @@ export function StageView(props: StageViewProps) {
     return { joints, segments };
   }, []);
 
-  /** Nearest mesh vertex in screen space (weight painting). `reach` is the hit radius in CSS pixels. */
-  const pickWeight = useCallback((clientX: number, clientY: number, reach = 14): { slot: string; vertex: number } | null => {
+  /** Nearest mesh vertex in screen space (weight painting & mesh edit). `reach` is the hit radius in CSS pixels. */
+  const pickWeight = useCallback((clientX: number, clientY: number, reach = 14, onlySlot?: string | null): { slot: string; vertex: number } | null => {
     const host = hostRef.current;
     if (!host) return null;
     const rect = host.getBoundingClientRect();
@@ -527,6 +551,7 @@ export function StageView(props: StageViewProps) {
     let bestDistance = reach;
     for (const item of itemsRef.current) {
       if (item.kind !== 'mesh') continue;
+      if (onlySlot && item.slot !== onlySlot) continue;
       for (let v = 0; v * 2 + 1 < item.positions.length; v++) {
         const distance = Math.hypot(
           item.positions[v * 2] * s + pan.x - px,
@@ -541,9 +566,9 @@ export function StageView(props: StageViewProps) {
     return best;
   }, []);
 
-  /** Nearest mesh edge in screen space (the "添加网格点" tool). */
-  const pickMeshEdge = useCallback((clientX: number, clientY: number):
-    { slot: string; index: number; a: number; b: number; t: number } | null => {
+  /** Nearest mesh edge in screen space (the "添加网格点" tool / Alt+hover). */
+  const pickMeshEdge = useCallback((clientX: number, clientY: number, onlySlot?: string | null):
+    { slot: string; index: number; a: number; b: number; t: number; wx: number; wy: number } | null => {
     const host = hostRef.current;
     const current = stateRef.current.player;
     if (!host || !current) return null;
@@ -552,19 +577,22 @@ export function StageView(props: StageViewProps) {
     const py = clientY - rect.top;
     const s = scaleRef.current;
     const pan = panRef.current;
-    let best: { slot: string; index: number; a: number; b: number; t: number } | null = null;
+    let best: { slot: string; index: number; a: number; b: number; t: number; wx: number; wy: number } | null = null;
     let bestDistance = 9;
     for (const item of itemsRef.current) {
       if (item.kind !== 'mesh') continue;
+      if (onlySlot && item.slot !== onlySlot) continue;
       const mesh = findMesh(current.skeleton.armature, item.slot);
       // dbbin 形态也能加点（几何层会同步烘焙点），所以这里不再排除它
       if (!mesh) continue;
       const pairs = meshEdges(mesh);
       for (let i = 0; i < pairs.length; i++) {
-        const ax = item.positions[pairs[i][0] * 2] * s + pan.x - px;
-        const ay = item.positions[pairs[i][0] * 2 + 1] * s + pan.y - py;
-        const bx = item.positions[pairs[i][1] * 2] * s + pan.x - px;
-        const by = item.positions[pairs[i][1] * 2 + 1] * s + pan.y - py;
+        const a = pairs[i][0];
+        const b = pairs[i][1];
+        const ax = item.positions[a * 2] * s + pan.x - px;
+        const ay = item.positions[a * 2 + 1] * s + pan.y - py;
+        const bx = item.positions[b * 2] * s + pan.x - px;
+        const by = item.positions[b * 2 + 1] * s + pan.y - py;
         const vx = bx - ax;
         const vy = by - ay;
         const len2 = vx * vx + vy * vy;
@@ -573,15 +601,64 @@ export function StageView(props: StageViewProps) {
         const distance = Math.hypot(ax + vx * t, ay + vy * t);
         if (distance < bestDistance) {
           bestDistance = distance;
-          best = { slot: item.slot, index: i, a: pairs[i][0], b: pairs[i][1], t };
+          const wx = item.positions[a * 2] + (item.positions[b * 2] - item.positions[a * 2]) * t;
+          const wy = item.positions[a * 2 + 1] + (item.positions[b * 2 + 1] - item.positions[a * 2 + 1]) * t;
+          best = { slot: item.slot, index: i, a, b, t, wx, wy };
         }
       }
     }
     return best;
   }, []);
 
+  /** 将屏幕点投影到命中的网格三角形内，并用重心坐标精确反算出 slot 局部坐标。 */
+  const pickMeshLocalInside = useCallback((clientX: number, clientY: number, onlySlot?: string | null):
+    { slot: string; lx: number; ly: number } | null => {
+    const host = hostRef.current;
+    const current = stateRef.current.player;
+    if (!host || !current) return null;
+    const rect = host.getBoundingClientRect();
+    const s = scaleRef.current || 1;
+    const wx = (clientX - rect.left - panRef.current.x) / s;
+    const wy = (clientY - rect.top - panRef.current.y) / s;
+    for (let idx = itemsRef.current.length - 1; idx >= 0; idx--) {
+      const item = itemsRef.current[idx];
+      if (item.kind !== 'mesh') continue;
+      if (onlySlot && item.slot !== onlySlot) continue;
+      const mesh = findMesh(current.skeleton.armature, item.slot);
+      if (!mesh) continue;
+      const { vertices } = readMesh(mesh);
+      const tris = item.triangles;
+      const pos = item.positions;
+      for (let i = 0; i + 2 < tris.length; i += 3) {
+        const i0 = tris[i];
+        const i1 = tris[i + 1];
+        const i2 = tris[i + 2];
+        const x0 = pos[i0 * 2], y0 = pos[i0 * 2 + 1];
+        const x1 = pos[i1 * 2], y1 = pos[i1 * 2 + 1];
+        const x2 = pos[i2 * 2], y2 = pos[i2 * 2 + 1];
+        const denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+        if (Math.abs(denom) < 1e-6) continue;
+        const w0 = ((y1 - y2) * (wx - x2) + (x2 - x1) * (wy - y2)) / denom;
+        const w1 = ((y2 - y0) * (wx - x2) + (x0 - x2) * (wy - y2)) / denom;
+        const w2 = 1 - w0 - w1;
+        if (w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4) {
+          const v0 = vertices[i0];
+          const v1 = vertices[i1];
+          const v2 = vertices[i2];
+          if (!v0 || !v1 || !v2) continue;
+          return {
+            slot: item.slot,
+            lx: v0[0] * w0 + v1[0] * w1 + v2[0] * w2,
+            ly: v0[1] * w0 + v1[1] * w1 + v2[1] * w2,
+          };
+        }
+      }
+    }
+    return null;
+  }, []);
+
   /** Nearest hand-drawn edge in screen space ("手动绘制边线" tool). */
-  const pickUserEdge = useCallback((clientX: number, clientY: number):
+  const pickUserEdge = useCallback((clientX: number, clientY: number, onlySlot?: string | null):
     { slot: string; index: number; a: number; b: number } | null => {
     const host = hostRef.current;
     const current = stateRef.current.player;
@@ -595,6 +672,7 @@ export function StageView(props: StageViewProps) {
     let bestDistance = 8;
     for (const item of itemsRef.current) {
       if (item.kind !== 'mesh') continue;
+      if (onlySlot && item.slot !== onlySlot) continue;
       const mesh = findMesh(current.skeleton.armature, item.slot);
       if (!mesh || isBakedMesh(mesh)) continue;
       const pairs = readUserEdges(mesh);
@@ -1005,10 +1083,11 @@ export function StageView(props: StageViewProps) {
       return;
     }
     if (current && toolNow === 'meshOutline' && event.button === 0) {
-      // 官方 TOOL_OUTLINE(3)：依次点轮廓点，点回起点（8px 内）闭合 → 重建网格
+      // 官方 TOOL_OUTLINE(3)：依次点轮廓点，点回起点（10 屏幕像素内）闭合 → 重建网格
       const at = toArmature(event.clientX, event.clientY);
       const points = outlinePointsRef.current;
-      if (points.length >= 3 && Math.hypot(at.x - points[0].x, at.y - points[0].y) < 8) {
+      const closeThreshold = 10 / Math.max(0.05, scaleRef.current);
+      if (points.length >= 3 && Math.hypot(at.x - points[0].x, at.y - points[0].y) <= closeThreshold) {
         stateRef.current.onOutlineComplete?.(points);
         outlinePointsRef.current = [];
       } else {
@@ -1018,13 +1097,14 @@ export function StageView(props: StageViewProps) {
     }
     if (current && toolNow === 'meshEdge' && event.button === 0) {
       // 官方 TOOL_ADD_EDGE(9)：点已有的线 = 删除；否则点两个顶点 = 画线
-      const drawn = pickUserEdge(event.clientX, event.clientY);
+      const onlySlot = meshEditSlotRef.current;
+      const drawn = pickUserEdge(event.clientX, event.clientY, onlySlot);
       if (drawn) {
         stateRef.current.onMeshLineToggle?.(drawn.slot, drawn.a, drawn.b);
         pendingVertexRef.current = null;
         return;
       }
-      const hit = pickWeight(event.clientX, event.clientY);
+      const hit = pickWeight(event.clientX, event.clientY, 14, onlySlot);
       const wasPending = pendingVertexRef.current;
       if (!hit) {
         pendingVertexRef.current = null;
@@ -1037,22 +1117,77 @@ export function StageView(props: StageViewProps) {
       return;
     }
     if (current && toolNow === 'meshAdd' && event.button === 0) {
-      const edge = pickMeshEdge(event.clientX, event.clientY);
+      const onlySlot = meshEditSlotRef.current;
+      const edge = pickMeshEdge(event.clientX, event.clientY, onlySlot);
       if (edge) {
         stateRef.current.onMeshEdgeAdd?.(edge.slot, edge.a, edge.b, edge.t);
         return;
       }
+      const inside = pickMeshLocalInside(event.clientX, event.clientY, onlySlot);
+      if (inside) {
+        stateRef.current.onMeshVertexInsertInside?.(inside.slot, inside.lx, inside.ly);
+        return;
+      }
     }
     if (current && (toolNow === 'mesh' || toolNow === 'meshDelete') && event.button === 0) {
-      const hit = pickWeight(event.clientX, event.clientY);
+      const onlySlot = meshEditSlotRef.current;
+      if (toolNow === 'mesh' && event.altKey) {
+        const edge = pickMeshEdge(event.clientX, event.clientY, onlySlot);
+        if (edge) {
+          stateRef.current.onMeshEdgeAdd?.(edge.slot, edge.a, edge.b, edge.t);
+          return;
+        }
+        const inside = pickMeshLocalInside(event.clientX, event.clientY, onlySlot);
+        if (inside) {
+          stateRef.current.onMeshVertexInsertInside?.(inside.slot, inside.lx, inside.ly);
+          return;
+        }
+      }
+      const hit = pickWeight(event.clientX, event.clientY, 14, onlySlot);
       if (hit && toolNow === 'meshDelete') {
         stateRef.current.onMeshVertexRemove?.(hit.slot, hit.vertex);
         return;
       }
+      if (hit && toolNow === 'mesh' && (event.ctrlKey || event.metaKey)) {
+        cursorWorldRef.current = toArmature(event.clientX, event.clientY);
+        connectTargetRef.current = null;
+        dragRef.current = {
+          mode: 'meshConnect', lastX: event.clientX, lastY: event.clientY, moved: false,
+          connectFrom: { slot: hit.slot, vertex: hit.vertex },
+        };
+        return;
+      }
       if (hit) {
+        if (toolNow === 'mesh' && event.shiftKey && stateRef.current.onSelectMeshVertices) {
+          const next = new Set(selectedMeshVerticesRef.current);
+          if (next.has(hit.vertex)) next.delete(hit.vertex);
+          else next.add(hit.vertex);
+          stateRef.current.onSelectMeshVertices(next);
+          return;
+        }
         const mesh = findMesh(current.skeleton.armature, hit.slot);
-        const local = mesh ? readMesh(mesh).vertices[hit.vertex] : null;
+        const allLocal = mesh ? readMesh(mesh).vertices : [];
+        const local = allLocal[hit.vertex];
         if (local) {
+          const prevSel = selectedMeshVerticesRef.current;
+          const activeList = (toolNow === 'mesh' && prevSel.has(hit.vertex) && prevSel.size > 1)
+            ? [...prevSel]
+            : [hit.vertex];
+          if (toolNow === 'mesh' && stateRef.current.onSelectMeshVertices && !(prevSel.has(hit.vertex) && prevSel.size > 1)) {
+            stateRef.current.onSelectMeshVertices(new Set([hit.vertex]));
+          }
+          const group = activeList
+            .map((vertexIndex) => {
+              const vLocal = allLocal[vertexIndex];
+              const jac = vLocal ? current.skeleton.meshVertexJacobian(hit.slot, vertexIndex) : null;
+              return vLocal ? {
+                vertex: vertexIndex,
+                originX: vLocal[0],
+                originY: vLocal[1],
+                inv: jac ? invertLinear(jac) : null,
+              } : null;
+            })
+            .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
           const jacobian = current.skeleton.meshVertexJacobian(hit.slot, hit.vertex);
           stateRef.current.onBeginEdit?.();
           dragRef.current = {
@@ -1062,6 +1197,7 @@ export function StageView(props: StageViewProps) {
               startX: event.clientX, startY: event.clientY,
               originX: local[0], originY: local[1],
               inv: jacobian ? invertLinear(jacobian) : null,
+              group: group.length > 1 ? group : undefined,
             },
           };
           // a null map means the geometry is baked (dbbin): echo the position back so the
@@ -1069,6 +1205,15 @@ export function StageView(props: StageViewProps) {
           if (!jacobian) stateRef.current.onMeshVertexMove?.(hit.slot, hit.vertex, local[0], local[1]);
           return;
         }
+      }
+      if (toolNow === 'mesh') {
+        const origin = toArmature(event.clientX, event.clientY);
+        meshMarqueeRef.current = [origin.x, origin.y, origin.x, origin.y];
+        dragRef.current = {
+          mode: 'meshMarquee', lastX: event.clientX, lastY: event.clientY, moved: false,
+          marqueeOrigin: origin,
+        };
+        return;
       }
     }
     const name = stateRef.current.selectedBone;
@@ -1152,11 +1297,28 @@ export function StageView(props: StageViewProps) {
     const drag = dragRef.current;
     if (!drag) {
       const now = stateRef.current.tool;
+      const onlySlot = meshEditSlotRef.current;
+      cursorWorldRef.current = toArmature(event.clientX, event.clientY);
       // 悬停在哪根骨片上（只有它才会画出与父级的连线 + 箭头）
       const hoveredBone = pick(event.clientX, event.clientY);
       setHoverBone(hoveredBone);
-      hoverEdgeRef.current = now === 'meshAdd' ? pickMeshEdge(event.clientX, event.clientY) : null;
-      hoverUserEdgeRef.current = now === 'meshEdge' ? pickUserEdge(event.clientX, event.clientY) : null;
+      hoverEdgeRef.current = (now === 'meshAdd' || (now === 'mesh' && event.altKey))
+        ? pickMeshEdge(event.clientX, event.clientY, onlySlot)
+        : null;
+      hoverUserEdgeRef.current = now === 'meshEdge' ? pickUserEdge(event.clientX, event.clientY, onlySlot) : null;
+      if (now === 'mesh' || now === 'meshDelete' || now === 'meshEdge' || now === 'meshAdd') {
+        hoverMeshVertexRef.current = pickWeight(event.clientX, event.clientY, 12, onlySlot);
+        const nextKind: 'default' | 'move' | 'crosshair' =
+          (now === 'mesh' && (event.ctrlKey || event.metaKey || event.altKey)) || now === 'meshEdge' || now === 'meshAdd'
+            ? 'crosshair'
+            : hoverMeshVertexRef.current
+              ? (now === 'meshDelete' ? 'crosshair' : 'move')
+              : 'default';
+        setMeshPointerKind((prev) => (prev === nextKind ? prev : nextKind));
+      } else {
+        hoverMeshVertexRef.current = null;
+        setMeshPointerKind((prev) => (prev === 'default' ? prev : 'default'));
+      }
       if (now === 'weight') {
         const hit = pickWeight(event.clientX, event.clientY, WEIGHT_PIE_HIT);
         const slot = stateRef.current.selectedSlot;
@@ -1410,23 +1572,49 @@ export function StageView(props: StageViewProps) {
       drag.moved = true;
       return;
     }
+    if (drag.mode === 'meshConnect' && drag.connectFrom) {
+      cursorWorldRef.current = toArmature(event.clientX, event.clientY);
+      const hit = pickWeight(event.clientX, event.clientY, 14, drag.connectFrom.slot);
+      connectTargetRef.current = hit && hit.vertex !== drag.connectFrom.vertex ? hit : null;
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
+      drag.moved = true;
+      return;
+    }
+    if (drag.mode === 'meshMarquee' && drag.marqueeOrigin) {
+      const pt = toArmature(event.clientX, event.clientY);
+      meshMarqueeRef.current = [drag.marqueeOrigin.x, drag.marqueeOrigin.y, pt.x, pt.y];
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
+      return;
+    }
     const info = drag.mesh;
-    if (drag.mode === 'meshVertex' && info?.inv) {
+    if (drag.mode === 'meshVertex' && info) {
       const stageScale = scaleRef.current || 1;
-      const [ia, ib, ic, id] = info.inv;
+      const targets = info.group && info.group.length > 0
+        ? info.group
+        : [{ vertex: info.vertex, originX: info.originX, originY: info.originY, inv: info.inv }];
       if (stateRef.current.ffdMode) {
         // FFD 写的是「相对基础网格的偏移」，所以按本次移动的增量累加，而不是绝对坐标
-        const dx = (event.clientX - drag.lastX) / stageScale;
-        const dy = (event.clientY - drag.lastY) / stageScale;
-        stateRef.current.onFfdVertexMove?.(info.slot, info.vertex, ia * dx + ic * dy, ib * dx + id * dy);
+        const wdx = (event.clientX - drag.lastX) / stageScale;
+        const wdy = (event.clientY - drag.lastY) / stageScale;
+        for (const entry of targets) {
+          if (!entry.inv) continue;
+          const [ia, ib, ic, id] = entry.inv;
+          stateRef.current.onFfdVertexMove?.(info.slot, entry.vertex, ia * wdx + ic * wdy, ib * wdx + id * wdy);
+        }
       } else {
         const wx = (event.clientX - info.startX) / stageScale;
         const wy = (event.clientY - info.startY) / stageScale;
-        stateRef.current.onMeshVertexMove?.(
-          info.slot, info.vertex,
-          info.originX + ia * wx + ic * wy,
-          info.originY + ib * wx + id * wy,
-        );
+        for (const entry of targets) {
+          if (!entry.inv) continue;
+          const [ia, ib, ic, id] = entry.inv;
+          stateRef.current.onMeshVertexMove?.(
+            info.slot, entry.vertex,
+            entry.originX + ia * wx + ic * wy,
+            entry.originY + ib * wx + id * wy,
+          );
+        }
       }
       drag.lastX = event.clientX;
       drag.lastY = event.clientY;
@@ -1435,6 +1623,43 @@ export function StageView(props: StageViewProps) {
   };
 
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.mode === 'meshConnect') {
+      const drag = dragRef.current;
+      dragRef.current = null;
+      const from = drag.connectFrom;
+      const to = connectTargetRef.current ?? (from ? pickWeight(event.clientX, event.clientY, 14, from.slot) : null);
+      connectTargetRef.current = null;
+      if (from && to && to.slot === from.slot && to.vertex !== from.vertex) {
+        stateRef.current.onMeshLineToggle?.(from.slot, from.vertex, to.vertex);
+      }
+      return;
+    }
+    if (dragRef.current?.mode === 'meshMarquee') {
+      const drag = dragRef.current;
+      dragRef.current = null;
+      const rect = meshMarqueeRef.current;
+      meshMarqueeRef.current = null;
+      if (drag.moved && rect) {
+        const minX = Math.min(rect[0], rect[2]);
+        const maxX = Math.max(rect[0], rect[2]);
+        const minY = Math.min(rect[1], rect[3]);
+        const maxY = Math.max(rect[1], rect[3]);
+        const onlySlot = meshEditSlotRef.current;
+        const item = itemsRef.current.find((entry) => entry.kind === 'mesh' && (!onlySlot || entry.slot === onlySlot));
+        if (item) {
+          const next = event.shiftKey ? new Set(selectedMeshVerticesRef.current) : new Set<number>();
+          for (let v = 0; v * 2 + 1 < item.positions.length; v++) {
+            const vx = item.positions[v * 2];
+            const vy = item.positions[v * 2 + 1];
+            if (vx >= minX && vx <= maxX && vy >= minY && vy <= maxY) next.add(v);
+          }
+          stateRef.current.onSelectMeshVertices?.(next);
+        }
+      } else if (!event.shiftKey) {
+        stateRef.current.onSelectMeshVertices?.(new Set());
+      }
+      return;
+    }
     if (dragRef.current?.mode === 'marquee') {
       const current = stateRef.current.player;
       if (current && marquee) {
@@ -1735,13 +1960,23 @@ export function StageView(props: StageViewProps) {
       const weightSig = weightItem
         ? `weight|${weightSlot}|${stateRef.current.version ?? 0}|${player.position.toFixed(3)}|${scaleRef.current.toFixed(4)}|${panRef.current.x.toFixed(2)}|${panRef.current.y.toFixed(2)}|${weightVertexRef.current ?? -1}|h${hoverWeightRef.current ?? -1}|${weightItem.positions.length}`
         : '';
+      const activeMeshSlot = stateRef.current.meshEditSlot;
+      const selectedVertKey = [...selectedMeshVerticesRef.current].sort((a, b) => a - b).join(',');
+      const connectDragging = dragRef.current?.mode === 'meshConnect';
+      const marqueeRect = meshMarqueeRef.current;
+      const cursorNow = (connectDragging || stateRef.current.tool === 'meshOutline') ? cursorWorldRef.current : null;
       const gridTool = bboxWorldPts.length > 0 || stateRef.current.tool === 'mesh' || stateRef.current.tool === 'meshAdd'
         || stateRef.current.tool === 'meshDelete' || stateRef.current.tool === 'meshEdge' || stateRef.current.tool === 'meshOutline';
       const overlaySig = gridTool
-        ? `${stateRef.current.tool}|${stateRef.current.version ?? 0}|bb:${bboxWorldPts.length}|${outlinePointsRef.current.length}|${player.position.toFixed(3)}|`
+        ? `${stateRef.current.tool}|${activeMeshSlot ?? ''}|${stateRef.current.version ?? 0}|bb:${bboxWorldPts.length}|${outlinePointsRef.current.length}|${player.position.toFixed(3)}|`
           + `${scaleRef.current.toFixed(4)}|${panRef.current.x.toFixed(2)}|${panRef.current.y.toFixed(2)}|`
-          + `${hoverEdgeRef.current?.slot ?? ''}:${hoverEdgeRef.current?.index ?? -1}|`
+          + `${hoverEdgeRef.current?.slot ?? ''}:${hoverEdgeRef.current?.index ?? -1}:${hoverEdgeRef.current?.t.toFixed(3) ?? ''}|`
           + `${hoverUserEdgeRef.current?.slot ?? ''}:${hoverUserEdgeRef.current?.index ?? -1}|`
+          + `${hoverMeshVertexRef.current?.slot ?? ''}:${hoverMeshVertexRef.current?.vertex ?? -1}|`
+          + `sel:${selectedVertKey}|`
+          + `ct:${connectTargetRef.current?.vertex ?? -1}|cd:${connectDragging ? 1 : 0}|`
+          + `mq:${marqueeRect ? marqueeRect.map((n) => n.toFixed(1)).join(',') : ''}|`
+          + `cur:${cursorNow ? `${cursorNow.x.toFixed(1)},${cursorNow.y.toFixed(1)}` : ''}|`
           + `${pendingVertexRef.current?.slot ?? ''}:${pendingVertexRef.current?.vertex ?? -1}|${items.length}`
         : '';
       if (weightItem && weightSig !== overlaySigRef.current) {
@@ -1774,22 +2009,26 @@ export function StageView(props: StageViewProps) {
         });
       } else if (!weightSlot && gridTool && overlaySig !== overlaySigRef.current) {
         overlaySigRef.current = overlaySig;
-        const meshLines: Array<[number, number, number, number]> = [];
+        const px = 1 / Math.max(0.05, Math.abs(scaleRef.current));
+        const bboxLines: Array<[number, number, number, number]> = [];
         // 边界框轮廓
         for (let i = 0; i < bboxWorldPts.length; i++) {
           const j = (i + 1) % bboxWorldPts.length;
-          meshLines.push([bboxWorldPts[i][0], bboxWorldPts[i][1], bboxWorldPts[j][0], bboxWorldPts[j][1]]);
+          bboxLines.push([bboxWorldPts[i][0], bboxWorldPts[i][1], bboxWorldPts[j][0], bboxWorldPts[j][1]]);
         }
-        // 官方 TOOL_OUTLINE：把正在画的轮廓点连成折线实时预览（闭合前）
-        const outline = outlinePointsRef.current;
-        for (let i = 1; i < outline.length; i++) {
-          meshLines.push([outline[i - 1].x, outline[i - 1].y, outline[i].x, outline[i].y]);
-        }
-        if (outline.length >= 3) {
-          meshLines.push([outline[outline.length - 1].x, outline[outline.length - 1].y, outline[0].x, outline[0].y]);
-        }
+        const outlinePts = outlinePointsRef.current;
+        const outlinePreview = outlinePts.length > 0 ? {
+          points: outlinePts.map((pt) => [pt.x, pt.y] as [number, number]),
+          cursor: cursorNow ? [cursorNow.x, cursorNow.y] as [number, number] : undefined,
+          closing: outlinePts.length >= 3 && !!cursorNow
+            && Math.hypot(cursorNow.x - outlinePts[0].x, cursorNow.y - outlinePts[0].y) <= 10 * px,
+        } : undefined;
+
+        const meshOutlineLines: Array<[number, number, number, number]> = [];
+        const autoLines: Array<[number, number, number, number]> = [];
         const userLines: Array<[number, number, number, number]> = [];
         const meshJoints: Array<[number, number]> = [];
+        const meshVertices: Array<[number, number]> = [];
         for (const [x, y] of bboxWorldPts) meshJoints.push([x, y]);
         const hover = hoverEdgeRef.current;
         const hoverUser = hoverUserEdgeRef.current;
@@ -1797,22 +2036,36 @@ export function StageView(props: StageViewProps) {
         let highlight = -1;
         let highlightUser: [number, number, number, number] | undefined;
         let pendingWorld: [number, number] | undefined;
+        let edgePreviewPoint: [number, number] | undefined;
+        let connectPreview: [number, number, number, number] | undefined;
+        let hoverVertexIndex: number | undefined;
+        const selectedVertList: number[] = [];
+
+        const isMeshTool = stateRef.current.tool === 'mesh' || stateRef.current.tool === 'meshAdd'
+          || stateRef.current.tool === 'meshDelete' || stateRef.current.tool === 'meshEdge' || stateRef.current.tool === 'meshOutline';
         for (const item of items) {
           if (item.kind !== 'mesh') continue;
+          if (activeMeshSlot && isMeshTool && item.slot !== activeMeshSlot) continue;
           const mesh = findMesh(player.skeleton.armature, item.slot);
-          // dbbin 也能编辑，所以线框一样要画（只有「手绘边线」那条 userEdges 路径不适用）
           if (!mesh) continue;
-          const base = meshLines.length;
-          const pairs = meshEdges(mesh);
-          for (const [a, b] of pairs) {
-            meshLines.push([
+          const classified = classifyMeshEdges(mesh);
+          for (const [a, b] of classified.outline) {
+            if (a * 2 + 1 >= item.positions.length || b * 2 + 1 >= item.positions.length) continue;
+            meshOutlineLines.push([
               item.positions[a * 2], item.positions[a * 2 + 1],
               item.positions[b * 2], item.positions[b * 2 + 1],
             ]);
           }
-          // Only the hovered edge shows its endpoints: drawing a dot per vertex every frame
-          // costs a polygon per vertex and measurably drops the frame rate.
+          const autoBase = autoLines.length;
+          for (const [a, b] of classified.auto) {
+            if (a * 2 + 1 >= item.positions.length || b * 2 + 1 >= item.positions.length) continue;
+            autoLines.push([
+              item.positions[a * 2], item.positions[a * 2 + 1],
+              item.positions[b * 2], item.positions[b * 2 + 1],
+            ]);
+          }
           for (const [a, b] of readUserEdges(mesh)) {
+            if (a * 2 + 1 >= item.positions.length || b * 2 + 1 >= item.positions.length) continue;
             const line: [number, number, number, number] = [
               item.positions[a * 2], item.positions[a * 2 + 1],
               item.positions[b * 2], item.positions[b * 2 + 1],
@@ -1822,22 +2075,58 @@ export function StageView(props: StageViewProps) {
               highlightUser = line;
             }
           }
+          if (isMeshTool && (!activeMeshSlot || item.slot === activeMeshSlot) && meshVertices.length === 0) {
+            for (let v = 0; v * 2 + 1 < item.positions.length; v++) {
+              meshVertices.push([item.positions[v * 2], item.positions[v * 2 + 1]]);
+              if (selectedMeshVerticesRef.current.has(v)) selectedVertList.push(v);
+            }
+            if (hoverMeshVertexRef.current && hoverMeshVertexRef.current.slot === item.slot) {
+              hoverVertexIndex = hoverMeshVertexRef.current.vertex;
+            }
+            if (connectTargetRef.current && connectTargetRef.current.slot === item.slot) {
+              hoverVertexIndex = connectTargetRef.current.vertex;
+            }
+          }
           if (pending && pending.slot === item.slot && pending.vertex * 2 + 1 < item.positions.length) {
             pendingWorld = [item.positions[pending.vertex * 2], item.positions[pending.vertex * 2 + 1]];
           }
-          if (hover && hover.slot === item.slot && pairs[hover.index]) {
-            const [ha, hb] = pairs[hover.index];
-            meshJoints.push(
-              [item.positions[ha * 2], item.positions[ha * 2 + 1]],
-              [item.positions[hb * 2], item.positions[hb * 2 + 1]],
-            );
-            highlight = base + hover.index;
+          if (hover && hover.slot === item.slot) {
+            edgePreviewPoint = [hover.wx, hover.wy];
+            const lo = Math.min(hover.a, hover.b);
+            const hi = Math.max(hover.a, hover.b);
+            const autoIdx = classified.auto.findIndex(([x, y]) => Math.min(x, y) === lo && Math.max(x, y) === hi);
+            if (autoIdx >= 0) highlight = autoBase + autoIdx;
+          }
+          if (connectDragging && dragRef.current?.connectFrom?.slot === item.slot) {
+            const fv = dragRef.current.connectFrom.vertex;
+            if (fv * 2 + 1 < item.positions.length) {
+              const fx = item.positions[fv * 2];
+              const fy = item.positions[fv * 2 + 1];
+              const ct = connectTargetRef.current;
+              const tx = ct && ct.slot === item.slot && ct.vertex * 2 + 1 < item.positions.length
+                ? item.positions[ct.vertex * 2]
+                : (cursorNow?.x ?? fx);
+              const ty = ct && ct.slot === item.slot && ct.vertex * 2 + 1 < item.positions.length
+                ? item.positions[ct.vertex * 2 + 1]
+                : (cursorNow?.y ?? fy);
+              connectPreview = [fx, fy, tx, ty];
+            }
           }
         }
         renderer.drawMeshOverlay({
-          edges: meshLines,
+          px,
+          edges: bboxLines,
+          outlineEdges: meshOutlineLines,
+          autoEdges: autoLines,
           userEdges: userLines,
           joints: meshJoints,
+          vertices: meshVertices,
+          selectedVertices: selectedVertList,
+          hoverVertex: hoverVertexIndex,
+          edgePreviewPoint,
+          connectPreview,
+          outlinePreview,
+          meshMarquee: marqueeRect ?? undefined,
           highlightEdge: highlight >= 0 ? highlight : undefined,
           highlightUserEdge: highlightUser,
           pendingVertex: pendingWorld,
@@ -1849,6 +2138,8 @@ export function StageView(props: StageViewProps) {
         weightPieCountRef.current = 0;
         hoverEdgeRef.current = null;
         hoverUserEdgeRef.current = null;
+        hoverMeshVertexRef.current = null;
+        connectTargetRef.current = null;
         hoverWeightRef.current = null;
         pendingVertexRef.current = null;
         renderer.drawMeshOverlay();
@@ -1898,7 +2189,8 @@ export function StageView(props: StageViewProps) {
         }
         return out;
       };
-      renderer.drawSlotOverlay(outlineSlot ? outlineOf(outlineSlot) : {});
+      const isEditingActiveSlot = !!activeMeshSlot && gridTool && outlineSlot === activeMeshSlot;
+      renderer.drawSlotOverlay(outlineSlot && !isEditingActiveSlot ? outlineOf(outlineSlot) : {});
       // 插槽悬停轮廓（官方 ROLLOVER_SLOT）：只描线、不给顶点白点；**已选中就不画**
       //（选中轮廓已经占了同一个位置，两条叠着画没有信息量）。传空对象即移出即消失。
       // 外部注入（场景树行 hover）与舞台内鼠标悬停合并：两者都是「临时的悬停轮廓」
@@ -2038,6 +2330,8 @@ export function StageView(props: StageViewProps) {
             return out;
           })(),
           selectedSlot: stateRef.current.selectedSlot ?? null,
+          selectedMeshVertices: [...selectedMeshVerticesRef.current],
+          hoverMeshVertex: hoverMeshVertexRef.current ? { ...hoverMeshVertexRef.current } : null,
           // 拾取判据（alpha 命中）用：图集 url + 每个渲染项（按绘制顺序）的包围盒与图片四角 / UV。
           // 端到端脚本靠它算出一个「在包围盒内、但图集像素全透明」的点击点（spec §106）。
           atlasUrl: atlasUrlRef.current,
@@ -2202,7 +2496,21 @@ export function StageView(props: StageViewProps) {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={() => { dragRef.current = null; }}
+      onDoubleClick={(event) => {
+        const current = stateRef.current.player;
+        if (!current || current.playing || stateRef.current.tool !== 'mesh') return;
+        const onlySlot = meshEditSlotRef.current;
+        const edge = pickMeshEdge(event.clientX, event.clientY, onlySlot);
+        if (edge) {
+          stateRef.current.onMeshEdgeAdd?.(edge.slot, edge.a, edge.b, edge.t);
+          return;
+        }
+        const inside = pickMeshLocalInside(event.clientX, event.clientY, onlySlot);
+        if (inside) {
+          stateRef.current.onMeshVertexInsertInside?.(inside.slot, inside.lx, inside.ly);
+        }
+      }}
+      onPointerCancel={() => { dragRef.current = null; meshMarqueeRef.current = null; connectTargetRef.current = null; }}
       onPointerLeave={() => { dragRef.current = null; setHoverBone(null); setHoverSlot(null); hoverWeightRef.current = null; setWeightPointer(false); }}
       onDragOver={onRegionDrop ? (event) => {
         // 只有资源树拖来的切片才认；其余（外部文件）交给根节点处理
@@ -2237,7 +2545,7 @@ export function StageView(props: StageViewProps) {
         const slot = hit ? null : pickSlot(event.clientX, event.clientY);
         onStageContextMenu?.({ x: event.clientX, y: event.clientY, bone: hit, slot });
       }}
-      style={{ cursor: ikTargetPick ? 'crosshair' : weightBonePick ? 'crosshair' : tool === 'pan' ? 'grab' : weightPointer ? 'pointer' : 'default', background }}
+      style={{ cursor: ikTargetPick ? 'crosshair' : weightBonePick ? 'crosshair' : tool === 'pan' ? 'grab' : (tool === 'meshAdd' || tool === 'meshEdge' || tool === 'meshOutline') ? 'crosshair' : meshPointerKind !== 'default' ? meshPointerKind : weightPointer ? 'pointer' : 'default', background }}
       data-tool={tool}
     >
       {props.referenceOverlay && (

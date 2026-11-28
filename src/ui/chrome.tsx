@@ -162,20 +162,23 @@ export function MenuBar({
       ))}
       <div className="spacer" style={{ flex: 1 }} />
       {showEditMode && (
-        <div className="workbar" style={{ marginRight: 10 }}>
-          {([['armature', '骨架装配'], ['animation', '动画制作']] as const)
-            .filter(([id]) => allowArmatureMode || id !== 'armature')
-            .map(([id, name]) => (
-            <button
-              key={id}
-              className={`worklink${editMode === id ? ' active' : ''}`}
-              onClick={() => onEditMode(id)}
-              title={allowArmatureMode ? `${name}（Ctrl+Tab 切换）` : name}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="workbar">
+            {([['armature', '骨架装配'], ['animation', '动画制作']] as const)
+              .filter(([id]) => allowArmatureMode || id !== 'armature')
+              .map(([id, name]) => (
+              <button
+                key={id}
+                className={`worklink${editMode === id ? ' active' : ''}`}
+                onClick={() => onEditMode(id)}
+                title={allowArmatureMode ? `${name}（Ctrl+Tab 切换）` : name}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          <div className="spacer" style={{ flex: 1 }} />
+        </>
       )}
       {right}
     </div>

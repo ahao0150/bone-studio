@@ -42,6 +42,26 @@ export interface MeshOverlayOptions {
   highlightEdge?: number;
   highlightUserEdge?: [number, number, number, number];
   pendingVertex?: [number, number];
+  /** 屏幕 1 像素对应的世界长度（保证线宽和顶点圆点在任何缩放下恒定清晰） */
+  px?: number;
+  /** 外轮廓边（亮青实线） */
+  outlineEdges?: Array<[number, number, number, number]>;
+  /** 自动三角化内部边（浅灰半透明虚线/细线） */
+  autoEdges?: Array<[number, number, number, number]>;
+  /** 当前编辑网格的全部顶点（世界坐标），绘制为 Zipzi 风格空心/浅心圆点 */
+  vertices?: Array<[number, number]>;
+  /** 多选中的顶点下标 */
+  selectedVertices?: number[];
+  /** 鼠标悬停的顶点下标（Zipzi 翠绿高亮） */
+  hoverVertex?: number;
+  /** 加点模式 / Alt 悬停边线时的精确落点预览 */
+  edgePreviewPoint?: [number, number];
+  /** Ctrl+拖连线预览线段 */
+  connectPreview?: [number, number, number, number];
+  /** 手动绘制轮廓（TOOL_OUTLINE）的实时折线与起点吸附预览 */
+  outlinePreview?: { points: Array<[number, number]>; cursor?: [number, number]; closing?: boolean };
+  /** 网格顶点框选矩形 [x0, y0, x1, y1]（世界坐标） */
+  meshMarquee?: [number, number, number, number];
   /** 权重工具：顶点饼图（世界坐标）。扇区 weight 相加后按比例铺满一圈。 */
   pies?: Array<{ x: number; y: number; slices: Array<{ color: number; weight: number }> }>;
   /** 屏幕 1 像素对应的世界长度，饼图半径按它保持屏幕大小 */
@@ -434,43 +454,152 @@ export class StageRenderer {
   }
 
   /**
-   * Mesh wireframe for the grid tools. Triangle edges are drawn thin/green, user-drawn edges
-   * (\`Mesh.tool.outline\`) thicker/orange, the hovered edge highlighted, and the first vertex of a
-   * pending line marked. World space, same convention as the bone overlay.
+   * Mesh wireframe for the grid tools (Zipzi-inspired clarity & scale-invariant strokes).
    */
   drawMeshOverlay(options: MeshOverlayOptions = {}): void {
     const edges = options.edges ?? [];
+    const outlineEdges = options.outlineEdges ?? [];
+    const autoEdges = options.autoEdges ?? [];
     const userEdges = options.userEdges ?? [];
     const joints = options.joints ?? [];
+    const vertices = options.vertices ?? [];
+    const selectedSet = new Set(options.selectedVertices ?? []);
     const pies = options.pies ?? [];
+    const outlinePreview = options.outlinePreview;
+    const hasContent = edges.length > 0 || outlineEdges.length > 0 || autoEdges.length > 0
+      || userEdges.length > 0 || joints.length > 0 || vertices.length > 0
+      || !!options.pendingVertex || !!options.edgePreviewPoint || !!options.connectPreview
+      || !!outlinePreview?.points.length || !!options.meshMarquee || pies.length > 0;
     this.meshOverlay.clear();
-    if (edges.length === 0 && userEdges.length === 0 && joints.length === 0 && !options.pendingVertex && pies.length === 0) return;
+    if (!hasContent) return;
+
+    const px = options.px ?? (1 / (Math.abs(this.meshOverlay.scale.x) || 1));
+
+    const strokeDashed = (segs: Array<[number, number, number, number]>, dashPx: number, gapPx: number) => {
+      const dash = dashPx * px;
+      const gap = gapPx * px;
+      const step = dash + gap;
+      for (const [x0, y0, x1, y1] of segs) {
+        const dx = x1 - x0;
+        const dy = y1 - y0;
+        const len = Math.hypot(dx, dy);
+        if (len < 1e-4) continue;
+        const ux = dx / len;
+        const uy = dy / len;
+        for (let d = 0; d < len; d += step) {
+          const dEnd = Math.min(len, d + dash);
+          this.meshOverlay.moveTo(x0 + ux * d, y0 + uy * d).lineTo(x0 + ux * dEnd, y0 + uy * dEnd);
+        }
+      }
+    };
+
+    if (autoEdges.length > 0) {
+      this.meshOverlay.setStrokeStyle({ width: 0.85 * px, color: 0xe2e8f0, alpha: 0.42 });
+      if (autoEdges.length <= 260) {
+        strokeDashed(autoEdges, 4, 3);
+      } else {
+        for (const [x0, y0, x1, y1] of autoEdges) this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1);
+      }
+      this.meshOverlay.stroke();
+    }
     if (edges.length > 0) {
-      const width = pies.length > 0 ? 1.3 * (options.piePx ?? 1) : 1;
-      this.meshOverlay.setStrokeStyle({ width, color: pies.length > 0 ? 0x8fd4ff : 0x5fd7b0, alpha: pies.length > 0 ? 0.9 : 0.5 });
+      const width = (pies.length > 0 ? 1.3 : 1.0) * (options.piePx ?? px);
+      this.meshOverlay.setStrokeStyle({ width, color: pies.length > 0 ? 0x8fd4ff : 0x5fd7b0, alpha: pies.length > 0 ? 0.9 : 0.55 });
       for (const [x0, y0, x1, y1] of edges) this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1);
       this.meshOverlay.stroke();
     }
+    if (outlineEdges.length > 0) {
+      this.meshOverlay.setStrokeStyle({ width: 1.35 * px, color: 0x7dd3fc, alpha: 0.95 });
+      for (const [x0, y0, x1, y1] of outlineEdges) this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1);
+      this.meshOverlay.stroke();
+    }
     if (userEdges.length > 0) {
-      this.meshOverlay.setStrokeStyle({ width: 1.8, color: 0xff9f43, alpha: 0.9 });
+      this.meshOverlay.setStrokeStyle({ width: 1.8 * px, color: 0xf59e0b, alpha: 0.95 });
       for (const [x0, y0, x1, y1] of userEdges) this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1);
       this.meshOverlay.stroke();
     }
-    for (const [x, y] of joints) this.meshOverlay.circle(x, y, 1.2).fill({ color: 0xa8f0da, alpha: 0.7 });
-    if (options.highlightEdge !== undefined && edges[options.highlightEdge]) {
-      const [x0, y0, x1, y1] = edges[options.highlightEdge];
-      this.meshOverlay.setStrokeStyle({ width: 2.4, color: 0xffc857, alpha: 0.95 });
-      this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1).stroke();
+    for (const [x, y] of joints) this.meshOverlay.circle(x, y, 2.0 * px).fill({ color: 0xa8f0da, alpha: 0.8 });
+
+    if (options.highlightEdge !== undefined) {
+      const target = edges[options.highlightEdge] ?? autoEdges[options.highlightEdge] ?? outlineEdges[options.highlightEdge];
+      if (target) {
+        const [x0, y0, x1, y1] = target;
+        this.meshOverlay.setStrokeStyle({ width: 2.4 * px, color: 0x62c878, alpha: 0.95 });
+        this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1).stroke();
+      }
     }
     if (options.highlightUserEdge) {
       const [x0, y0, x1, y1] = options.highlightUserEdge;
-      this.meshOverlay.setStrokeStyle({ width: 2.8, color: 0xffd7a8, alpha: 1 });
+      this.meshOverlay.setStrokeStyle({ width: 2.8 * px, color: 0xfbbf24, alpha: 1 });
       this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1).stroke();
     }
+    if (options.connectPreview) {
+      const [x0, y0, x1, y1] = options.connectPreview;
+      this.meshOverlay.setStrokeStyle({ width: 1.8 * px, color: 0xf59e0b, alpha: 0.95 });
+      this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1).stroke();
+    }
+    if (outlinePreview && outlinePreview.points.length > 0) {
+      const pts = outlinePreview.points;
+      this.meshOverlay.setStrokeStyle({ width: 1.6 * px, color: 0x7dd3fc, alpha: 0.95 });
+      for (let i = 1; i < pts.length; i++) {
+        this.meshOverlay.moveTo(pts[i - 1][0], pts[i - 1][1]).lineTo(pts[i][0], pts[i][1]);
+      }
+      this.meshOverlay.stroke();
+      if (outlinePreview.cursor) {
+        const last = pts[pts.length - 1];
+        this.meshOverlay.setStrokeStyle({
+          width: 1.4 * px,
+          color: outlinePreview.closing ? 0x62c878 : 0x93c5fd,
+          alpha: 0.85,
+        });
+        this.meshOverlay.moveTo(last[0], last[1]).lineTo(outlinePreview.cursor[0], outlinePreview.cursor[1]).stroke();
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const isFirst = i === 0;
+        const r = (isFirst ? (outlinePreview.closing ? 5.2 : 4.2) : 3.0) * px;
+        const fill = isFirst && outlinePreview.closing ? 0x62c878 : 0xf1f5f9;
+        this.meshOverlay.circle(pts[i][0], pts[i][1], r).fill({ color: fill, alpha: 0.95 });
+        this.meshOverlay.circle(pts[i][0], pts[i][1], r).stroke({ width: 1.2 * px, color: 0x16181f, alpha: 0.95 });
+      }
+    }
+    if (vertices.length > 0) {
+      // 普通顶点：Zipzi 风格浅心圆点 + 深描边
+      for (let i = 0; i < vertices.length; i++) {
+        if (selectedSet.has(i) || i === options.hoverVertex) continue;
+        const [vx, vy] = vertices[i];
+        this.meshOverlay.circle(vx, vy, 3.1 * px).fill({ color: 0xf1f5f9, alpha: 0.92 });
+        this.meshOverlay.circle(vx, vy, 3.1 * px).stroke({ width: 1.15 * px, color: 0x16181f, alpha: 0.9 });
+      }
+      for (const idx of selectedSet) {
+        if (idx === options.hoverVertex || !vertices[idx]) continue;
+        const [vx, vy] = vertices[idx];
+        this.meshOverlay.circle(vx, vy, 4.1 * px).fill({ color: 0x6378f6, alpha: 1 });
+        this.meshOverlay.circle(vx, vy, 4.1 * px).stroke({ width: 1.4 * px, color: 0xffffff, alpha: 1 });
+      }
+      if (options.hoverVertex !== undefined && vertices[options.hoverVertex]) {
+        const [vx, vy] = vertices[options.hoverVertex];
+        this.meshOverlay.circle(vx, vy, 4.4 * px).fill({ color: 0x62c878, alpha: 1 });
+        this.meshOverlay.circle(vx, vy, 4.4 * px).stroke({ width: 1.4 * px, color: 0xffffff, alpha: 1 });
+      }
+    }
+    if (options.edgePreviewPoint) {
+      const [ex, ey] = options.edgePreviewPoint;
+      this.meshOverlay.circle(ex, ey, 3.8 * px).fill({ color: 0x62c878, alpha: 0.95 });
+      this.meshOverlay.circle(ex, ey, 3.8 * px).stroke({ width: 1.3 * px, color: 0xffffff, alpha: 1 });
+    }
     if (options.pendingVertex) {
-      const [px, py] = options.pendingVertex;
-      this.meshOverlay.circle(px, py, 4.2).stroke({ width: 2, color: 0xff9f43, alpha: 1 });
-      this.meshOverlay.circle(px, py, 1.6).fill({ color: 0xffd7a8, alpha: 1 });
+      const [px0, py0] = options.pendingVertex;
+      this.meshOverlay.circle(px0, py0, 4.6 * px).stroke({ width: 1.8 * px, color: 0xf59e0b, alpha: 1 });
+      this.meshOverlay.circle(px0, py0, 2.0 * px).fill({ color: 0xfef3c7, alpha: 1 });
+    }
+    if (options.meshMarquee) {
+      const [mx0, my0, mx1, my1] = options.meshMarquee;
+      const rx = Math.min(mx0, mx1);
+      const ry = Math.min(my0, my1);
+      const rw = Math.abs(mx1 - mx0);
+      const rh = Math.abs(my1 - my0);
+      this.meshOverlay.rect(rx, ry, rw, rh).fill({ color: 0x6378f6, alpha: 0.15 });
+      this.meshOverlay.rect(rx, ry, rw, rh).stroke({ width: 1.1 * px, color: 0x7c8ff8, alpha: 0.92 });
     }
     if (pies.length > 0) {
       const px = options.piePx ?? 1;

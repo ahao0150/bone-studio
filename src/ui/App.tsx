@@ -132,7 +132,8 @@ import {
   snapshotArmature, type BoneChannel, type BoneTransformValues, type SlotOrderMode,
 } from '../core/editing';
 import {
-  addMeshVertexOnEdge, addUserEdge, convertMeshToImage, findMesh, findUserEdgeIndex, isBakedMesh, isDefaultRectMesh,
+  addMeshVertexInsideTriangle, addMeshVertexOnEdge, addUserEdge, constrainMeshEdge, convertMeshToImage,
+  deleteMeshVerticesSmart, findMesh, findUserEdgeIndex, isBakedMesh, isDefaultRectMesh,
   isMeshDisplay, meshVertexCount, removeMeshVertex, removeUserEdge, resetMeshGeometry, setMeshVertex,
 } from '../core/meshEdit';
 import {
@@ -251,7 +252,8 @@ interface OpenDocument {
 const STAGE_BACKGROUNDS = [
   // official stage grid: black/white checker, one cell = 100 px at 100% zoom
   { id: 'checker', name: '棋盘（100px 格）', css: 'repeating-conic-gradient(#ffffff 0% 25%, #cccccc 0% 50%) 50% / 100px 100px' },
-  { id: 'checkerDark', name: '深色棋盘', css: 'repeating-conic-gradient(#3f3f3f 0% 25%, #2e2e2e 0% 50%) 50% / 100px 100px' },
+  { id: 'checkerDark', name: '深色棋盘', css: 'repeating-conic-gradient(#2c2d33 0% 25%, #24252b 0% 50%) 50% / 100px 100px' },
+  { id: 'studioDark', name: '工作室深灰', css: '#2b2c31' },
   { id: 'dark', name: '深灰', css: '#2b2b2b' },
   { id: 'mid', name: '中灰', css: '#808080' },
   { id: 'light', name: '浅灰', css: '#e6e6e6' },
@@ -641,6 +643,12 @@ export function App() {
   const [meshEditMode, setMeshEditMode] = useState(false);
   /** 进入编辑时锁定的网格槽位（选中变化即退出，对应官方 `_11678`） */
   const [meshEditSlot, setMeshEditSlot] = useState<string | null>(null);
+  /** 网格编辑多选顶点集合 */
+  const [selectedMeshVertices, setSelectedMeshVertices] = useState<Set<number>>(() => new Set());
+  /** 基础网格编辑时是否联动更新 UV（固定贴图位置、只改覆盖范围） */
+  const [meshUvLinked, setMeshUvLinked] = useState(true);
+  /** 自动生成网格时是否生成六角内部控制点 */
+  const [meshInteriorPoints, setMeshInteriorPoints] = useState(true);
   /** 替换图片（官方 SwapImageWindow）：目标槽位 + 显示对象序号 */
   const [swapTarget, setSwapTarget] = useState<{ slot: string; index: number } | null>(null);
   /** 场景树双击骨骼 / 插槽行弹出的「重新命名」输入窗；目标按双击那一行算，不看当前选中项 */
@@ -1637,15 +1645,21 @@ export function App() {
     const current = playerRef.current;
     if (!current) return;
     if (!findMesh(current.skeleton.armature, slot)) return;
+    const slotObj = current.skeleton.slots.find((entry) => entry.name === slot);
+    const displayObj = current.skeleton.skinSlots.get(slot)?.display?.[slotObj?.displayIndex ?? 0];
+    const regionName = displayObj?.path ?? displayObj?.name;
+    const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     // dbbin 形态还要同步平移烘焙点，所以把绑定世界矩阵交给几何层（见 docs/DBPRO-SPEC.md §27.1）
     const ok = setMeshVertex(current.skeleton.armature, slot, vertex, x, y, {
       bindWorld: (index) => current.skeleton.bindWorld[index] ?? null,
+      uvLinked: meshUvLinked && !ffdMode,
+      region: region ? { x: region.x, y: region.y, width: region.width, height: region.height } : undefined,
     });
     if (!ok) return;
     refresh();
-  }, [refresh]);
+  }, [ffdMode, meshUvLinked, refresh]);
 
-  /** M4 网格工具（M）：删除一个顶点，并删掉所有用到它的三角形。 */
+  /** M4 网格工具（M）：智能删除一个顶点并自动重三角化避免孔洞。 */
   const dropMeshVertex = useCallback((slot: string, vertex: number) => {
     if (!assertWritable('dropMeshVertex')) return;
     if (!requireArmatureMode('删除网格点')) return;
@@ -1653,13 +1667,32 @@ export function App() {
     if (!current) return;
     if (!findMesh(current.skeleton.armature, slot)) return;
     pushHistory();
-    if (!removeMeshVertex(current.skeleton.armature, slot, vertex)) {
-      flash('删除失败：顶点越界，或网格只剩一个三角形');
+    if (!deleteMeshVerticesSmart(current.skeleton.armature, slot, [vertex])) {
+      flash('删除失败：顶点越界，或网格至少需保留 3 个顶点');
       return;
     }
+    setSelectedMeshVertices(new Set());
     refresh();
     flash('已删除网格顶点：' + slot + ' → 顶点 ' + vertex);
   }, [flash, pushHistory, refresh]);
+
+  /** 批量删除当前选中的网格顶点并重三角化。 */
+  const deleteSelectedMeshVertices = useCallback(() => {
+    if (!assertWritable('deleteSelectedMeshVertices')) return;
+    if (!requireArmatureMode('删除网格点')) return;
+    const current = playerRef.current;
+    const slot = meshEditSlot;
+    if (!current || !slot || selectedMeshVertices.size === 0) return;
+    pushHistory();
+    const list = [...selectedMeshVertices];
+    if (!deleteMeshVerticesSmart(current.skeleton.armature, slot, list)) {
+      flash('删除失败：网格至少需保留 3 个顶点');
+      return;
+    }
+    setSelectedMeshVertices(new Set());
+    refresh();
+    flash(`已删除 ${list.length} 个网格顶点`);
+  }, [flash, meshEditSlot, pushHistory, refresh, selectedMeshVertices]);
 
   /** M4 网格工具（N）：在一条三角形边上插入顶点并细分用到它的三角形。 */
   const addMeshVertexAt = useCallback((slot: string, a: number, b: number, t: number) => {
@@ -1677,11 +1710,32 @@ export function App() {
       flash('加点失败：这条边不属于任何三角形');
       return;
     }
+    setSelectedMeshVertices(new Set([index]));
     refresh();
     flash('已在 ' + slot + ' 的边 ' + a + '–' + b + ' 上插入顶点 ' + index);
   }, [flash, pushHistory, refresh]);
 
-  /** M4 手动绘制边线：已存在则删除，否则新增（官方 Mesh.tool.outline）。 */
+  /** 在三角形内部插入顶点（1 拆 3 并保持面积/UV/权重平滑）。 */
+  const addMeshVertexInside = useCallback((slot: string, x: number, y: number) => {
+    if (!assertWritable('addMeshVertexInside')) return;
+    if (!requireArmatureMode('添加网格点')) return;
+    const current = playerRef.current;
+    if (!current) return;
+    if (!findMesh(current.skeleton.armature, slot)) return;
+    pushHistory();
+    const index = addMeshVertexInsideTriangle(current.skeleton.armature, slot, x, y, {
+      bindWorld: (bone) => current.skeleton.bindWorld[bone] ?? null,
+    });
+    if (index === null) {
+      flash('加点失败：点击位置不在网格三角形内');
+      return;
+    }
+    setSelectedMeshVertices(new Set([index]));
+    refresh();
+    flash(`已在 ${slot} 内部插入顶点 ${index}`);
+  }, [flash, pushHistory, refresh]);
+
+  /** M4 手动绘制边线：已存在则删除，否则新增并触发三角化约束恢复（官方 Mesh.tool.outline）。 */
   const toggleMeshLine = useCallback((slot: string, a: number, b: number) => {
     if (!assertWritable('toggleMeshLine')) return;
     if (!requireArmatureMode('添加边线')) return;
@@ -1703,20 +1757,20 @@ export function App() {
     pushHistory();
     const ok = existing >= 0
       ? removeUserEdge(current.skeleton.armature, slot, a, b)
-      : addUserEdge(current.skeleton.armature, slot, a, b);
+      : constrainMeshEdge(current.skeleton.armature, slot, a, b);
     if (!ok) {
       flash('边线操作失败');
       return;
     }
     refresh();
     flash(existing >= 0
-      ? '已删除边线 ' + a + '–' + b
-      : '已画边线 ' + a + '–' + b + '（随 JSON / .dbproj 保存；转 dbbin 时按官方语义丢弃）');
+      ? '已解除约束边 ' + a + '–' + b
+      : '已连接约束边 ' + a + '–' + b);
   }, [flash, pushHistory, refresh]);
 
   /**
    * 官方 `Mesh.property.edit` / `_11645`：进入网格编辑的入口条件是「骨架装配 + 只选中一个 mesh 显示对象」。
-   * 进入后底部出现悬浮工具栏（`_11511`），B/N/M 生效，默认「变形」勾选（`_11505._11657 = true`）。
+   * 进入后底部出现悬浮工具栏（`_11511`），B/N/M 生效。
    */
   const openMeshEditor = useCallback(() => {
     if (!requireArmatureMode('编辑网格')) return;
@@ -1725,16 +1779,18 @@ export function App() {
     if (!current || !target) { flash('编辑网格：先选中一个网格插槽'); return; }
     const slot = current.skeleton.slots.find((entry) => entry.name === target);
     const display = current.skeleton.skinSlots.get(target)?.display?.[slot?.displayIndex ?? 0];
-    if (!isMeshDisplay(display)) { flash('编辑网格：选中的显示对象不是网格（先「自动生成边线」转换成网格）'); return; }
+    if (!isMeshDisplay(display)) { flash('编辑网格：选中的显示对象不是网格（先「转为网格并编辑」）'); return; }
     setMeshEditSlot(target);
     setMeshEditMode(true);
-    setFfdMode(true);
+    setSelectedMeshVertices(new Set());
+    setFfdMode(editModeRef.current === 'animation');
     setTool('mesh');
   }, [flash, selectedSlot]);
 
   const closeMeshEditor = useCallback(() => {
     setMeshEditMode(false);
     setMeshEditSlot(null);
+    setSelectedMeshVertices(new Set());
     // 退出网格编辑即离开顶点编辑：属性面板的权重列表要还原（不留滑块 / 百分比）。
     setWeightVertex(null);
   }, []);
@@ -1765,6 +1821,7 @@ export function App() {
     if (!window.confirm('重置网格会删除当前选中图片上所有已添加的网格点，您确定要重置吗？')) return;
     pushHistory();
     if (!resetMeshGeometry(current.skeleton.armature, target, region)) { flash('重置网格失败（dbbin 二进制形态不支持）'); return; }
+    setSelectedMeshVertices(new Set());
     for (const animation of current.skeleton.armature.animation ?? []) {
       animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== target);
     }
@@ -1829,13 +1886,17 @@ export function App() {
    */
   const stageShowBones = showBones && stageFilter.boneVisible && !(meshEditMode && !ffdMode);
 
-  /** 官方 `Mesh.tool.info`「顶点数：{0}」：当前编辑网格的顶点数 */
-  const meshEditVertexCount = useMemo(() => {
-    if (!meshEditSlot || !player) return 0;
+  /** 当前编辑网格的顶点数与三角形面数 */
+  const meshEditStats = useMemo(() => {
+    if (!meshEditSlot || !player) return { vertices: 0, triangles: 0 };
     const slot = player.skeleton.slots.find((entry) => entry.name === meshEditSlot);
     const display = player.skeleton.skinSlots.get(meshEditSlot)?.display?.[slot?.displayIndex ?? 0];
-    return Math.floor((display?.vertices?.length ?? 0) / 2);
+    return {
+      vertices: Math.floor((display?.vertices?.length ?? 0) / 2),
+      triangles: Math.floor((display?.triangles?.length ?? 0) / 3),
+    };
   }, [meshEditSlot, player, version]);
+  const meshEditVertexCount = meshEditStats.vertices;
 
   /**
    * Single entry point for bone selection. While "设置父级" (P) is armed the next
@@ -2950,7 +3011,7 @@ export function App() {
    * → 三角化（`_653._5674`）→ 写回 `vertices/uvs/triangles/edges`。
    * 官方确认框（`AutoMesh.content`）说过会**清空已有点 / 权重 / FFD 关键帧**，这里照做。
    */
-  const autoOutlineSelection = useCallback(async (density: number, options: { slot?: string } = {}) => {
+  const autoOutlineSelection = useCallback(async (density: number, options: { slot?: string; openEditor?: boolean } = {}) => {
     if (!assertWritable('autoOutlineSelection')) return;
     if (!requireArmatureMode('自动生成边线')) return;
     const current = playerRef.current;
@@ -2962,7 +3023,11 @@ export function App() {
     const regionName = display?.path ?? display?.name;
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     if (!display || !region) { flash('自动生成边线：这个显示对象没有可用的图片区域'); return; }
-    if (!window.confirm(`自动生成网格边线会删除当前选中图片上所有已添加的网格点，删除所有绑定的骨骼权重，并删除相对应的时间轴关键帧，您确定要开始自动生成网格边线吗？`)) return;
+    const hasWeightsOrFfd = isMeshDisplay(display) && (
+      (display.weights?.length ?? 0) > 0
+      || (current.skeleton.armature.animation ?? []).some((anim) => (anim.ffd ?? []).some((t) => t.slot === target))
+    );
+    if (hasWeightsOrFfd && !window.confirm(`自动生成网格边线会替换当前网格并清空已绑定的骨骼权重与 FFD 关键帧（支持 Ctrl+Z 撤销），确定继续吗？`)) return;
 
     const image = new Image();
     image.src = atlasUrl;
@@ -2979,7 +3044,10 @@ export function App() {
 
     const points = outlineFromAlpha(alpha, region.width, region.height, DENSITY_THRESHOLDS[density - 1] ?? 0.5);
     if (points.length < 3) { flash('自动生成边线：没有从图片里找到轮廓'); return; }
-    const built = buildMeshFromOutline(points, region);
+    const built = buildMeshFromOutline(points, region, {
+      interiorDensity: meshInteriorPoints ? density : 0,
+      padding: 1.5,
+    });
     if (built.triangles.length < 3) { flash('自动生成边线：三角化失败'); return; }
 
     pushHistory();
@@ -2994,11 +3062,19 @@ export function App() {
     for (const animation of current.skeleton.armature.animation ?? []) {
       animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== target);
     }
+    setSelectedMeshVertices(new Set());
     current.rebuildSkeleton();
     setModelVersion((value) => value + 1);
     refresh();
-    flash(`自动生成边线：${points.length} 个顶点 / ${built.triangles.length / 3} 个三角形（密度 ${density}）`);
-  }, [atlasUrl, flash, pushHistory, refresh, selectedSlot]);
+    if (options.openEditor) {
+      setMeshEditSlot(target);
+      setMeshEditMode(true);
+      setFfdMode(false);
+      setTool('mesh');
+    }
+    const vertCount = Math.floor(built.vertices.length / 2);
+    flash(`自动生成网格：${vertCount} 个顶点 / ${built.triangles.length / 3} 个三角形（密度 ${density}）`);
+  }, [atlasUrl, flash, meshInteriorPoints, pushHistory, refresh, selectedSlot]);
 
   /**
    * 官方 TOOL_OUTLINE(3) / `OutlineMesh.title`：用户手绘的轮廓（armature 空间）→ slot 局部 → 区域像素
@@ -4888,15 +4964,21 @@ export function App() {
       if (meta && !shift && key === 'a') {
         event.preventDefault();
         // official dope sheet: Ctrl+A selects every key of the current animation
-                // 官方把两条命令分开：时间轴聚焦 → MenuItem-selectAllKeyFrames；否则 → Menu.Edit.SelectAll（全选骨骼）
-          if (timelineFocus) {
-            const count = selectAllKeys();
-            flash(count > 0 ? `已全选 ${count} 个关键帧` : '当前动画没有关键帧');
-          } else {
-            const count = selectAllBones();
-            flash(count > 0 ? `已全选 ${count} 根骨骼` : '没有可选中的骨骼');
-          }
-                // （提示已并入上面的分支）
+        if (meshEditMode && meshEditSlot && !timelineFocus) {
+          const allVerts = new Set<number>();
+          for (let i = 0; i < meshEditVertexCount; i++) allVerts.add(i);
+          setSelectedMeshVertices(allVerts);
+          flash(allVerts.size > 0 ? `已全选 ${allVerts.size} 个网格顶点` : '当前网格没有顶点');
+          return;
+        }
+        // 官方把两条命令分开：时间轴聚焦 → MenuItem-selectAllKeyFrames；否则 → Menu.Edit.SelectAll（全选骨骼）
+        if (timelineFocus) {
+          const count = selectAllKeys();
+          flash(count > 0 ? `已全选 ${count} 个关键帧` : '当前动画没有关键帧');
+        } else {
+          const count = selectAllBones();
+          flash(count > 0 ? `已全选 ${count} 根骨骼` : '没有可选中的骨骼');
+        }
         return;
       }
       if (meta && !shift && key === 'd') {
@@ -4914,12 +4996,17 @@ export function App() {
       if (alt && (key === '-' || key === '_')) { event.preventDefault(); setScale((value) => Math.max(0.03, value / 1.25)); return; }
       if (event.key === 'F2') { event.preventDefault(); renameSelection(); return; }
       if (event.key === 'Escape') {
-      // cancel a pending "设置父级" pick before clearing the selection
-      if (parentPick) { setParentPick(false); return; }
-      setSelectedBone(null);
-      setSelectedSlot(null);
-      return;
-    }
+        // cancel a pending "设置父级" pick before clearing the selection
+        if (parentPick) { setParentPick(false); return; }
+        if (meshEditMode) {
+          if (selectedMeshVertices.size > 0) setSelectedMeshVertices(new Set());
+          else closeMeshEditor();
+          return;
+        }
+        setSelectedBone(null);
+        setSelectedSlot(null);
+        return;
+      }
       if (event.key === '?') { event.preventDefault(); setHelpTopic('shortcuts'); return; }
 
       // ---- 可自定义快捷键（官方 Setting.hotkey*）：先查表；没命中再走按上下文定的分支 ----
@@ -4995,6 +5082,11 @@ export function App() {
           break;
         case 'delete':
         case 'backspace':
+          if (meshEditMode && meshEditSlot) {
+            if (selectedMeshVertices.size > 0) deleteSelectedMeshVertices();
+            else flash('先在舞台点击或框选要删除的网格顶点');
+            break;
+          }
           // 时间轴选中了「非骨骼轨道」时：删掉这一帧上该轨道的键（插槽颜色 / 显示资源 / IK / 事件 / 绘制顺序）
           if (selectedTrack) { deleteTrackKeyAt(selectedTrack, playerRef.current?.position ?? 0); break; }
           if (!selectedBone && selectedSlot) { deleteSlotSelection(); break; }
@@ -5022,7 +5114,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [addTween, changeSlotOrder, copyAnyKeys, copyTransform, cutAnyKeys, deleteAnyKeys, deleteTrackKeyAt, selectedTrack, focusArea, hasKeyClipboard, jumpKey, keyAtFrame, keySelection.length, trackSelection.length, moveSelection, openFileDialog, pasteAnyKeys, pasteTransform, redo, recallGroup, openNewProject, renameSelection, saveProject, selectAllKeys, selectRelative, settings.deleteConfirmation, shortcuts, storeGroup, toggleImages, toggleKey, togglePlay, tool, undo]);
+  }, [addTween, changeSlotOrder, closeMeshEditor, copyAnyKeys, copyTransform, cutAnyKeys, deleteAnyKeys, deleteSelectedMeshVertices, deleteTrackKeyAt, selectedTrack, focusArea, hasKeyClipboard, jumpKey, keyAtFrame, keySelection.length, meshEditMode, meshEditSlot, meshEditVertexCount, trackSelection.length, moveSelection, openFileDialog, pasteAnyKeys, pasteTransform, redo, recallGroup, openNewProject, renameSelection, saveProject, selectAllKeys, selectRelative, selectedMeshVertices.size, settings.deleteConfirmation, shortcuts, storeGroup, toggleImages, toggleKey, togglePlay, tool, undo]);
 
   const toolDef = TOOLS.find((entry) => entry.id === tool) ?? TOOLS[0];
   const showWelcome = welcomeActive || !player;
@@ -5389,6 +5481,7 @@ export function App() {
                    }}
                    onAutoWeight={autoWeightSelection}
                    onMeshEdit={toggleMeshEditor}
+                   onConvertAndEditMesh={() => { void autoOutlineSelection(meshDensity, { openEditor: true }); }}
                    onMeshReset={resetMeshSelection}
                    meshEditing={meshEditMode && meshEditSlot === selectedSlot}
                    onBBoxRedraw={redrawBoundingBox}
@@ -5509,14 +5602,21 @@ export function App() {
           meshEditorBar={meshEditMode && meshEditSlot ? (
             <MeshEditorBar
               slot={meshEditSlot}
-              vertexCount={meshEditVertexCount}
+              vertexCount={meshEditStats.vertices}
+              triangleCount={meshEditStats.triangles}
+              selectedCount={selectedMeshVertices.size}
               tool={tool}
               onTool={setTool}
               deform={ffdMode}
               onDeform={setFfdMode}
+              uvLinked={meshUvLinked}
+              onUvLinked={setMeshUvLinked}
+              interiorPoints={meshInteriorPoints}
+              onInteriorPoints={setMeshInteriorPoints}
               density={meshDensity}
               onDensity={setMeshDensity}
               onAutoOutline={() => { void autoOutlineSelection(meshDensity, { slot: meshEditSlot }); }}
+              onDeleteSelected={deleteSelectedMeshVertices}
               onReset={resetMeshSelection}
               onClose={closeMeshEditor}
             />
@@ -5631,8 +5731,12 @@ export function App() {
           onMeshVertexMove={dragMeshVertex}
           onMeshVertexRemove={dropMeshVertex}
           onMeshEdgeAdd={addMeshVertexAt}
+          onMeshVertexInsertInside={addMeshVertexInside}
           onMeshLineToggle={toggleMeshLine}
           onOutlineComplete={completeOutline}
+          meshEditSlot={meshEditMode ? meshEditSlot : null}
+          selectedMeshVertices={selectedMeshVertices}
+          onSelectMeshVertices={setSelectedMeshVertices}
           selectedSlot={selectedSlot}
           bboxMode={bboxMode}
           weightBonePick={weightBonePick}

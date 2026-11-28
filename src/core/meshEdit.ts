@@ -14,6 +14,7 @@
 
 import type { DbArmatureData, DbDisplayData } from './types';
 import { invert, type Mat2D } from './runtime/math';
+import { restoreConstraint, triangulateMesh, type IndexEdge, type Point2, type Tri } from './triangulate';
 
 /** Positions are rounded to 1/1000 to keep exports byte-stable. */
 const ROUND = 1000;
@@ -25,6 +26,10 @@ const ROUND = 1000;
  */
 export interface MeshEditContext {
   bindWorld?: (boneIndex: number) => Mat2D | null;
+  /** 移动基础网格顶点时联动更新 UV（保持参考贴图不动，只改变网格采样覆盖范围） */
+  uvLinked?: boolean;
+  /** 联动更新 UV 时的图集区域边界，防止越界采样到相邻切片 */
+  region?: MeshRegionRect;
 }
 
 /** Resolve the mesh display a geometry edit targets. */
@@ -142,6 +147,37 @@ export function meshEdges(display: DbDisplayData): Array<[number, number]> {
   return out;
 }
 
+/** 估算网格「局部坐标 → UV」的线性雅可比矩阵 `[duDx, duDy, dvDx, dvDy]`，用于移动顶点时联动 UV。 */
+function estimateLocalToUvJacobian(display: DbDisplayData): [number, number, number, number] {
+  const vertices = display.vertices ?? [];
+  const uvs = display.uvs ?? [];
+  const triangles = display.triangles ?? [];
+  for (let i = 0; i + 2 < triangles.length; i += 3) {
+    const i0 = triangles[i];
+    const i1 = triangles[i + 1];
+    const i2 = triangles[i + 2];
+    if (i0 * 2 + 1 >= vertices.length || i1 * 2 + 1 >= vertices.length || i2 * 2 + 1 >= vertices.length) continue;
+    if (i0 * 2 + 1 >= uvs.length || i1 * 2 + 1 >= uvs.length || i2 * 2 + 1 >= uvs.length) continue;
+    const ex1 = vertices[i1 * 2] - vertices[i0 * 2];
+    const ey1 = vertices[i1 * 2 + 1] - vertices[i0 * 2 + 1];
+    const ex2 = vertices[i2 * 2] - vertices[i0 * 2];
+    const ey2 = vertices[i2 * 2 + 1] - vertices[i0 * 2 + 1];
+    const det = ex1 * ey2 - ex2 * ey1;
+    if (Math.abs(det) < 1e-6) continue;
+    const eu1 = uvs[i1 * 2] - uvs[i0 * 2];
+    const ev1 = uvs[i1 * 2 + 1] - uvs[i0 * 2 + 1];
+    const eu2 = uvs[i2 * 2] - uvs[i0 * 2];
+    const ev2 = uvs[i2 * 2 + 1] - uvs[i0 * 2 + 1];
+    return [
+      (eu1 * ey2 - eu2 * ey1) / det,
+      (ex1 * eu2 - ex2 * eu1) / det,
+      (ev1 * ey2 - ev2 * ey1) / det,
+      (ex1 * ev2 - ex2 * ev1) / det,
+    ];
+  }
+  return [1, 0, 0, 1];
+}
+
 /** Set one vertex to an absolute slot-local position. */
 export function setMeshVertex(
   armature: DbArmatureData, slotName: string, vertex: number, x: number, y: number,
@@ -152,13 +188,36 @@ export function setMeshVertex(
   const count = meshVertexCount(display);
   if (vertex < 0 || vertex >= count) return false;
   const vertices = display.vertices as number[];
+  const oldX = vertices[vertex * 2];
+  const oldY = vertices[vertex * 2 + 1];
+  const nx = Math.round(x * ROUND) / ROUND;
+  const ny = Math.round(y * ROUND) / ROUND;
   if (isBakedMesh(display)) {
-    const dx = x - vertices[vertex * 2];
-    const dy = y - vertices[vertex * 2 + 1];
+    const dx = nx - oldX;
+    const dy = ny - oldY;
     if (!shiftBakedPoints(display, vertex, dx, dy, context?.bindWorld)) return false;
+  } else if (context?.uvLinked && display.uvs && display.uvs.length >= count * 2) {
+    const dx = nx - oldX;
+    const dy = ny - oldY;
+    if (dx !== 0 || dy !== 0) {
+      const [duDx, duDy, dvDx, dvDy] = estimateLocalToUvJacobian(display);
+      const uvs = display.uvs;
+      const isNorm = uvs.every((val) => val >= -0.5 && val <= 1.5);
+      let u = uvs[vertex * 2] + duDx * dx + duDy * dy;
+      let v = uvs[vertex * 2 + 1] + dvDx * dx + dvDy * dy;
+      if (isNorm) {
+        u = Math.max(0, Math.min(1, u));
+        v = Math.max(0, Math.min(1, v));
+      } else if (context.region) {
+        u = Math.max(context.region.x, Math.min(context.region.x + context.region.width, u));
+        v = Math.max(context.region.y, Math.min(context.region.y + context.region.height, v));
+      }
+      uvs[vertex * 2] = Math.round(u * ROUND) / ROUND;
+      uvs[vertex * 2 + 1] = Math.round(v * ROUND) / ROUND;
+    }
   }
-  vertices[vertex * 2] = Math.round(x * ROUND) / ROUND;
-  vertices[vertex * 2 + 1] = Math.round(y * ROUND) / ROUND;
+  vertices[vertex * 2] = nx;
+  vertices[vertex * 2 + 1] = ny;
   return true;
 }
 
@@ -526,5 +585,260 @@ export function convertMeshToImage(display: DbDisplayData | null | undefined): b
   delete display.weightBones;
   delete display.slotPose;
   delete display.offset;
+  return true;
+}
+
+/**
+ * 将网格的全部去重边按语义互斥分类：
+ *   - `outline`：外轮廓边界边（仅被 1 个三角形使用）
+ *   - `user`：用户固定约束边（`userEdges`）
+ *   - `auto`：自动三角化产生的内部支撑边
+ */
+export function classifyMeshEdges(display: DbDisplayData): {
+  outline: Array<[number, number]>;
+  user: Array<[number, number]>;
+  auto: Array<[number, number]>;
+} {
+  const keyOf = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+  const outlineKeys = new Set(outlineEdges(display).map(([a, b]) => keyOf(a, b)));
+  const userKeys = new Set(readUserEdges(display).map(([a, b]) => keyOf(a, b)));
+  const outline: Array<[number, number]> = [];
+  const user: Array<[number, number]> = [];
+  const auto: Array<[number, number]> = [];
+  for (const [a, b] of meshEdges(display)) {
+    const k = keyOf(a, b);
+    if (outlineKeys.has(k)) outline.push([a, b]);
+    else if (userKeys.has(k)) user.push([a, b]);
+    else auto.push([a, b]);
+  }
+  return { outline, user, auto };
+}
+
+/** 三顶点重心插值权重（用于三角形内部插点）。 */
+function blend3WeightEntries(
+  display: DbDisplayData,
+  i0: number, i1: number, i2: number,
+  w0: number, w1: number, w2: number,
+): Array<[number, number]> {
+  const weights = display.weights;
+  if (!weights || weights.length === 0) return [];
+  const merged = new Map<number, number>();
+  const add = (vertex: number, factor: number) => {
+    for (const [bone, w] of readWeightRecord(weights, vertex)) {
+      merged.set(bone, (merged.get(bone) ?? 0) + w * factor);
+    }
+  };
+  add(i0, w0);
+  add(i1, w1);
+  add(i2, w2);
+  let entries = [...merged.entries()].filter(([, w]) => w > 1e-4).sort((x, y) => y[1] - x[1]);
+  if (entries.length === 0) entries = readWeightRecord(weights, i0);
+  const total = entries.reduce((sum, [, w]) => sum + w, 0) || 1;
+  return entries.map(([bone, w]) => [bone, Math.round((w / total) * 1000) / 1000] as [number, number]);
+}
+
+/**
+ * 在三角形内部 `(x, y)` 处插入一个新顶点，将该三角形 1 拆为 3（保持绕向、面积守恒、UV 与权重重心插值）。
+ * 若 `(x, y)` 不在任何非退化三角形内或 dbbin 烘焙点无法计算，返回 null。
+ */
+export function addMeshVertexInsideTriangle(
+  armature: DbArmatureData,
+  slotName: string,
+  x: number,
+  y: number,
+  context?: MeshEditContext,
+): number | null {
+  const display = findMesh(armature, slotName);
+  if (!display) return null;
+  const count = meshVertexCount(display);
+  const { vertices, triangles } = readMesh(display);
+  if (count < 3 || triangles.length < 3) return null;
+
+  let hitTriIndex = -1;
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  for (let i = 0; i + 2 < triangles.length; i += 3) {
+    const i0 = triangles[i];
+    const i1 = triangles[i + 1];
+    const i2 = triangles[i + 2];
+    const p0 = vertices[i0];
+    const p1 = vertices[i1];
+    const p2 = vertices[i2];
+    if (!p0 || !p1 || !p2) continue;
+    const denom = (p1[1] - p2[1]) * (p0[0] - p2[0]) + (p2[0] - p1[0]) * (p0[1] - p2[1]);
+    if (Math.abs(denom) < 1e-6) continue;
+    const w0 = ((p1[1] - p2[1]) * (x - p2[0]) + (p2[0] - p1[0]) * (y - p2[1])) / denom;
+    const w1 = ((p2[1] - p0[1]) * (x - p2[0]) + (p0[0] - p2[0]) * (y - p2[1])) / denom;
+    const w2 = 1 - w0 - w1;
+    if (w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4) {
+      const c0 = Math.max(0, w0);
+      const c1 = Math.max(0, w1);
+      const c2 = Math.max(0, w2);
+      const sum = c0 + c1 + c2 || 1;
+      hitTriIndex = i;
+      b0 = c0 / sum;
+      b1 = c1 / sum;
+      b2 = c2 / sum;
+      break;
+    }
+  }
+  if (hitTriIndex < 0) return null;
+
+  const i0 = triangles[hitTriIndex];
+  const i1 = triangles[hitTriIndex + 1];
+  const i2 = triangles[hitTriIndex + 2];
+  const nx = Math.round(x * ROUND) / ROUND;
+  const ny = Math.round(y * ROUND) / ROUND;
+  const index = count;
+
+  const entries = blend3WeightEntries(display, i0, i1, i2, b0, b1, b2);
+  let bakedPoints: Array<[number, number]> | null = null;
+  if (isBakedMesh(display)) {
+    if (entries.length === 0) return null;
+    const pose = display.slotPose;
+    const pa = pose?.[0] ?? 1;
+    const pb = pose?.[1] ?? 0;
+    const pc = pose?.[2] ?? 0;
+    const pd = pose?.[3] ?? 1;
+    const bx = pa * nx + pc * ny + (pose?.[4] ?? 0);
+    const by = pb * nx + pd * ny + (pose?.[5] ?? 0);
+    bakedPoints = [];
+    for (const [bone] of entries) {
+      const bind = context?.bindWorld?.(bone);
+      if (!bind) return null;
+      const inv = invert(bind);
+      bakedPoints.push([inv[0] * bx + inv[2] * by, inv[1] * bx + inv[3] * by]);
+    }
+  }
+
+  vertices.push([nx, ny]);
+  const out = [...triangles];
+  out.splice(hitTriIndex, 3, i0, i1, index, i1, i2, index, i2, i0, index);
+  writeMesh(display, vertices, out);
+
+  const uvs = display.uvs;
+  if (uvs && uvs.length >= count * 2) {
+    const nu = uvs[i0 * 2] * b0 + uvs[i1 * 2] * b1 + uvs[i2 * 2] * b2;
+    const nv = uvs[i0 * 2 + 1] * b0 + uvs[i1 * 2 + 1] * b1 + uvs[i2 * 2 + 1] * b2;
+    uvs.splice(index * 2, 0, Math.round(nu * ROUND) / ROUND, Math.round(nv * ROUND) / ROUND);
+  }
+  appendBlendedWeights(display, entries);
+  if (bakedPoints) {
+    if (!display.bindOffsets) display.bindOffsets = [];
+    display.bindOffsets.push(bakedPoints.length);
+    for (const [px, py] of bakedPoints) display.bindOffsets.push(px, py);
+  }
+  return index;
+}
+
+/**
+ * 智能批量删除顶点：删除后自动维持外轮廓与用户约束边并重三角化，避免在网格内部留下空洞。
+ * 若为烘焙形态或非简单闭环轮廓无法重三角化，则安全回退到 `removeMeshVertex`。
+ */
+export function deleteMeshVerticesSmart(
+  armature: DbArmatureData,
+  slotName: string,
+  indices: number[],
+): boolean {
+  const display = findMesh(armature, slotName);
+  if (!display) return false;
+  const count = meshVertexCount(display);
+  const unique = [...new Set(indices)]
+    .filter((v) => Number.isInteger(v) && v >= 0 && v < count)
+    .sort((a, b) => b - a);
+  if (unique.length === 0 || count - unique.length < 3) return false;
+
+  if (isBakedMesh(display)) {
+    for (const v of unique) {
+      if (!removeMeshVertex(armature, slotName, v)) return false;
+    }
+    return true;
+  }
+
+  const snapVertices = [...(display.vertices ?? [])];
+  const snapTriangles = [...(display.triangles ?? [])];
+  const snapUvs = display.uvs ? [...display.uvs] : undefined;
+  const snapWeights = display.weights ? [...display.weights] : undefined;
+  const snapEdges = display.edges ? [...display.edges] : undefined;
+  const snapUserEdges = display.userEdges ? [...display.userEdges] : undefined;
+
+  let outline: IndexEdge[] = outlineEdges(display);
+  let userEdges: IndexEdge[] = readUserEdges(display);
+  const { vertices } = readMesh(display);
+
+  for (const v of unique) {
+    // 若 v 在外轮廓上且左右各接 1 条轮廓边，合并成直连边以保持闭环
+    const adjVerts: number[] = [];
+    const nextOutline: IndexEdge[] = [];
+    for (const [a, b] of outline) {
+      if (a === v) adjVerts.push(b);
+      else if (b === v) adjVerts.push(a);
+      else nextOutline.push([a, b]);
+    }
+    if (adjVerts.length === 2 && adjVerts[0] !== adjVerts[1]) {
+      const p = Math.min(adjVerts[0], adjVerts[1]);
+      const q = Math.max(adjVerts[0], adjVerts[1]);
+      if (!nextOutline.some(([a, b]) => Math.min(a, b) === p && Math.max(a, b) === q)) {
+        nextOutline.push([p, q]);
+      }
+    }
+    outline = nextOutline
+      .filter(([a, b]) => a !== v && b !== v)
+      .map(([a, b]) => [a > v ? a - 1 : a, b > v ? b - 1 : b]);
+    userEdges = userEdges
+      .filter(([a, b]) => a !== v && b !== v)
+      .map(([a, b]) => [a > v ? a - 1 : a, b > v ? b - 1 : b]);
+
+    vertices.splice(v, 1);
+    if (display.uvs && display.uvs.length >= (vertices.length + 1) * 2) {
+      display.uvs.splice(v * 2, 2);
+    }
+    dropVertexWeights(display, v);
+  }
+
+  const rebuilt = triangulateMesh(vertices as Point2[], outline, userEdges);
+  const used = new Set(rebuilt.flat());
+  if (rebuilt.length >= 1 && used.size === vertices.length) {
+    writeMesh(display, vertices, rebuilt.flat());
+    display.userEdges = userEdges.flat();
+    display.edges = outlineEdges(display).flat();
+    return true;
+  }
+
+  // 非简单闭环轮廓的兜底：恢复快照并按原删点语义逐个删除
+  display.vertices = snapVertices;
+  display.triangles = snapTriangles;
+  if (snapUvs !== undefined) display.uvs = snapUvs;
+  if (snapWeights !== undefined) display.weights = snapWeights;
+  if (snapEdges !== undefined) display.edges = snapEdges;
+  if (snapUserEdges !== undefined) display.userEdges = snapUserEdges;
+  for (const v of unique) {
+    if (!removeMeshVertex(armature, slotName, v)) return false;
+  }
+  return true;
+}
+
+/**
+ * 在两顶点之间建立约束边（写入 `userEdges` 并立即通过边翻转将约束恢复进 `triangles`）。
+ */
+export function constrainMeshEdge(
+  armature: DbArmatureData,
+  slotName: string,
+  a: number,
+  b: number,
+): boolean {
+  const display = findMesh(armature, slotName);
+  if (!display || isBakedMesh(display)) return false;
+  const count = meshVertexCount(display);
+  if (a < 0 || b < 0 || a >= count || b >= count || a === b) return false;
+  if (!addUserEdge(armature, slotName, a, b)) return false;
+  const { vertices, triangles } = readMesh(display);
+  const triList: Tri[] = [];
+  for (let i = 0; i + 2 < triangles.length; i += 3) {
+    triList.push([triangles[i], triangles[i + 1], triangles[i + 2]]);
+  }
+  restoreConstraint(vertices as Point2[], triList, a, b);
+  display.triangles = triList.flat();
   return true;
 }

@@ -28,6 +28,8 @@ export interface SlotPanelProps {
   onAutoWeight?: () => void;
   /** 官方 Mesh.property.edit：进入 / 退出网格编辑（底部悬浮工具栏由宿主渲染） */
   onMeshEdit?: () => void;
+  /** 一键将图片转为自适应网格并立即进入网格编辑 */
+  onConvertAndEditMesh?: () => void;
   /** 官方 Mesh.property.reset / ResetMesh：把网格重置成覆盖整张图片的 4 角点矩形 */
   onMeshReset?: () => void;
   /** 正在网格编辑模式（组头按钮高亮） */
@@ -79,7 +81,7 @@ const WEIGHT_COLORS = WEIGHT_HEX;
 
 export function SlotPanel({
   player, slotName, onRename, onBlendMode, onDisplayIndex, onColor, onDelete, onSwapImage, onAutoWeight, onBBoxRedraw, onBBoxMode,
-  onMeshEdit, onMeshReset, meshEditing,
+  onMeshEdit, onConvertAndEditMesh, onMeshReset, meshEditing,
   onAddWeightBone, onRemoveWeightBone, weightBonePick, armatureMode, sheetMode, onWeightBonePick, weightVertex, weightShares, onBeginWeight, onWeightShare,
   ffdKeyed, onToggleFfdKey,
   activeBone, weightMode, animationMode, frame, onToggleColorKey, onToggleDisplayKey, displayKeyed, onBeginColor,
@@ -276,30 +278,48 @@ export function SlotPanel({
             <span className="spacer" />
           </div>
           <div className="prop-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
-            <button
-              type="button"
-              className={`chip${meshEditing ? ' on' : ''}`}
-              data-mesh-edit={meshEditing ? '1' : '0'}
-              title={kind.label === '网格'
-                ? (meshEditing ? '退出网格编辑' : '编辑网格：进入后底部出现网格编辑工具栏')
-                : '先把图片转换成网格（右键「转换为网格」）才能编辑'}
-              disabled={!armatureMode || kind.label !== '网格'}
-              onClick={() => onMeshEdit?.()}
-            >
-              编辑网格
-            </button>
-            <button
-              type="button"
-              className="chip"
-              data-mesh-reset=""
-              title={kind.label === '网格'
-                ? '重置网格：还原为覆盖整张图片的 4 个角点'
-                : '先把图片转换成网格（右键「转换为网格」）才能重置'}
-              disabled={!armatureMode || kind.label !== '网格'}
-              onClick={() => onMeshReset?.()}
-            >
-              重置网格
-            </button>
+            {kind.label === '图片' && onConvertAndEditMesh ? (
+              <button
+                type="button"
+                className="chip"
+                data-mesh-convert-edit=""
+                style={{ gridColumn: '1 / -1' }}
+                title={armatureMode
+                  ? '一键按图片 Alpha 轮廓生成带内部点的自适应网格并进入编辑'
+                  : (armatureLock || '转为网格只在骨架装配模式下可用（Ctrl+Tab 切换）')}
+                disabled={!armatureMode}
+                onClick={() => onConvertAndEditMesh()}
+              >
+                转为网格并编辑
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`chip${meshEditing ? ' on' : ''}`}
+                  data-mesh-edit={meshEditing ? '1' : '0'}
+                  title={kind.label === '网格'
+                    ? (meshEditing ? '退出网格编辑' : '编辑网格：进入后底部出现智能网格编辑工具栏')
+                    : '先把图片转换成网格（右键「转换为网格」）才能编辑'}
+                  disabled={!armatureMode || kind.label !== '网格'}
+                  onClick={() => onMeshEdit?.()}
+                >
+                  {meshEditing ? '退出网格编辑' : '编辑网格'}
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  data-mesh-reset=""
+                  title={kind.label === '网格'
+                    ? '重置网格：还原为覆盖整张图片的 4 个角点'
+                    : '先把图片转换成网格（右键「转换为网格」）才能重置'}
+                  disabled={!armatureMode || kind.label !== '网格'}
+                  onClick={() => onMeshReset?.()}
+                >
+                  重置网格
+                </button>
+              </>
+            )}
           </div>
           {animationMode && kind.label === '网格' && (
             <div className="prop-row">

@@ -135,17 +135,158 @@ export interface OutlineMeshData {
 
 export interface AtlasRegionRect { x: number; y: number; width: number; height: number }
 
-export function buildMeshFromOutline(points: OutlinePoint[], region: AtlasRegionRect): OutlineMeshData {
+/** 射线法：点是否在多边形内。 */
+function pointInOutline(px: number, py: number, polygon: OutlinePoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    if (((yi > py) !== (yj > py)) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** 点到多边形边界的最短距离。 */
+function minDistanceToEdges(px: number, py: number, polygon: OutlinePoint[]): number {
+  let best = Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const [ax, ay] = polygon[i];
+    const [bx, by] = polygon[(i + 1) % polygon.length];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+    const dist = Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+    if (dist < best) best = dist;
+  }
+  return best;
+}
+
+/**
+ * 轮廓外扩：按多边形绕向沿每个顶点的外法线平分方向外推 `margin` 像素，
+ * 避免紧贴 alpha=1 像素边界导致半透明抗锯齿边缘被三角形裁掉。
+ */
+export function dilateOutline(
+  points: OutlinePoint[],
+  margin: number,
+  width: number,
+  height: number,
+): OutlinePoint[] {
+  if (margin <= 0 || points.length < 3) return points.map((p) => [...p] as OutlinePoint);
+  let area2 = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[(i + 1) % points.length];
+    area2 += x0 * y1 - x1 * y0;
+  }
+  const sign = area2 >= 0 ? 1 : -1;
+  const edgeNormal = (a: OutlinePoint, b: OutlinePoint): OutlinePoint => {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return [0, 0];
+    return [(sign * dy) / len, (-sign * dx) / len];
+  };
+  const out: OutlinePoint[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const prev = points[(i - 1 + points.length) % points.length];
+    const curr = points[i];
+    const next = points[(i + 1) % points.length];
+    const n1 = edgeNormal(prev, curr);
+    const n2 = edgeNormal(curr, next);
+    let nx = n1[0] + n2[0];
+    let ny = n1[1] + n2[1];
+    const nLen = Math.hypot(nx, ny);
+    if (nLen < 1e-6) {
+      nx = n2[0];
+      ny = n2[1];
+    } else {
+      nx /= nLen;
+      ny /= nLen;
+    }
+    const px = Math.max(0, Math.min(width, curr[0] + nx * margin));
+    const py = Math.max(0, Math.min(height, curr[1] + ny * margin));
+    out.push([Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000]);
+  }
+  return out;
+}
+
+/**
+ * 六角交错网格内部采样（借鉴 Zipzi 2D adaptive_mesh 分层思想）：
+ * 在轮廓内部生成均匀、离边界留有安全距的内部控制点，让骨骼蒙皮与 FFD 形变更平滑自然。
+ */
+export function sampleInteriorPoints(polygon: OutlinePoint[], spacing: number): OutlinePoint[] {
+  if (polygon.length < 3 || spacing <= 0) return [];
+  let minX = polygon[0][0];
+  let maxX = minX;
+  let minY = polygon[0][1];
+  let maxY = minY;
+  for (const [x, y] of polygon) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const rowStep = spacing * 0.8660254;
+  const borderGuard = spacing * 0.62;
+  const out: OutlinePoint[] = [];
+  let row = 0;
+  for (let y = minY + rowStep; y < maxY - borderGuard * 0.5; y += rowStep, row++) {
+    const xOffset = (row % 2 === 1) ? spacing * 0.5 : 0;
+    for (let x = minX + spacing * 0.5 + xOffset; x < maxX - borderGuard * 0.5; x += spacing) {
+      if (!pointInOutline(x, y, polygon)) continue;
+      if (minDistanceToEdges(x, y, polygon) < borderGuard) continue;
+      out.push([Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]);
+    }
+  }
+  return out;
+}
+
+export interface OutlineMeshOptions {
+  /** 内部采样密度 1~5；不传或 0 表示仅保留轮廓顶点（保持向后兼容） */
+  interiorDensity?: number;
+  /** 轮廓外扩像素边距（如 1.5）；不传或 0 表示不外扩 */
+  padding?: number;
+}
+
+export function buildMeshFromOutline(
+  points: OutlinePoint[],
+  region: AtlasRegionRect,
+  options?: OutlineMeshOptions,
+): OutlineMeshData {
+  const outline = options?.padding && options.padding > 0
+    ? dilateOutline(points, options.padding, region.width, region.height)
+    : points;
+  let interior: OutlinePoint[] = [];
+  if (options?.interiorDensity && options.interiorDensity > 0 && outline.length >= 3) {
+    let minX = outline[0][0];
+    let maxX = minX;
+    let minY = outline[0][1];
+    let maxY = minY;
+    for (const [x, y] of outline) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const span = Math.max(maxX - minX, maxY - minY);
+    const spacing = Math.max(12, span / (2.4 + options.interiorDensity * 1.35));
+    interior = sampleInteriorPoints(outline, spacing);
+  }
+  const allPoints = [...outline, ...interior];
   const halfW = region.width / 2;
   const halfH = region.height / 2;
-  const local: Point2[] = points.map(([px, py]) => [px - halfW, py - halfH]);
+  const local: Point2[] = allPoints.map(([px, py]) => [px - halfW, py - halfH]);
   const vertices: number[] = [];
   const uvs: number[] = [];
-  for (let i = 0; i < points.length; i++) {
+  for (let i = 0; i < allPoints.length; i++) {
     vertices.push(local[i][0], local[i][1]);
-    uvs.push(region.x + points[i][0], region.y + points[i][1]);
+    uvs.push(
+      Math.round((allPoints[i][0] / Math.max(1, region.width)) * 10000) / 10000,
+      Math.round((allPoints[i][1] / Math.max(1, region.height)) * 10000) / 10000,
+    );
   }
-  const outlineEdges: IndexEdge[] = points.map((_, i) => [i, (i + 1) % points.length] as IndexEdge);
+  const outlineEdges: IndexEdge[] = outline.map((_, i) => [i, (i + 1) % outline.length] as IndexEdge);
   const triangles: number[] = [];
   for (const [a, b, c] of triangulateMesh(local, outlineEdges)) triangles.push(a, b, c);
   const edges: number[] = [];

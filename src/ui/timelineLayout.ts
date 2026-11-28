@@ -35,19 +35,19 @@ export const PLAY_RATE = [0.1, 0.2, 0.5, 1, 2, 4, 10];
 export const PLAY_RATE_DEFAULT = 3;
 
 export const TL_COLOR = {
-  // 底色跟随应用主题（styles.css :root），只有关键帧 / 播放头 / 循环 / 末帧线保留官方语义色
-  rulerBg: '#212121',
-  tick: '#3d3d3d',
-  tickText: '#7a7a7a',
-  tickTextLoop: '#00567B',
-  summaryBg: '#2f2f2f',
-  rowAnim: '#333333',
-  rowBone: '#2d2d2d',
-  rowOther: '#272727',
-  rowLine: '#191919',
-  rowSelected: '#16406e',
-  rowHover: '#3a3a3a',
-  keyStroke: '#222222',
+  // Zipzi-inspired 深石墨阶梯色，只保留关键帧 / 播放头 / 循环 / 末帧线官方语义色
+  rulerBg: '#121317',
+  tick: '#2e313d',
+  tickText: '#7c8192',
+  tickTextLoop: '#28BCE1',
+  summaryBg: '#1e2028',
+  rowAnim: '#1f2026',
+  rowBone: '#1a1b1f',
+  rowOther: '#16171b',
+  rowLine: 'rgba(255, 255, 255, 0.06)',
+  rowSelected: '#253159',
+  rowHover: '#262832',
+  keyStroke: '#121317',
   keyStrokeOver: '#FFFFFF',
   keyStrokeDown: '#28FD2D',
   curve: '#999999',
@@ -55,7 +55,7 @@ export const TL_COLOR = {
   pointer: '#28FD2D',
   loop: '#28BCE1',
   lastFrame: '#FF0000',
-  statusBg: '#2d2d2d',
+  statusBg: '#1a1b1f',
 } as const;
 
 export type KeyKind =

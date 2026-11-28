@@ -104,9 +104,15 @@ export interface ViewerProps {
   onMeshVertexMove?: (slot: string, vertex: number, x: number, y: number) => void;
   onMeshVertexRemove?: (slot: string, vertex: number) => void;
   onMeshEdgeAdd?: (slot: string, a: number, b: number, t: number) => void;
+  onMeshVertexInsertInside?: (slot: string, x: number, y: number) => void;
   onMeshLineToggle?: (slot: string, a: number, b: number) => void;
   /** 官方 TOOL_OUTLINE(3)：手绘轮廓闭合后回传点（armature 空间） */
   onOutlineComplete?: (points: Array<{ x: number; y: number }>) => void;
+  /** 正在网格编辑模式锁定的槽位 */
+  meshEditSlot?: string | null;
+  /** 网格编辑多选顶点集合 */
+  selectedMeshVertices?: Set<number>;
+  onSelectMeshVertices?: (next: Set<number>) => void;
   /** 当前选中的槽位（边界框的显示/拾取要用） */
   selectedSlot?: string | null;
   bboxMode?: 'add' | 'delete' | null;
@@ -168,7 +174,7 @@ export function Viewer(props: ViewerProps) {
     player, atlasUrl, showBones, background, backgroundId, backgrounds, onBackground, hiddenSlots, lockedBones, settings, onion, onionPrev, onionNext, onionBefore, onionAfter, showFrameBorder, guides, onGuidesChange, showGuides, transformSpace, stageFilter, onStageFilterToggle, sheetMode,
     documents, activeDocId, onActivateDoc, onCloseDoc, onCloseOtherDocs, onCloseAllDocs, onRevealDoc, transformBar, meshEditorBar,
     samples, recents, onNewProject, onLoadRecent, selectedBone, onSelectBone, onSelectSlot, scale, onScaleChange,
-    fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshLineToggle, onOutlineComplete, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats, stats, duration, position,
+    fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats, stats, duration, position,
     frameRate, error, onOpenFiles, onLoadSample, onFit,
   } = props;
   const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -300,8 +306,12 @@ export function Viewer(props: ViewerProps) {
             onMeshVertexMove={onMeshVertexMove}
             onMeshVertexRemove={onMeshVertexRemove}
             onMeshEdgeAdd={onMeshEdgeAdd}
+            onMeshVertexInsertInside={onMeshVertexInsertInside}
             onMeshLineToggle={onMeshLineToggle}
             onOutlineComplete={onOutlineComplete}
+            meshEditSlot={meshEditSlot}
+            selectedMeshVertices={selectedMeshVertices}
+            onSelectMeshVertices={onSelectMeshVertices}
             selectedSlot={selectedSlot}
             bboxMode={bboxMode}
             weightBonePick={weightBonePick}
