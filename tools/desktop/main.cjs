@@ -3,6 +3,17 @@
  *   - 启动内嵌本地服务（127.0.0.1 HTTP + SSE，提供本地工作区持久化、缩略图、内置示例、零依赖 AI-MCP 管理）
  *   - 无边框现代桌面窗体（自绘一体式标题栏 + 专属应用图标 + 原生文件夹选择与资源管理器定位）
  */
+const { isMcpLaunchArgv } = require('./launchGuard.cjs');
+
+// 绝对防线：若 AI / MCP 客户端在未生效 ELECTRON_RUN_AS_NODE=1 时误以 GUI 模式拉起本程序，
+// 必须在加载 Electron / 申请单实例锁 / 创建窗口之前直接拒绝退出，绝不允许拉起软件界面。
+if (isMcpLaunchArgv(process.argv)) {
+  process.stderr.write(
+    '[BoneStudio] Refusing to launch desktop GUI for an MCP server invocation. Set ELECTRON_RUN_AS_NODE=1 or run the MCP server with Node.js.\n',
+  );
+  process.exit(1);
+}
+
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const { existsSync, statSync } = require('node:fs');
 const { join, resolve } = require('node:path');
@@ -12,6 +23,7 @@ const APP_ROOT = join(__dirname, '..', '..');
 let mainWin = null;
 let serverHandle = null;
 let allowClose = false;
+let isQuitting = false;
 
 function resolveAssetPaths() {
   const packaged = app.isPackaged;
@@ -152,7 +164,7 @@ function createWindow(url, iconPath) {
     return { action: 'allow' };
   });
   win.on('close', (event) => {
-    if (!allowClose && !win.webContents.isLoading()) {
+    if (!allowClose && !isQuitting && !win.webContents.isLoading()) {
       event.preventDefault();
       if (!win.isDestroyed()) win.webContents.send('window:close-requested');
     }
@@ -168,13 +180,16 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (!mainWin) return;
+  app.on('second-instance', (_event, commandLine) => {
+    if (isQuitting) return;
+    if (isMcpLaunchArgv(commandLine, resolveAssetPaths().mcpServerPath)) return;
+    if (!mainWin || mainWin.isDestroyed()) return;
     if (mainWin.isMinimized()) mainWin.restore();
     mainWin.focus();
   });
 
   app.whenReady().then(async () => {
+    if (isQuitting) return;
     const assets = resolveAssetPaths();
     if (!existsSync(assets.localServerModule)) {
       dialog.showErrorBox('BoneStudio 启动失败', `缺少桌面后端模块：\n${assets.localServerModule}`);
@@ -183,7 +198,7 @@ if (!gotLock) {
     }
     try {
       const mod = await import(pathToFileURL(assets.localServerModule).href);
-      serverHandle = await mod.startDesktopServer({
+      const handle = await mod.startDesktopServer({
         distDir: assets.distDir,
         samplesDir: assets.samplesDir,
         mcpServerPath: assets.mcpServerPath,
@@ -194,6 +209,11 @@ if (!gotLock) {
         appRoot: assets.packaged ? process.resourcesPath : APP_ROOT,
         onReveal: (target) => shell.openPath(target),
       });
+      if (isQuitting) {
+        try { await handle.close(); } catch { /* ignore */ }
+        return;
+      }
+      serverHandle = handle;
       registerIpc();
       createWindow(serverHandle.url, assets.iconPath);
     } catch (err) {
@@ -203,22 +223,39 @@ if (!gotLock) {
   });
 
   app.on('activate', () => {
+    if (isQuitting) return;
     if (BrowserWindow.getAllWindows().length === 0 && serverHandle) {
       createWindow(serverHandle.url, resolveAssetPaths().iconPath);
     }
   });
 
-  app.on('before-quit', async (event) => {
-    if (serverHandle) {
-      event.preventDefault();
-      const handle = serverHandle;
-      serverHandle = null;
-      try { await handle.close(); } catch { /* ignore */ }
+  app.on('before-quit', (event) => {
+    isQuitting = true;
+    if (!serverHandle) return;
+    event.preventDefault();
+    const handle = serverHandle;
+    serverHandle = null;
+    let exited = false;
+    const finishExit = () => {
+      if (exited) return;
+      exited = true;
       app.exit(0);
-    }
+    };
+    const fallback = setTimeout(finishExit, 2500);
+    fallback.unref?.();
+    Promise.resolve()
+      .then(() => handle.close())
+      .catch(() => { /* ignore */ })
+      .finally(() => {
+        clearTimeout(fallback);
+        finishExit();
+      });
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (process.platform !== 'darwin') {
+      isQuitting = true;
+      app.quit();
+    }
   });
 }

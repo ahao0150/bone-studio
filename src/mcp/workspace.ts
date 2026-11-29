@@ -101,18 +101,47 @@ export function loadFromWorkspace(name: string): { ske: unknown; tex: DbTextureA
   };
 }
 
-function desktopRuntimeUrl(): string | null {
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    const base = process.platform === 'win32'
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM 表示进程存在但无权发信号；ESRCH 表示进程已退出
+    return (err as NodeJS.ErrnoException)?.code === 'EPERM';
+  }
+}
+
+export function desktopRuntimeUrl(baseDir?: string): string | null {
+  try {
+    const base = baseDir ?? (process.platform === 'win32'
       ? (process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'))
       : process.platform === 'darwin'
         ? join(homedir(), 'Library', 'Application Support')
-        : (process.env.XDG_CONFIG_HOME || join(homedir(), '.config'));
-    const file = join(base, 'BoneStudio', 'runtime.json');
-    if (!existsSync(file)) return null;
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as { port?: unknown };
-    const port = Number(raw.port);
-    if (Number.isInteger(port) && port > 0 && port <= 65535) return `http://127.0.0.1:${port}`;
+        : (process.env.XDG_CONFIG_HOME || join(homedir(), '.config')));
+    // Electron 默认 userData 目录名来自 package.json.name（bone-studio），同时兼容 productName（BoneStudio）
+    const candidates = [
+      join(base, 'bone-studio', 'runtime.json'),
+      join(base, 'BoneStudio', 'runtime.json'),
+    ];
+    let best: { url: string; ts: number } | null = null;
+    for (const file of candidates) {
+      if (!existsSync(file)) continue;
+      try {
+        const raw = JSON.parse(readFileSync(file, 'utf8')) as {
+          port?: unknown;
+          pid?: unknown;
+          updatedAt?: unknown;
+          startedAt?: unknown;
+        };
+        const port = Number(raw.port);
+        if (!Number.isInteger(port) || port <= 0 || port > 65535) continue;
+        if (raw.pid !== undefined && !isPidAlive(Number(raw.pid))) continue;
+        const ts = Date.parse(String(raw.updatedAt ?? raw.startedAt ?? '')) || 0;
+        if (!best || ts >= best.ts) best = { url: `http://127.0.0.1:${port}`, ts };
+      } catch { /* ignore broken file */ }
+    }
+    return best?.url ?? null;
   } catch { /* ignore */ }
   return null;
 }

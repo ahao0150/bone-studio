@@ -14,6 +14,10 @@ export interface McpInfo {
   serverPath: string;
   execPath?: string;
   runAsNode?: boolean;
+  runtimeCommand?: string;
+  runtimeArgs?: string[];
+  runtimeKind?: 'system-node' | 'bundled-electron-node' | 'dev-node';
+  runtimeNodeVersion?: string | null;
   built: boolean;
   builtAt: string | null;
   buildHint: string | null;
@@ -236,7 +240,10 @@ export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
                       : engineReady ? `内置 MCP 引擎已就绪（${info.tools.length} 个工具）`
                         : 'MCP 引擎需要检查'}
                   </strong>
-                  {isDesktopMode && info?.runAsNode && (
+                  {isDesktopMode && info?.runtimeKind === 'system-node' && (
+                    <span className="mcp-badge">独立 Node 运行时</span>
+                  )}
+                  {isDesktopMode && info?.runtimeKind !== 'system-node' && info?.runAsNode && (
                     <span className="mcp-badge">零外部 Node 依赖</span>
                   )}
                 </div>
@@ -282,7 +289,7 @@ export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
           {tab === 'connect' && isDesktopMode && (
             <div style={{ display: 'grid', gap: 10 }} data-mcp-connect="">
               <div className="dialog-note">
-                点击下方任意 AI 客户端的「一键接入」，BoneStudio 会自动将内置零依赖 MCP 服务（通过自带运行时启动，无需单独安装 Node.js）与 Skill 写入对应全局配置并立刻做一次握手自检。
+                点击下方任意 AI 客户端的「一键接入」，BoneStudio 会自动将内置 MCP 服务（优先复用本机独立 Node.js 与软件本体进程解耦；未装 Node.js 时自动回退自带运行时）与 Skill 写入对应全局配置并立刻做一次握手自检。
               </div>
               <div className="mcp-client-grid">
                 {CLIENT_CARDS.map((card) => {
@@ -323,7 +330,15 @@ export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
             <>
               <div className="dialog-section">
                 {row('运行模式', isDesktopMode
-                  ? <span style={{ color: 'var(--ok)' }}>桌面内置引擎（{info?.runAsNode ? 'ELECTRON_RUN_AS_NODE 零依赖' : 'Node 开发模式'}）</span>
+                  ? (
+                    <span style={{ color: 'var(--ok)' }}>
+                      桌面内置引擎（{info?.runtimeKind === 'system-node'
+                        ? `独立 Node ${info.runtimeNodeVersion ?? ''} · 与软件进程解耦`
+                        : info?.runAsNode
+                          ? 'ELECTRON_RUN_AS_NODE 零依赖回退'
+                          : 'Node 开发模式'}）
+                    </span>
+                  )
                   : 'Vite 开发服务器')}
                 {row('构建状态', !info ? '…'
                   : info.buildState === 'ok' || (info.buildState === undefined && info.built)

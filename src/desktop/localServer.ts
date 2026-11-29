@@ -16,7 +16,7 @@ import { buildZip } from '../core/export/zip';
 import { Player } from '../core/player';
 import { animationBounds, renderPlayer } from '../core/render/softRaster';
 import type { DbSkeletonData, DbTextureAtlasData } from '../core/types';
-import { COLLAB_PREFIX, listActiveLocks, listSessions, lockHolder, readEditorState, readLock } from '../mcp/session';
+import { COLLAB_PREFIX, clearEditorState, listActiveLocks, listSessions, lockHolder, readEditorState, readLock } from '../mcp/session';
 import { createCollabBridge } from '../mcp/collabBridge';
 import { saveToWorkspace, type ManifestEntry } from '../mcp/workspace';
 import { decodePng, encodePng } from '../tools/png';
@@ -385,11 +385,19 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
     }
   };
 
+  let clearWatcherTimers = () => { /* noop */ };
+
   const resetWatchers = () => {
+    clearWatcherTimers();
     for (const w of watchers) { try { w.close(); } catch { /* ignore */ } }
     watchers = [];
     let agentsTimer: ReturnType<typeof setTimeout> | null = null;
     const projTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    clearWatcherTimers = () => {
+      if (agentsTimer) { clearTimeout(agentsTimer); agentsTimer = null; }
+      for (const t of projTimers.values()) clearTimeout(t);
+      projTimers.clear();
+    };
 
     const scheduleAgents = () => {
       if (agentsTimer) clearTimeout(agentsTimer);
@@ -835,6 +843,10 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
           serverPath: options.mcpServerPath,
           execPath: options.execPath,
           runAsNode: spec.zeroDep,
+          runtimeCommand: spec.command,
+          runtimeArgs: spec.args,
+          runtimeKind: spec.runtimeKind,
+          runtimeNodeVersion: spec.nodeVersion ?? null,
           runtimeSpec: spec,
           built,
           buildState: built ? 'ok' : 'missing',
@@ -976,13 +988,28 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
     getWorkspaceDir: () => workspaceDir,
     close: async () => {
       clearInterval(tick);
+      clearWatcherTimers();
       collab.dispose();
       for (const w of watchers) { try { w.close(); } catch { /* ignore */ } }
       watchers = [];
       for (const c of clients) { try { c.end(); } catch { /* ignore */ } }
       clients.clear();
+      try { clearEditorState(workspaceDir); } catch { /* ignore */ }
       try { rmSync(runtimeFile, { force: true }); } catch { /* ignore */ }
-      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      await new Promise<void>((resolveClose) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolveClose();
+        };
+        const timer = setTimeout(finish, 1500);
+        timer.unref?.();
+        server.close(finish);
+        server.closeIdleConnections?.();
+        server.closeAllConnections?.();
+      });
     },
   };
 }

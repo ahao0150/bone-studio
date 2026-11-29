@@ -12,6 +12,9 @@ export interface McpSetupInfo {
   serverPath?: string;
   execPath?: string;
   runAsNode?: boolean;
+  runtimeCommand?: string;
+  runtimeArgs?: string[];
+  runtimeKind?: 'system-node' | 'bundled-electron-node' | 'dev-node';
   projectsDir?: string;
   platform?: string;
 }
@@ -33,19 +36,25 @@ export function mcpSnippets(client: ClientId, os: OsId, root: string, info?: Mcp
   const isDesktop = info?.mode === 'desktop';
   const server = info?.serverPath ? norm(info.serverPath) : `${root}/dist-mcp/server.js`;
   const projects = info?.projectsDir ? norm(info.projectsDir) : `${root}/projects`;
-  const command = isDesktop && info?.runAsNode && info?.execPath ? norm(info.execPath) : 'node';
+  const command = isDesktop
+    ? (info?.runtimeCommand ? norm(info.runtimeCommand) : (info?.runAsNode && info?.execPath ? norm(info.execPath) : 'node'))
+    : 'node';
+  const args = isDesktop && info?.runtimeArgs?.length
+    ? info.runtimeArgs.map((a) => (a.startsWith('--') ? a : norm(a)))
+    : [server];
   const env: Record<string, string> = isDesktop && info?.runAsNode
     ? { ELECTRON_RUN_AS_NODE: '1', BONESTUDIO_PROJECTS: projects }
     : { BONESTUDIO_PROJECTS: projects };
   const shell = os === 'windows' ? 'powershell' : 'bash';
-  const json = JSON.stringify({ mcpServers: { 'bone-studio': { command, args: [server], env } } }, null, 2);
+  const json = JSON.stringify({ mcpServers: { 'bone-studio': { command, args, env } } }, null, 2);
 
   if (isDesktop) {
+    const modeTag = info?.runAsNode ? '内置零外部 Node 依赖模式' : '独立 Node 进程，与软件本体解耦';
     if (client === 'cursor') {
       return [
         {
           id: 'cursor-global',
-          title: 'Cursor 全局 MCP 配置（零外部 Node 依赖）',
+          title: `Cursor 全局 MCP 配置（${modeTag}）`,
           file: os === 'windows' ? '%USERPROFILE%/.cursor/mcp.json' : '~/.cursor/mcp.json',
           lang: 'json',
           note: '推荐直接在上方点击「一键接入」，会自动写入此文件与 Skill。',
@@ -55,12 +64,13 @@ export function mcpSnippets(client: ClientId, os: OsId, root: string, info?: Mcp
     }
     if (client === 'claude') {
       const envFlags = Object.entries(env).map(([k, v]) => `-e ${k}=${v}`).join(' ');
+      const argsFlags = args.map((a) => `"${a}"`).join(' ');
       return [
         {
           id: 'claude-cli',
           title: 'Claude Code CLI 注册命令',
           lang: shell,
-          text: `claude mcp add bone-studio -s user ${envFlags} -- "${command}" "${server}"`,
+          text: `claude mcp add bone-studio -s user ${envFlags} -- "${command}" ${argsFlags}`,
         },
         {
           id: 'claude-json',
@@ -78,7 +88,7 @@ export function mcpSnippets(client: ClientId, os: OsId, root: string, info?: Mcp
         title: 'Codex（~/.codex/config.toml）',
         file: os === 'windows' ? '%USERPROFILE%/.codex/config.toml' : '~/.codex/config.toml',
         lang: 'toml',
-        text: `[mcp_servers.bone-studio]\ncommand = ${JSON.stringify(command)}\nargs = [${JSON.stringify(server)}]\n\n[mcp_servers.bone-studio.env]\n${envToml}`,
+        text: `[mcp_servers.bone-studio]\ncommand = ${JSON.stringify(command)}\nargs = [${args.map((a) => JSON.stringify(a)).join(', ')}]\n\n[mcp_servers.bone-studio.env]\n${envToml}`,
       },
       {
         id: 'generic-json',
@@ -127,8 +137,12 @@ export function agentPrompt(opts: { root: string; os: OsId; editorOrigin: string
   if (info?.mode === 'desktop') {
     const server = info.serverPath ? norm(info.serverPath) : `${root}/dist-mcp/server.js`;
     const projects = info.projectsDir ? norm(info.projectsDir) : `${root}/projects`;
-    const command = info.runAsNode && info.execPath ? norm(info.execPath) : 'node';
+    const command = info.runtimeCommand ? norm(info.runtimeCommand) : (info.runAsNode && info.execPath ? norm(info.execPath) : 'node');
+    const args = info.runtimeArgs?.length
+      ? info.runtimeArgs.map((a) => (a.startsWith('--') ? a : norm(a)))
+      : [server];
     const envNote = info.runAsNode ? `ELECTRON_RUN_AS_NODE=1，BONESTUDIO_PROJECTS=${projects}` : `BONESTUDIO_PROJECTS=${projects}`;
+    const runtimeDesc = info.runAsNode ? '零外部 Node.js 依赖' : '独立 Node 进程，与软件本体解耦';
     return [
       '请帮我把 BoneStudio 桌面版内置的 MCP server 和配套 Skill 接入你自己（当前 agent），然后自检。',
       '',
@@ -136,9 +150,9 @@ export function agentPrompt(opts: { root: string; os: OsId; editorOrigin: string
       `MCP 入口：${server}`,
       `本地工作区：${projects}`,
       '',
-      '配置信息（零外部 Node.js 依赖）：',
+      `配置信息（${runtimeDesc}）：`,
       `- command: "${command}"`,
-      `- args: ["${server}"]`,
+      `- args: ${JSON.stringify(args)}`,
       `- env: ${envNote}`,
       `- Skill 下载：${editorOrigin}/api/mcp/skill.md（保存为你的 skills/bonestudio-mcp/SKILL.md）`,
       '',

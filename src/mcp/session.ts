@@ -148,6 +148,10 @@ export function writeEditorState(projectsDir: string, state: Omit<EditorStateRec
   return rec;
 }
 
+export function clearEditorState(projectsDir: string): void {
+  try { rmSync(editorStatePath(projectsDir), { force: true }); } catch { /* ignore */ }
+}
+
 export function readEditorState(projectsDir: string, now = Date.now()): EditorStateRecord | null {
   const rec = readJson<EditorStateRecord>(editorStatePath(projectsDir));
   if (!rec || !Array.isArray(rec.tabs)) return null;

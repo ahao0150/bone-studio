@@ -10,6 +10,7 @@ buildDependenciesFromSource: false
 files:
   - "dist/**/*"
   - "tools/desktop/main.cjs"
+  - "tools/desktop/launchGuard.cjs"
   - "tools/desktop/preload.cjs"
   - "tools/desktop/icon.png"
   - "package.json"
