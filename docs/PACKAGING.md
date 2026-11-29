@@ -130,3 +130,23 @@ CDP 读回标题 / `file://` URL / `window.__boneStudio === undefined`，再用 
 | Windows 桌面产物（Electron 自带运行时，免安装） | ✅ 已完成：`npm run package:desktop` → `release/BoneStudio-win32-x64/BoneStudio.exe`（见第 6 节） |
 | **MCP 接口（给 agent 驱动编辑器）** | ✅ 已落地：`src/mcp/server.ts` + `tools.ts`，7 个工具（open_project / skeleton_summary / bones_list / animations_list / bone_transform_get / bone_keyframe_set / skeleton_export），零依赖 stdio JSON-RPC；见 `docs/MCP.md` |
 | AI 扩展接口（自然语言打关键帧 / 动作生成 / 口型表情） | ✅ `src/ai/pluginApi.ts` + `capabilities.ts`：`lip-sync` 与 `motion-transfer` 两个 capability 已注册，经 MCP 的 `ai_plan` / `ai_apply` 驱动 |
+
+## 7. 安装包与磁盘空间（实测坑）
+
+`npm run dist:win` 产出 `release/BoneStudio-Setup-<ver>-x64.exe`（NSIS，按用户安装到
+`%LOCALAPPDATA%\Programs\BoneStudio`）。
+
+**安装前 C: 至少留 2 GB**：NSIS 在磁盘写满时**不报错**，只会把解压到一半的文件留下 ——
+典型现象是新 `BoneStudio.exe` 已在、但 `snapshot_blob.bin` / `v8_context_snapshot.bin` /
+`vulkan-1.dll` 缺失，双击快捷方式无窗口，`%LOCALAPPDATA%\Programs\BoneStudio\debug.log` 里只有：
+
+```
+FATAL:gin\v8_initializer.cc:675] Error loading V8 startup snapshot file
+```
+
+排查口径：
+- 安装目录应包含 19 项（`BoneStudio.exe`、`resources.pak` 12.4 MB、两个 snapshot 文件、
+  `vulkan-1.dll`、`vk_swiftshader*`、`locales/`、`resources/`）。
+- `7za l release/BoneStudio-Setup-*.exe` 能看到同样的文件清单；包内齐全而目录缺失 = 安装时空间不足。
+- 本安装器的 `/S` 静默模式会返回退出码 2（不安装），请用交互安装；复制 `release/win-unpacked`
+  整目录到安装目录也能应急，但没有卸载器。
