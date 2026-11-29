@@ -2,7 +2,7 @@ declare const __APP_VERSION__: string | undefined;
 
 export const APP_VERSION: string = typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__
   ? __APP_VERSION__
-  : '1.0.1';
+  : '1.0.2';
 
 export const GITHUB_REPO = 'ahao0150/bone-studio';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO}`;

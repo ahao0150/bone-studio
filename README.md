@@ -3,7 +3,7 @@
 Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能导入 Spine 4.1 / 4.2。舞台、时间轴和曲线都在一个窗口里；需要时可以把当前工程交给 AI，通过内置 MCP 接着改。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.1-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.1)
+[![Release](https://img.shields.io/badge/release-v1.0.2-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.2)
 
 > 本项目是独立实现，与 DragonBones、Egret 及其维护方没有关联，也没有得到背书。
 > 仓库里没有官方源码、官方运行时、官方示例或反编译产物。
@@ -11,15 +11,15 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 ## 下载
 
-**BoneStudio 1.0.1 · Windows 64 位**
+**BoneStudio 1.0.2 · Windows 64 位**
 
-[下载 BoneStudio-Setup-1.0.1-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.1/BoneStudio-Setup-1.0.1-x64.exe)
+[下载 BoneStudio-Setup-1.0.2-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.2/BoneStudio-Setup-1.0.2-x64.exe)
 
 | | |
 |---|---|
 | 系统 | Windows 10 / 11，64 位 |
-| 安装包 | `BoneStudio-Setup-1.0.1-x64.exe`（116 MB） |
-| SHA256 | `79d7cdaaf32f62ec8b892ae58dc465ae9a2dfcd65bc9912ae9c025d067b8316c` |
+| 安装包 | `BoneStudio-Setup-1.0.2-x64.exe`（116 MB） |
+| SHA256 | `625caa8f0fce3801184a0db81b067a7942c43d6b5089cf028230c18de34545e8` |
 
 安装时可以改目录。装完后桌面和开始菜单都会有 BoneStudio。打开软件后，用菜单 **帮助 → 关于** 核对版本，也可以在那里检查 GitHub 上有没有更新。
 
@@ -31,9 +31,9 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 ### 欢迎页
 
-![BoneStudio 欢迎页：本地工作区、五个内置示例，以及 AI · MCP 中心](docs/screenshot-desktop-hub.png)
+![BoneStudio 欢迎页：内置示例和右上角的 AI · MCP 入口](docs/screenshot-desktop-hub.png)
 
-欢迎页分成本地工作区、AI 协作工程和内置示例。工程写在本机目录里。左下角可以打开工作区文件夹，或换到另一个目录。
+欢迎页列出本机项目和内置示例。工程写在本机目录里；打开文件夹或切换工作区在顶栏和欢迎页的动作按钮里。右上角 **AI · MCP** 进入服务中心。
 
 五个内置示例可以直接打开：
 
@@ -66,7 +66,7 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 ![AI · MCP 服务中心：一键接入 Cursor、Claude Code 和 Codex CLI](docs/screenshot-desktop-mcp.png)
 
-桌面版自己带 MCP，不需要再装一套 Node。欢迎页进入 **AI · MCP 中心**，当前引擎提供 63 个工具，可以一键写入：
+桌面版自己带 MCP，不需要再装一套 Node。欢迎页进入 **AI · MCP 中心**，当前引擎提供 65 个工具，可以一键写入：
 
 - Cursor（`~/.cursor/mcp.json` 和对应 Skill）
 - Claude Code
