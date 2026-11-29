@@ -2,6 +2,7 @@
 !include "x64.nsh"
 !include "LogicLib.nsh"
 
+Name "${PRODUCT_NAME}"
 RequestExecutionLevel user
 BrandingText "${PRODUCT_NAME} ${VERSION}"
 InstallDir "$LOCALAPPDATA\Programs\${PRODUCT_FILENAME}"
@@ -35,9 +36,9 @@ Section "install" INSTALL_SECTION_ID
   WriteUninstaller "$INSTDIR\Uninstall ${PRODUCT_FILENAME}.exe"
 
   CreateDirectory "$SMPROGRAMS\${SHORTCUT_NAME}"
-  CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME}\${SHORTCUT_NAME}.lnk" "$INSTDIR\${PRODUCT_FILENAME}.exe"
-  CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME}\Uninstall ${SHORTCUT_NAME}.lnk" "$INSTDIR\Uninstall ${PRODUCT_FILENAME}.exe"
-  CreateShortCut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$INSTDIR\${PRODUCT_FILENAME}.exe"
+  CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME}\${SHORTCUT_NAME}.lnk" "$INSTDIR\${PRODUCT_FILENAME}.exe" "" "$INSTDIR\resources\icon.ico" 0
+  CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME}\Uninstall ${SHORTCUT_NAME}.lnk" "$INSTDIR\Uninstall ${PRODUCT_FILENAME}.exe" "" "$INSTDIR\resources\icon.ico" 0
+  CreateShortCut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$INSTDIR\${PRODUCT_FILENAME}.exe" "" "$INSTDIR\resources\icon.ico" 0
 
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_GUID}" "DisplayName" "${UNINSTALL_DISPLAY_NAME}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_GUID}" "DisplayVersion" "${VERSION}"

@@ -7,6 +7,7 @@ import type { ToolId } from './chrome';
 import type { BoneTransformValues } from '../core/editing';
 import type { GroupTransformPatch } from '../core/multiTransform';
 import { WelcomeScreen, type WelcomeAiProject, type WelcomeSample } from './WelcomeScreen';
+import type { WorkspaceProjectItem } from './app/useDesktopWorkspace';
 import type { RecentEntry } from '../core/project/settings';
 import type { StageFilter } from '../core/stageFilter';
 import { StageFilterBar } from './StageFilterBar';
@@ -57,7 +58,7 @@ export interface ViewerProps {
   /** 欢迎页是当前页：舞台只渲染欢迎内容，文档页签仍可切回去 */
   welcome?: boolean;
   /** P-19 选项卡管理：同时打开的文档（官方 CloseTabButton 的 关闭 / 关闭其他 / 关闭全部） */
-  documents?: Array<{ id: string; name: string }>;
+  documents?: Array<{ id: string; name: string; dirty?: boolean }>;
   activeDocId?: string | null;
   onActivateDoc?: (id: string) => void;
   onCloseDoc?: (id: string) => void;
@@ -79,10 +80,22 @@ export interface ViewerProps {
   onNewFromAiProject?: (name: string) => void;
   /** 删除 AI 工程（磁盘目录一起删，宿主负责确认） */
   onDeleteAiProject?: (name: string) => void;
+  isDesktop?: boolean;
+  workspaceDir?: string;
+  workspaceProjects?: WorkspaceProjectItem[];
+  activeAgentCount?: number;
+  mcpReady?: boolean;
+  onSwitchWorkspace?: () => void;
+  onOpenWorkspaceFolder?: () => void;
+  onOpenAiPanel?: () => void;
+  onRevealProject?: (name: string) => void;
+  onRenameProject?: (name: string) => void;
   recents?: RecentEntry[];
   onNewProject?: () => void;
   onLoadRecent?: (entry: RecentEntry) => void;
   onRemoveRecent?: (entry: RecentEntry) => void;
+  onClearRecents?: () => void;
+  onRevealRecentPath?: (absPath: string) => void;
   /** 欢迎页卡片封面：`coverKey(kind, name)` → data URL */
   covers?: Record<string, string>;
   /** 欢迎页卡片悬停：第一个动画的帧序列 */
@@ -194,7 +207,7 @@ export function Viewer(props: ViewerProps) {
   const divider = <span className="vf-divider" />;
   const gridTool = tool === 'mesh' || tool === 'meshAdd' || tool === 'meshDelete' || tool === 'meshOutline';
   const showingWelcome = Boolean(props.welcome) || !player;
-  const docTabs: Array<{ id: string; name: string; pinned?: boolean }> = [
+  const docTabs: Array<{ id: string; name: string; pinned?: boolean; dirty?: boolean }> = [
     { id: '__welcome', name: '欢迎', pinned: true },
     ...(documents ?? []),
   ];
@@ -205,9 +218,12 @@ export function Viewer(props: ViewerProps) {
         {docTabs.map((doc) => (
           <div
             key={doc.id}
-            className={`doc-tab${doc.pinned ? ' pinned' : ''}${doc.id === activeTabId ? ' active' : ''}`}
+            className={`doc-tab${doc.pinned ? ' pinned' : ''}${doc.id === activeTabId ? ' active' : ''}${doc.dirty ? ' dirty' : ''}`}
             data-doc-tab={doc.id}
-            title={doc.pinned ? '欢迎（固定，不可关闭）' : `${doc.name}（右键：关闭 / 关闭其他 / 关闭全部 / 打开所在文件夹）`}
+            data-doc-dirty={doc.dirty ? '1' : undefined}
+            title={doc.pinned
+              ? '欢迎（固定，不可关闭）'
+              : `${doc.name}${doc.dirty ? '（未保存）' : ''}（右键：关闭 / 关闭其他 / 关闭全部 / 打开所在文件夹）`}
             onClick={() => onActivateDoc?.(doc.id)}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -225,7 +241,10 @@ export function Viewer(props: ViewerProps) {
             }}
           >
             <Icon name={doc.pinned ? 'logo' : 'image'} size={12} />
-            {doc.name}
+            <span className="doc-tab-name">{doc.name}</span>
+            {doc.dirty && (
+              <span className="doc-tab-dirty" data-doc-dirty-mark="" title="有未保存的更改">*</span>
+            )}
             {!doc.pinned && !props.readonlyMode && (
               <button
                 type="button"
@@ -364,6 +383,16 @@ export function Viewer(props: ViewerProps) {
             onOpenAiProject={props.onOpenAiProject}
             onNewFromAiProject={props.onNewFromAiProject}
             onDeleteAiProject={props.onDeleteAiProject}
+            isDesktop={props.isDesktop}
+            workspaceDir={props.workspaceDir}
+            workspaceProjects={props.workspaceProjects}
+            activeAgentCount={props.activeAgentCount}
+            mcpReady={props.mcpReady}
+            onSwitchWorkspace={props.onSwitchWorkspace}
+            onOpenWorkspaceFolder={props.onOpenWorkspaceFolder}
+            onOpenAiPanel={props.onOpenAiPanel}
+            onRevealProject={props.onRevealProject}
+            onRenameProject={props.onRenameProject}
             recents={recents ?? []}
             onNewProject={() => onNewProject?.()}
             onOpenFiles={onOpenFiles}
@@ -372,6 +401,8 @@ export function Viewer(props: ViewerProps) {
             onLoadSample={(sample) => onLoadSample?.(sample)}
             onLoadRecent={(entry) => onLoadRecent?.(entry)}
             onRemoveRecent={(entry) => props.onRemoveRecent?.(entry)}
+            onClearRecents={props.onClearRecents}
+            onRevealRecentPath={props.onRevealRecentPath}
             covers={props.covers ?? {}}
             onPreviewAnimation={props.onPreviewAnimation}
           />

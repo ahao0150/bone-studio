@@ -6,24 +6,29 @@
 :root {
   color-scheme: dark;
 
-  /* Neutral cool charcoal stepped surfaces */
-  --bg-app: #0d0e11;
-  --bg-sunken: #131418;
-  --bg-input: #131418;
-  --bg-panel-alt: #14161a;
-  --bg-panel: #181a1f;
-  --bg-header: #1d2026;
-  --bg-elevated: #22252d;
-  --bg-hover: #282c36;
-  --bg-doc: #17191e;
-  --bg-row: #181a1f;
-  --bg-row-alt: #1b1d23;
+  /* Neutral cool charcoal stepped surfaces (Obsidian AI Studio v2) */
+  --bg-app: #0b0c10;
+  --bg-sunken: #101218;
+  --bg-input: #101218;
+  --bg-panel-alt: #12141c;
+  --bg-panel: #151822;
+  --bg-header: #161923;
+  --bg-elevated: #1d212e;
+  --bg-hover: #252a39;
+  --bg-doc: #11131a;
+  --bg-row: #151822;
+  --bg-row-alt: #181b26;
 
-  /* Cobalt primary accent & semantic colors */
+  /* Cobalt & AI indigo-violet accent tokens */
   --accent: #4f8cff;
-  --accent-soft: #73a5ff;
+  --accent-soft: #78a9ff;
   --accent-bg: rgba(79, 140, 255, 0.16);
-  --accent-border: rgba(79, 140, 255, 0.42);
+  --accent-border: rgba(79, 140, 255, 0.44);
+  --ai-accent: #7c6cff;
+  --ai-soft: #a69bff;
+  --ai-bg: rgba(124, 108, 255, 0.14);
+  --ai-border: rgba(124, 108, 255, 0.40);
+  --ai-grad: linear-gradient(135deg, #4f8cff 0%, #7c6cff 100%);
   --bg-active: rgba(79, 140, 255, 0.22);
   --ok: #34d399;
   --warn: #f5b74f;
@@ -247,9 +252,22 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 
 /* ---------- menu bar ---------- */
 .menubar {
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 36px; padding: 0 12px;
-  background: var(--bg-header); border-bottom: 1px solid var(--line);
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 38px; padding: 0 10px;
+  background: linear-gradient(180deg, rgba(25, 29, 41, 0.96), var(--bg-header));
+  border-bottom: 1px solid var(--line);
   box-shadow: var(--inner-highlight);
+}
+.menubar.is-desktop {
+  padding-right: 0;
+  -webkit-app-region: drag;
+}
+.menubar.is-desktop button,
+.menubar.is-desktop select,
+.menubar.is-desktop input,
+.menubar.is-desktop a,
+.menubar.is-desktop .menu-pop,
+.menubar.is-desktop .win-controls {
+  -webkit-app-region: no-drag;
 }
 .menubar-left {
   display: flex; align-items: center; gap: 2px; white-space: nowrap; justify-self: start;
@@ -258,7 +276,7 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
   display: flex; align-items: center; justify-content: center; justify-self: center;
 }
 .menubar-right {
-  display: flex; align-items: center; justify-content: flex-end; gap: 2px; white-space: nowrap; justify-self: end;
+  display: flex; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; justify-self: end;
 }
 .menubar-right select { max-width: 180px; }
 .menubar .brand {
@@ -267,10 +285,46 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 }
 .menubar .brand-mark {
   display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--radius-sm);
-  background: var(--accent-bg); border: 1px solid var(--accent-border); color: var(--accent-soft);
+  background: var(--ai-grad); border: 1px solid rgba(255, 255, 255, 0.18); color: #ffffff;
+  box-shadow: 0 2px 10px rgba(96, 124, 255, 0.35), var(--inner-highlight);
+}
+.menubar .brand svg { color: #ffffff; }
+
+.ai-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+  border-radius: 999px; border: 1px solid var(--ai-border);
+  background: linear-gradient(135deg, rgba(79, 140, 255, 0.14), rgba(124, 108, 255, 0.16));
+  color: var(--text-bright); font-size: 11px; font-weight: 500; cursor: pointer;
   box-shadow: var(--inner-highlight);
 }
-.menubar .brand svg { color: var(--accent-soft); }
+.ai-pill:hover {
+  border-color: var(--ai-soft);
+  background: linear-gradient(135deg, rgba(79, 140, 255, 0.24), rgba(124, 108, 255, 0.26));
+}
+.ai-pill svg { color: var(--ai-soft); }
+.ai-pill-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--text-mute);
+}
+.ai-pill.ready .ai-pill-dot {
+  background: var(--ok);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+}
+.ai-pill-count {
+  min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
+  background: var(--ai-accent); color: #ffffff; font-family: var(--mono);
+  font-size: 10px; line-height: 15px; text-align: center;
+}
+
+.win-controls {
+  display: inline-flex; align-items: stretch; height: 38px; margin-left: 4px;
+}
+.win-btn {
+  width: 44px; height: 38px; display: grid; place-items: center;
+  border-radius: 0; border: 0; background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.win-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-bright); }
+.win-btn.close:hover { background: #e5484d; color: #ffffff; }
 .menu-item { position: relative; }
 .menu-item > button {
   background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm);
@@ -299,6 +353,13 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
   padding: 0 4px; border-radius: var(--radius-xs); background: rgba(255, 255, 255, 0.04);
 }
 .menu-pop hr { border: 0; border-top: 1px solid var(--line-soft); margin: 4px 6px; }
+.menu-sub-wrap { position: relative; }
+.menu-sub-wrap.open > button { background: var(--accent-bg); color: var(--text-bright); }
+.menu-sub-arrow { color: var(--text-mute); font-size: 13px; line-height: 1; padding-left: 8px; }
+.menu-pop.menu-sub {
+  position: absolute; top: -4px; left: calc(100% - 2px); min-width: 248px; max-width: 340px; z-index: 42;
+}
+.menu-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
 .menubar .doc-title { flex: 1; text-align: center; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 12px; }
 .menubar .workbar {
   display: inline-flex; align-items: center; gap: 2px; padding: 2px;

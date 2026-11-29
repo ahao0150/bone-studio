@@ -122,55 +122,120 @@ export interface RecentEntry {
   name: string;
   /** 最近一次打开的时间戳 */
   at: number;
+  /** 桌面版外部工程磁盘主路径（文件或文件夹） */
+  filePath?: string;
+  /** 桌面版多选打开时的原始文件路径列表 */
+  paths?: string[];
+  /** 是否以文件夹形式打开 */
+  isFolder?: boolean;
+  /** 格式展示标签（如 DragonBones 工程 (.dbproj)） */
+  formatLabel?: string;
 }
 
+export type RecentInput = Omit<RecentEntry, 'at'> & { at?: number };
+
 export const RECENTS_KEY = 'bonestudio.recents';
-export const RECENTS_MAX = 8;
+export const RECENTS_MAX = 12;
+
+export function recentIdentityMatch(
+  a: Pick<RecentEntry, 'kind' | 'name' | 'filePath'>,
+  b: Pick<RecentEntry, 'kind' | 'name' | 'filePath'>,
+): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.filePath && b.filePath) {
+    return a.filePath.toLowerCase() === b.filePath.toLowerCase();
+  }
+  if (!a.filePath && !b.filePath) return a.name === b.name;
+  return false;
+}
+
+export function normalizeRecentEntry(raw: unknown): RecentEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Partial<RecentEntry>;
+  if (item.kind !== 'sample' && item.kind !== 'file' && item.kind !== 'workspace') return null;
+  if (typeof item.name !== 'string' || !item.name.trim()) return null;
+  const out: RecentEntry = {
+    kind: item.kind,
+    name: item.name,
+    at: typeof item.at === 'number' && Number.isFinite(item.at) ? item.at : 0,
+  };
+  if (typeof item.filePath === 'string' && item.filePath.trim()) out.filePath = item.filePath.trim();
+  if (Array.isArray(item.paths)) {
+    const cleanPaths = item.paths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
+    if (cleanPaths.length > 0) out.paths = cleanPaths;
+  }
+  if (typeof item.isFolder === 'boolean') out.isFolder = item.isFolder;
+  if (typeof item.formatLabel === 'string' && item.formatLabel.trim()) out.formatLabel = item.formatLabel.trim();
+  return out;
+}
+
+export function sanitizeRecentsList(list: unknown): RecentEntry[] {
+  if (!Array.isArray(list)) return [];
+  const out: RecentEntry[] = [];
+  for (const item of list) {
+    const norm = normalizeRecentEntry(item);
+    if (!norm) continue;
+    if (out.some((existing) => recentIdentityMatch(existing, norm))) continue;
+    out.push(norm);
+  }
+  return out.sort((a, b) => b.at - a.at).slice(0, RECENTS_MAX);
+}
+
+export function pushRecentToList(list: readonly RecentEntry[], entry: RecentInput, now = Date.now()): RecentEntry[] {
+  const norm = normalizeRecentEntry({ ...entry, at: entry.at ?? now });
+  if (!norm) return [...list].slice(0, RECENTS_MAX);
+  return [
+    norm,
+    ...list.filter((item) => !recentIdentityMatch(item, norm)),
+  ].slice(0, RECENTS_MAX);
+}
+
+export function removeRecentFromList(
+  list: readonly RecentEntry[],
+  target: Pick<RecentEntry, 'kind' | 'name' | 'filePath'>,
+): RecentEntry[] {
+  return list.filter((item) => !recentIdentityMatch(item, target));
+}
 
 /** 读取最近列表：坏数据回落空数组，非法项逐条过滤。 */
 export function readRecents(storage: Pick<globalThis.Storage, 'getItem'> | null | undefined): RecentEntry[] {
   const raw = storage?.getItem(RECENTS_KEY);
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((entry): entry is RecentEntry => {
-        if (!entry || typeof entry !== 'object') return false;
-        const item = entry as Partial<RecentEntry>;
-        return (item.kind === 'sample' || item.kind === 'file' || item.kind === 'workspace')
-          && typeof item.name === 'string' && item.name.length > 0;
-      })
-      .map((entry) => ({ kind: entry.kind, name: entry.name, at: typeof entry.at === 'number' ? entry.at : 0 }))
-      .sort((a, b) => b.at - a.at)
-      .slice(0, RECENTS_MAX);
+    return sanitizeRecentsList(JSON.parse(raw));
   } catch {
     return [];
   }
 }
 
-/** 把一项推到最前（同 kind + name 去重），只保留 RECENTS_MAX 条，并写回存储。 */
-export function pushRecent(
-  storage: Pick<globalThis.Storage, 'getItem' | 'setItem'> | null | undefined,
-  entry: { kind: RecentEntry['kind']; name: string },
-  now = Date.now(),
-): RecentEntry[] {
-  const next = [
-    { kind: entry.kind, name: entry.name, at: now },
-    ...readRecents(storage).filter((item) => !(item.kind === entry.kind && item.name === entry.name)),
-  ].slice(0, RECENTS_MAX);
+export function writeRecents(storage: Pick<globalThis.Storage, 'setItem'> | null | undefined, list: readonly RecentEntry[]): void {
   try {
-    storage?.setItem(RECENTS_KEY, JSON.stringify(next));
+    storage?.setItem(RECENTS_KEY, JSON.stringify(list.slice(0, RECENTS_MAX)));
   } catch {
     // 存储不可用时静默忽略
   }
+}
+
+/** 把一项推到最前（同 kind + filePath 或 kind + name 去重），只保留 RECENTS_MAX 条，并写回存储。 */
+export function pushRecent(
+  storage: Pick<globalThis.Storage, 'getItem' | 'setItem'> | null | undefined,
+  entry: RecentInput,
+  now = Date.now(),
+): RecentEntry[] {
+  const next = pushRecentToList(readRecents(storage), entry, now);
+  writeRecents(storage, next);
+  return next;
+}
+
+export function removeRecent(
+  storage: Pick<globalThis.Storage, 'getItem' | 'setItem'> | null | undefined,
+  target: Pick<RecentEntry, 'kind' | 'name' | 'filePath'>,
+): RecentEntry[] {
+  const next = removeRecentFromList(readRecents(storage), target);
+  writeRecents(storage, next);
   return next;
 }
 
 export function clearRecents(storage: Pick<globalThis.Storage, 'setItem'> | null | undefined): void {
-  try {
-    storage?.setItem(RECENTS_KEY, '[]');
-  } catch {
-    // 同上
-  }
+  writeRecents(storage, []);
 }

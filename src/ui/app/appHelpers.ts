@@ -1,5 +1,6 @@
 import { Player } from '../../core/player';
 import { decodeDbbin } from '../../core/parse/dbbinDecode';
+import { serializeSkeletonData } from '../../core/parse/ske';
 import type { DbTextureAtlasData } from '../../core/types';
 import type { MenuDef, ToolId } from '../chrome';
 
@@ -43,7 +44,7 @@ export function readonlyMenus(menus: MenuDef[]): MenuDef[] {
         items: m.items.map((it) => (
           it.kind === 'sep' || (it.label && READONLY_FILE_ALLOW.has(it.label))
             ? it
-            : { ...it, disabled: true }
+            : { ...it, disabled: true, children: undefined }
         )),
       };
     }
@@ -98,6 +99,8 @@ export interface PendingLoad {
   initialArmature?: string;
   /** 打开来源：Spine 导入的文档在页签/提示里标出来（保存仍是普通 DB 工程） */
   source?: 'file' | 'spine';
+  /** 桌面版外部工程磁盘主路径（Ctrl+S 覆盖与资源管理器定位） */
+  externalPath?: string;
 }
 
 export interface NoticeAction {
@@ -133,6 +136,21 @@ export interface OpenDocument {
   project?: Record<string, unknown>;
   projectName?: string;
   workspaceName?: string;
+  /** 最近一次打开或保存时的骨架+图集指纹，用于判断是否有未保存更改 */
+  savedSignature?: string;
+  dirty?: boolean;
+  /** 桌面版外部工程磁盘路径 */
+  externalPath?: string;
+}
+
+export function computeDocumentSignature(player: Player | null, texture: DbTextureAtlasData | null): string {
+  if (!player) return '';
+  return `${serializeSkeletonData(player.doc)}|${texture ? JSON.stringify(texture) : ''}`;
+}
+
+export function isDocumentDirty(doc: OpenDocument): boolean {
+  if (doc.savedSignature === undefined) return Boolean(doc.dirty);
+  return computeDocumentSignature(doc.player, doc.texture) !== doc.savedSignature;
 }
 
 /** Canvas backdrops. `checker` mirrors DragonBones 的舞台底纹

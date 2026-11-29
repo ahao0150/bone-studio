@@ -4,6 +4,7 @@
  * 打开 `?aiproject=<name>&live=1` 的页面会在 `rev` 变化时原地更新（SSE，兜底整页重载） → agent 的每次写入都能在编辑器里看到。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DbSkeletonData, DbTextureAtlasData } from '../core/types';
@@ -73,11 +74,35 @@ export function loadFromWorkspace(name: string): { ske: unknown; tex: DbTextureA
   };
 }
 
-/** 找到正在跑、且在服务这个工作区的编辑器 dev server */
+function desktopRuntimeUrl(): string | null {
+  try {
+    const base = process.platform === 'win32'
+      ? (process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'))
+      : process.platform === 'darwin'
+        ? join(homedir(), 'Library', 'Application Support')
+        : (process.env.XDG_CONFIG_HOME || join(homedir(), '.config'));
+    const file = join(base, 'BoneStudio', 'runtime.json');
+    if (!existsSync(file)) return null;
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as { port?: unknown };
+    const port = Number(raw.port);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) return `http://127.0.0.1:${port}`;
+  } catch { /* ignore */ }
+  return null;
+}
+
+/** 找到正在跑、且在服务这个工作区的编辑器（桌面端或 dev server） */
 export async function findEditorUrl(): Promise<string | null> {
-  const candidates = process.env.BONESTUDIO_EDITOR_URL
-    ? [process.env.BONESTUDIO_EDITOR_URL]
-    : [5178, 5179, 5180, 5181].map((p) => `http://127.0.0.1:${p}`);
+  const candidates: string[] = [];
+  if (process.env.BONESTUDIO_EDITOR_URL) {
+    candidates.push(process.env.BONESTUDIO_EDITOR_URL);
+  } else {
+    const desktopUrl = desktopRuntimeUrl();
+    if (desktopUrl) candidates.push(desktopUrl);
+    for (const p of [5178, 5179, 5180, 5181]) {
+      const url = `http://127.0.0.1:${p}`;
+      if (!candidates.includes(url)) candidates.push(url);
+    }
+  }
   const names = new Set(readManifest().samples.map((s) => s.name));
   for (const base of candidates) {
     try {

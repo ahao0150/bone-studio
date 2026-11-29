@@ -154,6 +154,12 @@ const PATHS: Record<string, { d: string; fill?: boolean }[]> = {
   ],
   distribute: [{ d: 'M5 7v10M12 4v16M19 7v10' }],
   marquee: [{ d: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5' }],
+  sparkle: [{ d: 'M12 3l2.2 6.2L20 11.5l-5.8 2.3L12 20l-2.2-6.2L4 11.5l5.8-2.3z' }],
+  edit: [{ d: 'M4 20h4l10.5-10.5a2 2 0 0 0-2.8-2.8L5.2 17.2z' }, { d: 'M13.5 6.5l4 4' }],
+  external: [{ d: 'M14 4h6v6M20 4l-9 9M10 6H5v13h13v-5' }],
+  winMin: [{ d: 'M5 12h14' }],
+  winMax: [{ d: 'M5.5 5.5h13v13h-13z' }],
+  winRestore: [{ d: 'M8 5.5h10.5V16' }, { d: 'M5.5 8.5h10v10h-10z' }],
 };
 
 export type IconName = keyof typeof PATHS | string;

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icons';
 import { t } from '../i18n';
+import { getDesktopBridge } from './app/desktopBridge';
 
 export type ToolId =
   | 'select' | 'pose' | 'bone' | 'weight'
@@ -138,6 +139,10 @@ export interface MenuEntry {
   disabled?: boolean;
   checked?: boolean;
   kind?: 'item' | 'sep';
+  children?: MenuEntry[];
+  rawLabel?: boolean;
+  title?: string;
+  dataHook?: string;
 }
 
 export interface MenuDef {
@@ -160,18 +165,24 @@ export function MenuBar({
   right?: ReactNode;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [subOpen, setSubOpen] = useState<number | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    setSubOpen(null);
     if (!open) return;
     const close = (event: MouseEvent) => {
-      if (!hostRef.current?.contains(event.target as Node)) setOpen(null);
+      if (!hostRef.current?.contains(event.target as Node)) {
+        setOpen(null);
+        setSubOpen(null);
+      }
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
       setOpen(null);
+      setSubOpen(null);
     };
     document.addEventListener('mousedown', close);
     window.addEventListener('keydown', onKey, true);
@@ -181,8 +192,23 @@ export function MenuBar({
     };
   }, [open]);
 
+  const closeAllMenus = () => {
+    setOpen(null);
+    setSubOpen(null);
+  };
+
+  const desktopBridge = getDesktopBridge();
   return (
-    <div className="menubar" ref={hostRef}>
+    <div
+      className={`menubar${desktopBridge ? ' is-desktop' : ''}`}
+      ref={hostRef}
+      onDoubleClick={(event) => {
+        if (!desktopBridge) return;
+        const target = event.target as HTMLElement;
+        if (target.closest('button, select, input, a, .menu-pop')) return;
+        void desktopBridge.toggleMaximize();
+      }}
+    >
       <div className="menubar-left">
         <span className="brand">
           <span className="brand-mark"><Icon name="logo" size={13} /></span>
@@ -198,19 +224,68 @@ export function MenuBar({
             </button>
             {open === menu.label && (
               <div className="menu-pop">
-                {menu.items.map((entry, index) => entry.kind === 'sep' ? (
-                  <hr key={`sep-${index}`} />
-                ) : (
-                  <button
-                    key={`${entry.label ?? ''}-${index}`}
-                    className={entry.checked ? 'checked' : undefined}
-                    disabled={entry.disabled}
-                    onClick={() => { setOpen(null); entry.onSelect?.(); }}
-                  >
-                    <span>{entry.checked ? '✓ ' : ''}{t(entry.label ?? '')}</span>
-                    {entry.accel && <kbd>{entry.accel}</kbd>}
-                  </button>
-                ))}
+                {menu.items.map((entry, index) => {
+                  if (entry.kind === 'sep') return <hr key={`sep-${index}`} />;
+                  const hasChildren = Boolean(entry.children && entry.children.length > 0);
+                  const displayLabel = entry.rawLabel ? (entry.label ?? '') : t(entry.label ?? '');
+                  if (hasChildren) {
+                    return (
+                      <div
+                        key={`${entry.label ?? ''}-${index}`}
+                        className={`menu-sub-wrap${subOpen === index ? ' open' : ''}`}
+                        onMouseEnter={() => { if (!entry.disabled) setSubOpen(index); }}
+                      >
+                        <button
+                          type="button"
+                          disabled={entry.disabled}
+                          title={entry.title}
+                          data-menu-item={entry.dataHook}
+                          onClick={() => { if (!entry.disabled) setSubOpen(subOpen === index ? null : index); }}
+                        >
+                          <span>{displayLabel}</span>
+                          <span className="menu-sub-arrow">›</span>
+                        </button>
+                        {subOpen === index && !entry.disabled && (
+                          <div className="menu-pop menu-sub" data-menu-sub="">
+                            {entry.children!.map((sub, subIdx) => (
+                              sub.kind === 'sep' ? (
+                                <hr key={`sub-sep-${subIdx}`} />
+                              ) : (
+                                <button
+                                  key={`${sub.label ?? ''}-${subIdx}`}
+                                  type="button"
+                                  className={sub.checked ? 'checked' : undefined}
+                                  disabled={sub.disabled}
+                                  title={sub.title}
+                                  data-menu-item={sub.dataHook}
+                                  onClick={() => { closeAllMenus(); sub.onSelect?.(); }}
+                                >
+                                  <span className="menu-item-label">{sub.checked ? '✓ ' : ''}{sub.rawLabel ? (sub.label ?? '') : t(sub.label ?? '')}</span>
+                                  {sub.accel && <kbd>{sub.accel}</kbd>}
+                                </button>
+                              )
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      key={`${entry.label ?? ''}-${index}`}
+                      type="button"
+                      className={entry.checked ? 'checked' : undefined}
+                      disabled={entry.disabled}
+                      title={entry.title}
+                      data-menu-item={entry.dataHook}
+                      onMouseEnter={() => setSubOpen(null)}
+                      onClick={() => { closeAllMenus(); entry.onSelect?.(); }}
+                    >
+                      <span>{entry.checked ? '✓ ' : ''}{displayLabel}</span>
+                      {entry.accel && <kbd>{entry.accel}</kbd>}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

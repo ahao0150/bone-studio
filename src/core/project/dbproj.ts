@@ -304,6 +304,185 @@ export function wrapSkeletonAsProject(doc: Record<string, unknown>): DbprojDocum
   };
 }
 
+export interface DbprojSubTextureMeta {
+  name?: string;
+  width?: number;
+  height?: number;
+  frameWidth?: number;
+  frameHeight?: number;
+}
+
+export interface DbprojTextureAtlasLike {
+  SubTexture?: DbprojSubTextureMeta[];
+}
+
+export interface BuildDbprojSaveOptions {
+  /** `library/` 下图集配置去掉 `.json` 的相对路径（例如 `ubbie_tex`），对应官方 `display.textureName` */
+  textureName?: string | null;
+  /** 配套图集数据，用于精准匹配 `SubTexture` 切片并补齐缺失的 `display.width`/`height` */
+  texture?: DbprojTextureAtlasLike | null;
+}
+
+function normalizeDbprojTextureName(raw: string | null | undefined): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.json$/i, '');
+}
+
+function isVisualDisplayType(rawType: unknown): boolean {
+  return rawType === undefined
+    || rawType === null
+    || rawType === ''
+    || rawType === 'image'
+    || rawType === 0
+    || rawType === 'mesh'
+    || rawType === 2;
+}
+
+/**
+ * 将 `.dbproj` 骨架中所有匹配图集切片的 `image`/`mesh` display 绑定到 `library/<textureName>.json`：
+ * 官方 DragonBones Pro 扫描 `library/<stem>.json` + `.png` 时，子纹理库键为 `<stem>@<subTextureName>`；
+ * 解析 `.dbproj` display 时只有在 `display.textureName` 非空才会拼接 `<textureName>@<path||name>`，
+ * 否则按无前缀散图路径查找，导致舞台全红 MISSING。
+ *
+ * 本函数返回新对象，不修改入参。
+ */
+export function bindDbprojTextureAtlas(
+  project: Record<string, unknown>,
+  textureName: string | null | undefined,
+  texture?: DbprojTextureAtlasLike | null,
+): Record<string, unknown> {
+  const cleanTexName = normalizeDbprojTextureName(textureName);
+  if (!cleanTexName) return project;
+  const db = project.dragonBones;
+  if (!db || typeof db !== 'object') return project;
+  const dbRec = db as Record<string, unknown>;
+  if (!Array.isArray(dbRec.armature)) return project;
+
+  const hasCatalog = Boolean(texture && Array.isArray(texture.SubTexture));
+  const subMap = new Map<string, { width: number; height: number }>();
+  if (hasCatalog && texture?.SubTexture) {
+    for (const sub of texture.SubTexture) {
+      if (!sub || typeof sub.name !== 'string' || !sub.name) continue;
+      const w = (typeof sub.frameWidth === 'number' && sub.frameWidth > 0)
+        ? sub.frameWidth
+        : (typeof sub.width === 'number' && sub.width > 0 ? sub.width : 0);
+      const h = (typeof sub.frameHeight === 'number' && sub.frameHeight > 0)
+        ? sub.frameHeight
+        : (typeof sub.height === 'number' && sub.height > 0 ? sub.height : 0);
+      subMap.set(sub.name, { width: w, height: h });
+    }
+  }
+
+  const nextArmatures = dbRec.armature.map((armRaw) => {
+    if (!armRaw || typeof armRaw !== 'object') return armRaw;
+    const arm = armRaw as Record<string, unknown>;
+    if (!Array.isArray(arm.skin)) return arm;
+    const nextSkins = arm.skin.map((skinRaw) => {
+      if (!skinRaw || typeof skinRaw !== 'object') return skinRaw;
+      const skin = skinRaw as Record<string, unknown>;
+      if (!Array.isArray(skin.slot)) return skin;
+      const nextSlots = skin.slot.map((slotRaw) => {
+        if (!slotRaw || typeof slotRaw !== 'object') return slotRaw;
+        const slot = slotRaw as Record<string, unknown>;
+        if (!Array.isArray(slot.display)) return slot;
+        const nextDisplays = slot.display.map((dpRaw) => {
+          if (!dpRaw || typeof dpRaw !== 'object') return dpRaw;
+          const dp = dpRaw as Record<string, unknown>;
+          if (!isVisualDisplayType(dp.type)) return dp;
+          const key = (typeof dp.path === 'string' && dp.path)
+            ? dp.path
+            : (typeof dp.name === 'string' ? dp.name : '');
+          if (!key) return dp;
+          const matched = hasCatalog ? subMap.get(key) : undefined;
+          if (hasCatalog && !matched) return dp;
+
+          const nextDp: Record<string, unknown> = {
+            ...dp,
+            textureName: cleanTexName,
+          };
+          if (matched) {
+            if (!(typeof nextDp.width === 'number' && nextDp.width > 0) && matched.width > 0) {
+              nextDp.width = matched.width;
+            }
+            if (!(typeof nextDp.height === 'number' && nextDp.height > 0) && matched.height > 0) {
+              nextDp.height = matched.height;
+            }
+          }
+          return nextDp;
+        });
+        return { ...slot, display: nextDisplays };
+      });
+      return { ...skin, slot: nextSlots };
+    });
+    return { ...arm, skin: nextSkins };
+  });
+
+  return {
+    ...project,
+    dragonBones: {
+      ...dbRec,
+      armature: nextArmatures,
+    },
+  };
+}
+
+/**
+ * 构建用于 `.dbproj` 保存 / 另存为的完整工程结构（兼容 DragonBones Pro）：
+ * 写入 `library: { <armature>: "library/" }` 映射、`currentArmatureName` / `currentArmature`，
+ * 按需把 `image`/`mesh` display 绑定到 `library/<textureName>.json`，
+ * 并保留原有 `stage` / `timeline` / `libraryVitualFolderObj` 等工程配置。
+ */
+export function buildDbprojForSave(
+  doc: Record<string, unknown>,
+  existing?: Record<string, unknown> | null,
+  activeArmature?: string,
+  options?: BuildDbprojSaveOptions,
+): Record<string, unknown> {
+  const armatures = Array.isArray(doc.armature) ? (doc.armature as Array<Record<string, unknown>>) : [];
+  const armatureNames = armatures
+    .map((arm) => (typeof arm?.name === 'string' ? arm.name.trim() : ''))
+    .filter((name) => name.length > 0);
+  const current = (activeArmature && armatureNames.includes(activeArmature))
+    ? activeArmature
+    : (armatureNames[0] ?? '');
+
+  const libraryMap: Record<string, string> = {};
+  if (armatureNames.length > 0) {
+    for (const name of armatureNames) libraryMap[name] = 'library/';
+  } else {
+    libraryMap[current || 'Armature'] = 'library/';
+  }
+
+  const base: Record<string, unknown> = existing && typeof existing === 'object' ? { ...existing } : {};
+  // 官方加载器以 `if (data.isNew) proj.isNew = true` 判断（AS3 中非空字符串 `"false"` 为真），
+  // 已落盘工程不应带 `isNew` 字段（与官方 Dragon.dbproj / FramesAnimation.dbproj 一致）。
+  delete base.isNew;
+
+  const built: Record<string, unknown> = {
+    ...base,
+    library: libraryMap,
+    currentArmatureName: current,
+    currentArmature: current,
+    projectType: typeof base.projectType === 'string' ? base.projectType : '',
+    stage: base.stage && typeof base.stage === 'object' ? base.stage : defaultStage(),
+    timeline: base.timeline && typeof base.timeline === 'object'
+      ? base.timeline
+      : { autoRecordKeyFrame: 0, autoTween: 1 },
+    libraryVitualFolderObj: base.libraryVitualFolderObj && typeof base.libraryVitualFolderObj === 'object'
+      ? base.libraryVitualFolderObj
+      : { libraryVitualFolderVOList: [] },
+    dragonBones: { ...doc, armature: armatures },
+  };
+
+  return options?.textureName
+    ? bindDbprojTextureAtlas(built, options.textureName, options.texture)
+    : built;
+}
+
 /** Pull the skeleton document back out of a project wrapper. */
 export function unwrapProjectSkeleton(project: Record<string, unknown>): Record<string, unknown> | null {
   const dragonBones = project.dragonBones;

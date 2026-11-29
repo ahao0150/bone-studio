@@ -3,6 +3,7 @@ import type { Player } from '../../core/player';
 import type { SymbolKind } from '../../core/armatureEdit';
 import type { StudioSettings } from '../../core/project/settings';
 import type { Locale } from '../../i18n';
+import type { UpdateCheckResult } from '../../core/appVersion';
 import type { PluginManifest } from '../../plugins/registry';
 import type { ExportRequest } from '../exportFormats';
 import { HeadButton } from '../chrome';
@@ -63,6 +64,7 @@ export interface AppDialogsProps {
   onClosePlugins: () => void;
   helpTopic: HelpTopic | null;
   onHelpTopic: (topic: HelpTopic | null) => void;
+  availableUpdate?: UpdateCheckResult | null;
   aiLockPrompt: { sample: SampleDef; holder: string; sessionId: string } | null;
   onCloseAiLockPrompt: () => void;
   onNewFromAiProject: (name: string) => void;
@@ -276,7 +278,12 @@ export function AppDialogs(props: AppDialogsProps) {
       )}
 
       {props.helpTopic && (
-        <HelpDialog topic={props.helpTopic} onTopic={props.onHelpTopic} onClose={() => props.onHelpTopic(null)} />
+        <HelpDialog
+          topic={props.helpTopic}
+          onTopic={props.onHelpTopic}
+          onClose={() => props.onHelpTopic(null)}
+          initialUpdate={props.availableUpdate}
+        />
       )}
 
       {props.aiLockPrompt && (

@@ -1,15 +1,13 @@
 /**
- * 帮助弹窗（官方 `Menu.Help.*`）。
- *
- * 三块内容对应官方入口：
- *   - `Menu.Help.LearnDB`   学习 DragonBones → 离线环境下给本地规格/文档索引
- *   - `Menu.Help.About`     关于 → 版本与清洁室说明
- *   - 快捷键速查（官方 `docs/DBPRO-SPEC.md` §7 的权威快捷键表）
+ * 帮助弹窗（快捷键速查 + 关于 BoneStudio & GitHub 版本更新检测）。
  */
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  APP_VERSION, checkForUpdates, GITHUB_REPO_URL, GITHUB_RELEASES_URL, type UpdateCheckResult,
+} from '../core/appVersion';
 import { Icon } from './icons';
 
-export type HelpTopic = 'shortcuts' | 'about' | 'learn';
+export type HelpTopic = 'shortcuts' | 'about' | 'updates';
 
 const SHORTCUTS: Array<[string, string]> = [
   ['Q / W / E / R', '选择 · 姿态 · 创建骨骼 · 权重'],
@@ -38,20 +36,33 @@ const SHORTCUTS: Array<[string, string]> = [
   ['?', '快捷键速查'],
 ];
 
-const DOCS: Array<[string, string]> = [
-  ['docs/OSS-REFERENCES.md', '开源语料清单与许可（运行时、工具链、文档站）'],
-  ['docs/MCP.md', '给 agent 用的 MCP 接口'],
-  ['docs/UX-DESIGN.md', '界面设计规范'],
-  ['docs/PACKAGING.md', '打包形态与性能预算'],
-];
-
 export function HelpDialog({
-  topic, onTopic, onClose,
+  topic, onTopic, onClose, initialUpdate,
 }: {
   topic: HelpTopic;
   onTopic: (topic: HelpTopic) => void;
   onClose: () => void;
+  initialUpdate?: UpdateCheckResult | null;
 }) {
+  const [checking, setChecking] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(initialUpdate ?? null);
+
+  const runCheck = useCallback(async () => {
+    setChecking(true);
+    try {
+      const res = await checkForUpdates();
+      setUpdateInfo(res);
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (topic === 'updates') {
+      void runCheck();
+    }
+  }, [topic, runCheck]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -62,12 +73,13 @@ export function HelpDialog({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
-  const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
-  const tabs: Array<{ id: HelpTopic; label: string }> = [
+
+  const activeTab: 'shortcuts' | 'about' = topic === 'shortcuts' ? 'shortcuts' : 'about';
+  const tabs: Array<{ id: 'shortcuts' | 'about'; label: string }> = [
     { id: 'shortcuts', label: '快捷键速查' },
-    { id: 'learn', label: '学习 DragonBones' },
     { id: 'about', label: '关于' },
   ];
+
   return (
     <div
       className="dialog-backdrop"
@@ -75,7 +87,7 @@ export function HelpDialog({
       onClick={onClose}
       style={{ zIndex: 95 }}
     >
-      <div onClick={stop} className="panel dialog-panel" style={{ width: 600 }}>
+      <div onClick={(e) => e.stopPropagation()} className="panel dialog-panel" style={{ width: 620 }}>
         <div className="panel-head">
           <Icon name="info" size={13} />
           <span className="panel-title">帮助</span>
@@ -87,17 +99,19 @@ export function HelpDialog({
             {tabs.map((tab) => (
               <button
                 key={tab.id}
-                className={`seg-btn${tab.id === topic ? ' on' : ''}`}
+                data-help-tab={tab.id}
+                className={`seg-btn${tab.id === activeTab ? ' on' : ''}`}
                 onClick={() => onTopic(tab.id)}
               >
                 {tab.label}
               </button>
             ))}
           </div>
-          {topic === 'shortcuts' && (
+
+          {activeTab === 'shortcuts' && (
             <>
               <div className="dialog-note">
-                与官方 <code>hotkeys.txt</code> 对齐（同一张表也写在 docs/DBPRO-SPEC.md §7）。
+                常用快捷键速查表（也可在「文件 → 偏好设置 → 快捷键」中自定义）。
               </div>
               <div className="help-table">
                 {SHORTCUTS.map(([keys, what]) => (
@@ -109,37 +123,113 @@ export function HelpDialog({
               </div>
             </>
           )}
-          {topic === 'learn' && (
+
+          {activeTab === 'about' && (
             <>
-              <div className="dialog-note">
-                官方「学习 DragonBones」指向在线教程 —— 离线版本没有对应服务端，因此这里给出本地规格与文档索引：
-                它们记录了本项目的格式验证过程、数据格式与行为对照，等价于这个复刻版的"说明书"。
+              <div className="help-table" data-help-about="">
+                <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
+                  <span className="muted">版本</span>
+                  <span data-about-version="">BoneStudio v{APP_VERSION}</span>
+                </div>
+                <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
+                  <span className="muted">方式</span>
+                  <span>独立实现：不搬运任何第三方实现代码</span>
+                </div>
+                <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
+                  <span className="muted">兼容</span>
+                  <span>DragonBones 5.x 骨架 / dbbin / 图集 / .dbproj / Spine 4.1 &amp; 4.2</span>
+                </div>
+                <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
+                  <span className="muted">开源仓库</span>
+                  <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-soft)' }}>
+                    {GITHUB_REPO_URL}
+                  </a>
+                </div>
               </div>
-              <div className="help-table">
-                {DOCS.map(([path, what]) => (
-                  <div className="help-row" key={path} style={{ gridTemplateColumns: '220px minmax(0, 1fr)' }}>
-                    <span style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--text-bright)' }}>{path}</span>
-                    <span className="muted">{what}</span>
+
+              <div className="help-update-box" data-update-box="">
+                <div className="help-update-head">
+                  <div style={{ display: 'grid', gap: 2 }}>
+                    <span style={{ fontWeight: 600, color: 'var(--text-bright)', fontSize: 12.5 }}>GitHub 版本更新</span>
+                    <span className="muted" style={{ fontSize: 11 }}>
+                      当前版本 v{APP_VERSION} · 检查 GitHub Releases 最新发行版
+                    </span>
                   </div>
-                ))}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <a
+                      className="btn"
+                      href={updateInfo?.releaseUrl || GITHUB_RELEASES_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <Icon name="external" size={12} /> Releases
+                    </a>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      data-check-update=""
+                      disabled={checking}
+                      onClick={() => { void runCheck(); }}
+                    >
+                      <Icon name="refresh" size={12} /> {checking ? '检查中…' : '检查更新'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="help-update-status" data-update-status={updateInfo?.status ?? 'idle'}>
+                  {checking && <span>正在连接 GitHub Releases 检查最新版本…</span>}
+                  {!checking && !updateInfo && (
+                    <span className="muted">点击右侧「检查更新」检测 GitHub 是否有新版本发布。</span>
+                  )}
+                  {!checking && updateInfo?.status === 'available' && (
+                    <div style={{ display: 'grid', gap: 6 }}>
+                      <div style={{ color: 'var(--ok)', fontWeight: 600 }}>
+                        发现新版本 v{updateInfo.latestVersion}
+                        {updateInfo.publishedAt && (
+                          <span className="muted" style={{ fontWeight: 400, marginLeft: 8, fontSize: 11 }}>
+                            发布于 {new Date(updateInfo.publishedAt).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
+                      {updateInfo.notes && (
+                        <pre className="help-update-notes">{updateInfo.notes.slice(0, 420)}</pre>
+                      )}
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {updateInfo.downloadUrl && (
+                          <a
+                            className="btn btn-primary"
+                            data-update-download=""
+                            href={updateInfo.downloadUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <Icon name="export" size={12} /> 下载安装包{updateInfo.assetName ? `（${updateInfo.assetName}）` : ''}
+                          </a>
+                        )}
+                        <a className="btn" href={updateInfo.releaseUrl} target="_blank" rel="noreferrer">
+                          查看更新说明
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                  {!checking && updateInfo?.status === 'up-to-date' && (
+                    <span style={{ color: 'var(--ok)' }}>
+                      当前已是最新版本（v{updateInfo.currentVersion}，GitHub 最新：v{updateInfo.latestVersion}）。
+                    </span>
+                  )}
+                  {!checking && updateInfo?.status === 'no-release' && (
+                    <span style={{ color: 'var(--text-dim)' }}>
+                      {updateInfo.message ?? 'GitHub Releases 尚未发布正式版本'}（当前本地版本 v{updateInfo.currentVersion}）。
+                    </span>
+                  )}
+                  {!checking && updateInfo?.status === 'error' && (
+                    <span style={{ color: 'var(--warn)' }}>
+                      检查更新失败：{updateInfo.error ?? '网络或接口异常'}（可点击 Releases 按钮手动查看）。
+                    </span>
+                  )}
+                </div>
               </div>
             </>
-          )}
-          {topic === 'about' && (
-            <div className="help-table">
-              <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
-                <span className="muted">版本</span>
-                <span>BoneStudio v0.2</span>
-              </div>
-              <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
-                <span className="muted">方式</span>
-                <span>独立实现：不搬运任何第三方实现代码</span>
-              </div>
-              <div className="help-row" style={{ gridTemplateColumns: '120px minmax(0, 1fr)' }}>
-                <span className="muted">兼容</span>
-                <span>DragonBones 5.x 骨架 / dbbin / 图集 / .dbproj</span>
-              </div>
-            </div>
           )}
         </div>
         <div className="dialog-foot">

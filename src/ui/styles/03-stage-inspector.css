@@ -214,6 +214,13 @@
   border-color: var(--line); margin-bottom: -1px; padding-bottom: 1px;
   box-shadow: inset 0 2px 0 var(--accent);
 }
+.doc-tabs .doc-tab-dirty {
+  color: var(--warn);
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1;
+  margin-left: -3px;
+}
 .doc-tabs .doc-tab .x {
   width: 16px; height: 16px; display: grid; place-items: center; padding: 0;
   background: transparent; border: 0; border-radius: var(--radius-xs);

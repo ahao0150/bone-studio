@@ -12,8 +12,9 @@ import { buildZip } from '../../core/export/zip';
 import { serializeSkeletonData } from '../../core/parse/ske';
 import { parseTextureAtlas } from '../../core/parse/texture';
 import { coverKey } from '../../core/project/covers';
-import { serializeDbproj, wrapSkeletonAsProject } from '../../core/project/dbproj';
-import { pushRecent, type RecentEntry } from '../../core/project/settings';
+import { buildDbprojForSave, serializeDbproj } from '../../core/project/dbproj';
+import type { RecentInput } from '../../core/project/settings';
+import { getDesktopBridge } from './desktopBridge';
 import { assertWritable } from '../../core/readonlyGuard';
 import { apply, IDENTITY, invert } from '../../core/runtime/math';
 import { isSheetArmature } from '../../core/sheetEdit';
@@ -24,7 +25,7 @@ import { validateFileBaseName, validateWorkspaceProjectName, type PromptRequest 
 import { loadDbprojLibraryFiles, loadImportPackage, mergeIncomingTextureAtlas } from '../packageImport';
 import { decodeImageFileInBrowser, encodePngInBrowser } from '../pngBrowser';
 import {
-  blobToDataUrl, directoryPicker, downloadBinary, downloadBlob, downloadJson,
+  blobToDataUrl, computeDocumentSignature, directoryPicker, downloadBinary, downloadBlob, downloadJson,
   writeDirectoryFile, type OpenDocument, type PendingLoad, type WorkspaceSaveResult,
 } from './appHelpers';
 
@@ -42,6 +43,7 @@ export interface UseExportAndImportParams {
   projectRef: MutableRefObject<Record<string, unknown> | null>;
   projectNameRef: MutableRefObject<string>;
   workspaceRef: MutableRefObject<string>;
+  externalPathRef: MutableRefObject<string>;
   fileInputRef: MutableRefObject<HTMLInputElement | null>;
   folderInputRef: MutableRefObject<HTMLInputElement | null>;
   setSelectedBone: Dispatch<SetStateAction<string | null>>;
@@ -49,7 +51,8 @@ export interface UseExportAndImportParams {
   setSelectedSlot: Dispatch<SetStateAction<string | null>>;
   setSelectedSlots: Dispatch<SetStateAction<Set<string>>>;
   setModelVersion: Dispatch<SetStateAction<number>>;
-  setRecents: Dispatch<SetStateAction<RecentEntry[]>>;
+  recordRecent: (entry: RecentInput) => void;
+  openExternalFromDisk: (req: { paths?: string[]; dirPath?: string }) => Promise<{ ok: boolean }>;
   buildPlayer: (next: PendingLoad) => void;
   pushHistory: (snapshotOverride?: string | null) => void;
   refresh: () => void;
@@ -71,9 +74,10 @@ export interface UseExportAndImportParams {
 export function useExportAndImport(params: UseExportAndImportParams) {
   const {
     playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData,
-    setDocuments, pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef, folderInputRef,
+    setDocuments, pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, externalPathRef,
+    fileInputRef, folderInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
-    setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
+    setModelVersion, recordRecent, openExternalFromDisk, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
     postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
   } = params;
 
@@ -95,12 +99,36 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     )));
   }, [activeDocId, atlasUrl, documents, setAtlasUrl, setDocuments, setTextureData]);
 
-  const openFileDialog = useCallback(() => fileInputRef.current?.click(), [fileInputRef]);
+  const openFileDialog = useCallback(() => {
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      void bridge.openProjectFiles().then((paths) => {
+        if (paths && paths.length > 0) {
+          void openExternalFromDisk({ paths }).then((res) => {
+            if (!res.ok) setNotice('打开所选项目文件失败');
+          });
+        }
+      });
+      return;
+    }
+    fileInputRef.current?.click();
+  }, [fileInputRef, openExternalFromDisk, setNotice]);
 
   const openFolderDialog = useCallback(() => {
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      void bridge.openProjectFolder().then((dirPath) => {
+        if (dirPath) {
+          void openExternalFromDisk({ dirPath }).then((res) => {
+            if (!res.ok) setNotice('所选文件夹中没有可识别的骨骼工程或动画数据');
+          });
+        }
+      });
+      return;
+    }
     folderModeRef.current = 'open';
     folderInputRef.current?.click();
-  }, [folderInputRef]);
+  }, [folderInputRef, openExternalFromDisk, setNotice]);
 
   const openLibraryFolderDialog = useCallback(() => {
     folderModeRef.current = 'attach-library';
@@ -335,7 +363,15 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       };
       pending.current = next;
       if (loaded.projectName) {
-        setRecents(pushRecent(window.localStorage, { kind: 'file', name: loaded.projectName }));
+        const bridge = getDesktopBridge();
+        const diskPath = bridge?.getPathForFile && commit.files[0] ? bridge.getPathForFile(commit.files[0]) : '';
+        recordRecent({
+          kind: 'file',
+          name: loaded.projectName,
+          filePath: diskPath || undefined,
+          paths: diskPath ? commit.files.map((f) => bridge!.getPathForFile!(f)).filter(Boolean) : undefined,
+          formatLabel: loaded.formatLabel,
+        });
         coverTargetRef.current = coverKey('file', loaded.projectName);
       }
       buildPlayer(next);
@@ -402,8 +438,8 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       if (loaded.imageUrl?.startsWith('blob:')) URL.revokeObjectURL(loaded.imageUrl);
     }
   }, [
-    atlasUrl, buildPlayer, coverTargetRef, flash, pending, playerRef, pushHistory, refresh,
-    replaceActiveAtlasUrl, setModelVersion, setNotice, setRecents, setSelectedBone, setSelectedBones,
+    atlasUrl, buildPlayer, coverTargetRef, flash, pending, playerRef, pushHistory, recordRecent, refresh,
+    replaceActiveAtlasUrl, setModelVersion, setNotice, setSelectedBone, setSelectedBones,
     setSelectedSlot, setSelectedSlots,
   ]);
 
@@ -522,6 +558,85 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     return true;
   }, [atlasUrl, flash, playerRef, setNotice, textureData]);
 
+  const saveDbprojToDisk = useCallback(async (targetPath: string): Promise<boolean> => {
+    const current = playerRef.current;
+    if (!current) return false;
+    try {
+      const doc = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
+      const image = atlasUrl ? await blobToDataUrl(atlasUrl) : null;
+      const targetStem = targetPath.trim().replace(/^.*[/\\]/, '').replace(/\.dbproj$/i, '') || 'project';
+      const hasAtlas = Boolean(textureData && image);
+      const project = buildDbprojForSave(
+        doc,
+        projectRef.current,
+        current.skeleton.armature.name,
+        hasAtlas ? { textureName: `${targetStem}_tex`, texture: textureData } : undefined,
+      );
+      const res = await fetch('/api/dbproj/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetPath,
+          project,
+          texture: textureData ?? undefined,
+          image: image ?? undefined,
+        }),
+      });
+      const data = await res.json().catch(() => null) as {
+        ok?: boolean;
+        targetPath?: string;
+        baseName?: string;
+        libraryFiles?: string[];
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok || !data.targetPath) {
+        setNotice(`保存 .dbproj 失败：${data?.error ?? `HTTP ${res.status}`}`);
+        return false;
+      }
+      const savedPath = data.targetPath;
+      const baseName = data.baseName || projectNameRef.current || (doc.name as string | undefined) || 'project';
+      projectRef.current = project;
+      projectNameRef.current = baseName;
+      workspaceRef.current = '';
+      externalPathRef.current = savedPath;
+      const sig = computeDocumentSignature(current, textureData);
+      setDocuments((prev) => prev.map((entry) => (
+        entry.id === activeDocId
+          ? {
+            ...entry,
+            project,
+            projectName: baseName,
+            workspaceName: undefined,
+            externalPath: savedPath,
+            name: baseName,
+            savedSignature: sig,
+            dirty: false,
+          }
+          : entry
+      )));
+      recordRecent({
+        kind: 'file',
+        name: baseName,
+        filePath: savedPath,
+        paths: [savedPath],
+        formatLabel: 'DragonBones 工程 (.dbproj)',
+      });
+      const libCount = Array.isArray(data.libraryFiles) ? data.libraryFiles.length : 0;
+      flash(
+        libCount > 0
+          ? `已保存 ${baseName}.dbproj（含 library/ ${libCount} 个资源文件）`
+          : `已保存 ${baseName}.dbproj（无贴图资源）`,
+      );
+      return true;
+    } catch (error) {
+      setNotice(`保存 .dbproj 失败：${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  }, [
+    activeDocId, atlasUrl, externalPathRef, flash, playerRef, projectNameRef, projectRef,
+    recordRecent, setDocuments, setNotice, textureData, workspaceRef,
+  ]);
+
   const saveProject = useCallback((asNew = false, nameOverride?: string) => {
     if (!assertWritable('saveProject')) return;
     const current = playerRef.current;
@@ -536,6 +651,10 @@ export function useExportAndImport(params: UseExportAndImportParams) {
           const skeleton = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
           const saved = await postWorkspaceSave(workspace, skeleton, textureData, atlasUrl, true);
           if (!saved.ok) { noticeSaveFailure(saved); return; }
+          const sig = computeDocumentSignature(current, textureData);
+          setDocuments((prev) => prev.map((entry) => (
+            entry.id === activeDocId ? { ...entry, savedSignature: sig, dirty: false } : entry
+          )));
           flash(`已保存到项目 ${workspace}`);
         } catch (error) {
           setNotice(`保存到项目失败：${error instanceof Error ? error.message : String(error)}`);
@@ -543,30 +662,70 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       })();
       return;
     }
-    try {
-      const doc = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
-      const existing = projectRef.current;
-      const project = existing && !asNew
-        ? { ...existing, dragonBones: { ...doc, armature: doc.armature } }
-        : (wrapSkeletonAsProject(doc) as unknown as Record<string, unknown>);
-      const bytes = serializeDbproj(project, true);
-      const armatures = (doc.armature ?? []) as Array<{ name?: string }>;
-      const base = nameOverride || (asNew ? '' : projectNameRef.current) || armatures[0]?.name || 'project';
-      downloadBinary(bytes, `${base}.dbproj`);
-      projectRef.current = project;
-      if (!asNew || nameOverride) {
-        projectNameRef.current = base;
-        setDocuments((prev) => prev.map((entry) => (
-          entry.id === activeDocId ? { ...entry, project, projectName: base, name: base } : entry
-        )));
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      if (!asNew && externalPathRef.current && /\.dbproj$/i.test(externalPathRef.current)) {
+        void saveDbprojToDisk(externalPathRef.current);
+        return;
       }
-      flash(`已保存 ${base}.dbproj（${Math.max(1, Math.round(bytes.length / 1024))} KB，JSON 形态；DragonBones 可直接打开）`);
-    } catch (error) {
-      setNotice(`保存 .dbproj 失败：${error instanceof Error ? error.message : String(error)}`);
+      const suggested = nameOverride || projectNameRef.current || current.skeleton.armature.name || 'project';
+      void bridge.saveDbprojDialog(suggested).then((targetPath) => {
+        if (targetPath) void saveDbprojToDisk(targetPath);
+      });
+      return;
     }
+    void (async () => {
+      try {
+        const doc = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
+        const armatures = (doc.armature ?? []) as Array<{ name?: string }>;
+        const base = nameOverride || (asNew ? '' : projectNameRef.current) || armatures[0]?.name || 'project';
+        const pngBuf = (textureData && atlasUrl)
+          ? await fetch(atlasUrl).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)).catch(() => null)
+          : null;
+        const hasAtlas = Boolean(textureData && pngBuf && pngBuf.byteLength > 0);
+        const texStem = `${base}_tex`;
+        const project = buildDbprojForSave(
+          doc,
+          asNew ? null : projectRef.current,
+          current.skeleton.armature.name,
+          hasAtlas ? { textureName: texStem, texture: textureData } : undefined,
+        );
+        const bytes = serializeDbproj(project, true);
+        if (hasAtlas && textureData && pngBuf) {
+          const texPayload = {
+            ...(textureData as unknown as Record<string, unknown>),
+            name: textureData.name || base,
+            imagePath: `${texStem}.png`,
+          };
+          const zipBytes = buildZip([
+            { name: `${base}.dbproj`, data: bytes },
+            { name: `library/${texStem}.json`, data: new TextEncoder().encode(JSON.stringify(texPayload, null, 2)) },
+            { name: `library/${texStem}.png`, data: pngBuf },
+          ]);
+          downloadBinary(zipBytes, `${base}-dbproj.zip`);
+        } else {
+          downloadBinary(bytes, `${base}.dbproj`);
+        }
+        projectRef.current = project;
+        const sig = computeDocumentSignature(current, textureData);
+        if (!asNew || nameOverride) {
+          projectNameRef.current = base;
+          setDocuments((prev) => prev.map((entry) => (
+            entry.id === activeDocId ? { ...entry, project, projectName: base, name: base, savedSignature: sig, dirty: false } : entry
+          )));
+        } else {
+          setDocuments((prev) => prev.map((entry) => (
+            entry.id === activeDocId ? { ...entry, savedSignature: sig, dirty: false } : entry
+          )));
+        }
+        flash(`已保存 ${base}.dbproj（含 library 贴图资源）`);
+      } catch (error) {
+        setNotice(`保存 .dbproj 失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    })();
   }, [
-    activeDocId, atlasUrl, flash, noticeSaveFailure, playerRef, postWorkspaceSave,
-    projectNameRef, projectRef, setDocuments, setNotice, textureData, workspaceRef,
+    activeDocId, atlasUrl, externalPathRef, flash, noticeSaveFailure, playerRef, postWorkspaceSave,
+    projectNameRef, projectRef, saveDbprojToDisk, setDocuments, setNotice, textureData, workspaceRef,
   ]);
 
   const saveProjectAs = useCallback(() => {
@@ -578,6 +737,13 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     }
     const workspace = workspaceRef.current;
     const suggested = workspace || projectNameRef.current || current.skeleton.armature.name || 'project';
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      void bridge.saveDbprojDialog(suggested).then((targetPath) => {
+        if (targetPath) void saveDbprojToDisk(targetPath);
+      });
+      return;
+    }
     setPromptAsk({
       title: workspace ? '另存为新项目' : '项目另存为',
       message: workspace ? '工程名（保存到 projects/，仅英文、数字、_ . -）' : '文件名（不含 .dbproj 扩展名）',
@@ -605,13 +771,14 @@ export function useExportAndImport(params: UseExportAndImportParams) {
               }
               workspaceRef.current = name;
               projectNameRef.current = name;
+              const sig = computeDocumentSignature(active, textureData);
               setDocuments((prev) => prev.map((doc) => (
                 doc.id === activeDocId
-                  ? { ...doc, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai' }
+                  ? { ...doc, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai', savedSignature: sig, dirty: false }
                   : doc
               )));
               await refreshAiProjects();
-              setRecents(pushRecent(window.localStorage, { kind: 'workspace', name }));
+              recordRecent({ kind: 'workspace', name });
               flash(`已另存为项目 ${name}`);
             } catch (error) {
               setNotice(`另存为项目失败：${error instanceof Error ? error.message : String(error)}`);
@@ -625,7 +792,8 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     });
   }, [
     activeDocId, atlasUrl, flash, noticeSaveFailure, playerRef, postWorkspaceSave, projectNameRef,
-    refreshAiProjects, saveProject, setDocuments, setNotice, setPromptAsk, setRecents, textureData, workspaceRef,
+    recordRecent, refreshAiProjects, saveDbprojToDisk, saveProject, setDocuments, setNotice, setPromptAsk,
+    textureData, workspaceRef,
   ]);
 
   const exportProject = useCallback(async () => {

@@ -3,7 +3,10 @@ import { Player } from '../../core/player';
 import type { DbTextureAtlasData } from '../../core/types';
 import { describeAutosaveAge, readAutosave } from '../../core/project/autosave';
 import { coverKey, writeCover } from '../../core/project/covers';
-import { pushRecent, type GuideLine, type RecentEntry } from '../../core/project/settings';
+import {
+  clearRecents, pushRecent, removeRecent, sanitizeRecentsList, writeRecents,
+  type GuideLine, type RecentEntry, type RecentInput,
+} from '../../core/project/settings';
 import { emptySheetSkeleton, emptySkeleton } from '../../core/project/newProject';
 import { closeOne, closeOthers, nextActiveAfterClose } from '../../core/documents';
 import { decodeDbbin } from '../../core/parse/dbbinDecode';
@@ -18,14 +21,15 @@ import { assertWritable, isReadonly } from '../../core/readonlyGuard';
 import { renderCover } from '../../render/coverRenderer';
 import { renderCoverAnimation, type CoverAnimation } from '../../render/coverAnimation';
 import { isImageFile } from '../fileTypes';
-import { resolveDbprojCompanionFiles } from '../folderFiles';
+import { attachRelativePath, resolveDbprojCompanionFiles } from '../folderFiles';
+import { getDesktopBridge } from './desktopBridge';
 import type { ConfirmRequest } from '../ConfirmDialog';
 import type { NewProjectKind } from '../NewProjectDialog';
 import { validateWorkspaceProjectName, type PromptRequest } from '../PromptDialog';
 import { loadImportPackage } from '../packageImport';
 import {
-  AI_ROOT, blobToDataUrl, decodeSurfaceBones, fetchSamplePreview, rootOf,
-  uniqueProjectName, workspaceSaveReason,
+  AI_ROOT, blobToDataUrl, computeDocumentSignature, decodeSurfaceBones, fetchSamplePreview,
+  isDocumentDirty, rootOf, uniqueProjectName, workspaceSaveReason,
   type AiProjectState, type NoticeAction, type OpenDocument, type PendingLoad, type SampleDef, type WorkspaceSaveResult,
 } from './appHelpers';
 import type { LiveParamsState } from './useLiveWatch';
@@ -34,6 +38,13 @@ function revokeBlobIfUnused(url: string | null | undefined, remaining: readonly 
   if (!url || !url.startsWith('blob:')) return;
   if (remaining.some((doc) => doc.atlasUrl === url)) return;
   URL.revokeObjectURL(url);
+}
+
+function decodeBase64Bytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 export interface UseDocumentWorkspaceParams {
@@ -67,6 +78,7 @@ export interface UseDocumentWorkspaceParams {
   editModeRef: MutableRefObject<'armature' | 'animation'>;
   changeEditMode: (mode: 'armature' | 'animation') => void;
   modelVersion: number;
+  historyState: { canUndo: boolean; canRedo: boolean };
   deleteConfirmation: boolean;
   libraryNode: string | null;
   setLibraryNode: Dispatch<SetStateAction<string | null>>;
@@ -97,6 +109,7 @@ export interface UseDocumentWorkspaceParams {
   projectRef: MutableRefObject<Record<string, unknown> | null>;
   projectNameRef: MutableRefObject<string>;
   workspaceRef: MutableRefObject<string>;
+  externalPathRef: MutableRefObject<string>;
   history: MutableRefObject<{ stack: string[]; index: number }>;
   resetTransientSelection: () => void;
   onDropImagesWhenActive?: (files: File[]) => void;
@@ -138,6 +151,7 @@ export function useDocumentWorkspace({
   editModeRef,
   changeEditMode,
   modelVersion,
+  historyState,
   deleteConfirmation,
   libraryNode,
   setLibraryNode,
@@ -168,6 +182,7 @@ export function useDocumentWorkspace({
   projectRef,
   projectNameRef,
   workspaceRef,
+  externalPathRef,
   history,
   resetTransientSelection,
   onDropImagesWhenActive,
@@ -193,7 +208,13 @@ export function useDocumentWorkspace({
       if (nextStack.length > 61) nextStack.shift();
       leavingHistory = { stack: nextStack, index: nextStack.length - 1 };
     }
-    setDocuments((prev) => prev.map((entry) => (entry.id === activeDocId ? { ...entry, history: leavingHistory } : entry)));
+    const leavingDirty = leaving ? (() => {
+      const currentDoc = documents.find((entry) => entry.id === activeDocId);
+      return currentDoc ? isDocumentDirty(currentDoc) : false;
+    })() : false;
+    setDocuments((prev) => prev.map((entry) => (
+      entry.id === activeDocId ? { ...entry, history: leavingHistory, dirty: leavingDirty } : entry
+    )));
     history.current = doc.history;
     const targetNow = snapshotArmature(doc.player);
     const targetDirty = Boolean(
@@ -209,6 +230,7 @@ export function useDocumentWorkspace({
     projectRef.current = doc.project ?? null;
     projectNameRef.current = doc.projectName ?? '';
     workspaceRef.current = doc.workspaceName ?? '';
+    externalPathRef.current = doc.externalPath ?? '';
     setPlayer(doc.player);
     setActiveDocId(doc.id);
     setAtlasUrl(doc.atlasUrl);
@@ -218,12 +240,12 @@ export function useDocumentWorkspace({
     setFitToken((value) => value + 1);
     refresh();
   }, [
-    activeDocId, documents, history, loop, playerRef, projectNameRef, projectRef, refresh,
+    activeDocId, documents, externalPathRef, history, loop, playerRef, projectNameRef, projectRef, refresh,
     resetTransientSelection, setActiveDocId, setAtlasUrl, setDocuments, setFitToken,
     setHistoryState, setModelVersion, setPlayer, setTextureData, setWelcomeActive, workspaceRef,
   ]);
 
-  const closeDocumentById = useCallback((id: string) => {
+  const performCloseDocumentById = useCallback((id: string) => {
     const closing = documents.find((entry) => entry.id === id);
     const remaining = closeOne(documents, id);
     if (closing) {
@@ -255,6 +277,7 @@ export function useDocumentWorkspace({
     projectRef.current = target.project ?? null;
     projectNameRef.current = target.projectName ?? '';
     workspaceRef.current = target.workspaceName ?? '';
+    externalPathRef.current = target.externalPath ?? '';
     setPlayer(target.player);
     setActiveDocId(target.id);
     setAtlasUrl(target.atlasUrl);
@@ -265,12 +288,29 @@ export function useDocumentWorkspace({
     setFitToken((value) => value + 1);
     refresh();
   }, [
-    activeDocId, closeProject, documents, history, loop, playerRef, projectNameRef, projectRef,
+    activeDocId, closeProject, documents, externalPathRef, history, loop, playerRef, projectNameRef, projectRef,
     refresh, resetTransientSelection, setActiveDocId, setAtlasUrl, setDocuments, setFitToken,
     setHistoryState, setModelVersion, setPlayer, setTextureData, workspaceRef,
   ]);
 
-  const closeOtherDocuments = useCallback((id: string) => {
+  const closeDocumentById = useCallback((id: string) => {
+    const closing = documents.find((entry) => entry.id === id);
+    if (!closing) return;
+    if (!isReadonly() && isDocumentDirty(closing)) {
+      setConfirmAsk({
+        title: '未保存的更改',
+        message: `项目「${closing.name}」尚未保存，关闭将丢失未保存的更改，确定关闭吗？`,
+        confirmLabel: '确认关闭',
+        cancelLabel: '取消',
+        tone: 'warn',
+        onConfirm: () => performCloseDocumentById(id),
+      });
+      return;
+    }
+    performCloseDocumentById(id);
+  }, [documents, performCloseDocumentById, setConfirmAsk]);
+
+  const performCloseOtherDocuments = useCallback((id: string) => {
     if (documents.length <= 1) return;
     if (id !== activeDocId) activateDocument(id);
     const kept = closeOthers(documents, id);
@@ -284,9 +324,44 @@ export function useDocumentWorkspace({
     flash('已关闭其他文档');
   }, [activateDocument, activeDocId, documents, flash, setDocuments]);
 
+  const closeOtherDocuments = useCallback((id: string) => {
+    if (documents.length <= 1) return;
+    const dirtyOthers = isReadonly() ? [] : documents.filter((doc) => doc.id !== id && isDocumentDirty(doc));
+    if (dirtyOthers.length > 0) {
+      const names = dirtyOthers.map((d) => `「${d.name}」`).join('、');
+      setConfirmAsk({
+        title: '未保存的更改',
+        message: `${names} 尚未保存，关闭其他文档将丢失这些更改，确定继续吗？`,
+        confirmLabel: '确认关闭',
+        cancelLabel: '取消',
+        tone: 'warn',
+        onConfirm: () => performCloseOtherDocuments(id),
+      });
+      return;
+    }
+    performCloseOtherDocuments(id);
+  }, [documents, performCloseOtherDocuments, setConfirmAsk]);
+
   const revealDocumentFolder = useCallback((id: string) => {
     const doc = documents.find((entry) => entry.id === id);
     if (!doc) return;
+    if (doc.externalPath) {
+      const bridge = getDesktopBridge();
+      if (bridge) {
+        void bridge.revealPath(doc.externalPath).then((ok) => {
+          if (!ok) flash('找不到项目所在文件或目录');
+        });
+        return;
+      }
+      void fetch('/api/reveal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ absPath: doc.externalPath }),
+      }).then((response) => {
+        if (!response.ok) flash('找不到项目所在文件或目录');
+      }).catch(() => flash('打不开项目所在文件夹'));
+      return;
+    }
     const source = doc.dirSource === 'ai' ? 'ai' : 'samples';
     if (doc.sampleDir === undefined && source !== 'ai') {
       flash('这份文档没有磁盘目录。从本机文件打开时，浏览器不提供路径');
@@ -303,8 +378,59 @@ export function useDocumentWorkspace({
   }, [documents, flash]);
 
   const closeAllDocuments = useCallback(() => {
+    const dirtyDocs = isReadonly() ? [] : documents.filter((doc) => isDocumentDirty(doc));
+    if (dirtyDocs.length > 0) {
+      const names = dirtyDocs.map((d) => `「${d.name}」`).join('、');
+      setConfirmAsk({
+        title: '未保存的更改',
+        message: `${names} 尚未保存，关闭全部将丢失未保存的更改，确定继续吗？`,
+        confirmLabel: '确认关闭',
+        cancelLabel: '取消',
+        tone: 'warn',
+        onConfirm: closeProject,
+      });
+      return;
+    }
     closeProject();
-  }, [closeProject]);
+  }, [closeProject, documents, setConfirmAsk]);
+
+  const hasDirtyDocuments = useMemo(
+    () => !isReadonly() && documents.some((doc) => isDocumentDirty(doc)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [documents, modelVersion, historyState, textureData],
+  );
+
+  const requestCloseWindow = useCallback((onProceed: () => void) => {
+    const dirtyDocs = isReadonly() ? [] : documents.filter((doc) => isDocumentDirty(doc));
+    if (dirtyDocs.length === 0) {
+      onProceed();
+      return;
+    }
+    const names = dirtyDocs.map((d) => `「${d.name}」`).join('、');
+    setConfirmAsk({
+      title: '未保存的更改',
+      message: `${names} 尚未保存，退出应用将丢失未保存的更改，确定退出吗？`,
+      confirmLabel: '确认退出',
+      cancelLabel: '取消',
+      tone: 'warn',
+      onConfirm: onProceed,
+    });
+  }, [documents, setConfirmAsk]);
+
+  useEffect(() => {
+    if (!activeDocId || isReadonly()) return;
+    setDocuments((prev) => {
+      let changed = false;
+      const next = prev.map((entry) => {
+        if (entry.id !== activeDocId) return entry;
+        const dirty = isDocumentDirty(entry);
+        if (Boolean(entry.dirty) === dirty) return entry;
+        changed = true;
+        return { ...entry, dirty };
+      });
+      return changed ? next : prev;
+    });
+  }, [activeDocId, modelVersion, historyState, textureData, setDocuments]);
 
   const refreshAiProjects = useCallback(async () => {
     try {
@@ -324,6 +450,72 @@ export function useDocumentWorkspace({
       .finally(() => setSamplesReady(true));
     void refreshAiProjects();
   }, [refreshAiProjects, setSamples, setSamplesReady]);
+
+  useEffect(() => {
+    let alive = true;
+    void fetch('/api/recents', { cache: 'no-store' })
+      .then(async (res) => {
+        const ct = res.headers.get('content-type') ?? '';
+        if (!res.ok || !ct.includes('application/json')) return null;
+        return res.json() as Promise<{ recents?: unknown }>;
+      })
+      .then((data) => {
+        if (!alive || !data || !Array.isArray(data.recents)) return;
+        const normalized = sanitizeRecentsList(data.recents);
+        if (normalized.length > 0 || getDesktopBridge()) {
+          writeRecents(window.localStorage, normalized);
+          setRecents(normalized);
+        }
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [setRecents]);
+
+  const recordRecent = useCallback((entry: RecentInput) => {
+    if (isReadonly()) return;
+    const next = pushRecent(window.localStorage, entry);
+    setRecents(next);
+    if (getDesktopBridge()) {
+      void fetch('/api/recents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entry),
+      })
+        .then(async (res) => (res.ok ? res.json() as Promise<{ recents?: unknown }> : null))
+        .then((data) => {
+          if (!data || !Array.isArray(data.recents)) return;
+          const synced = sanitizeRecentsList(data.recents);
+          writeRecents(window.localStorage, synced);
+          setRecents(synced);
+        })
+        .catch(() => undefined);
+    }
+  }, [setRecents]);
+
+  const removeRecentEntry = useCallback((entry: RecentEntry) => {
+    const next = removeRecent(window.localStorage, entry);
+    setRecents(next);
+    if (getDesktopBridge()) {
+      void fetch('/api/recents', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: entry.kind, name: entry.name, filePath: entry.filePath }),
+      }).catch(() => undefined);
+    }
+  }, [setRecents]);
+
+  const clearRecentEntries = useCallback(() => {
+    clearRecents(window.localStorage);
+    setRecents([]);
+    if (getDesktopBridge()) {
+      void fetch('/api/recents', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clearAll: true }),
+      }).catch(() => undefined);
+    }
+    flash('已清除最近打开记录');
+  }, [flash, setRecents]);
 
   const revokeAtlas = useCallback(() => {
     setAtlasUrl((current) => {
@@ -365,6 +557,7 @@ export function useDocumentWorkspace({
       projectRef.current = next.project ?? null;
       projectNameRef.current = next.projectName ?? '';
       workspaceRef.current = next.workspaceName ?? '';
+      externalPathRef.current = next.externalPath ?? '';
       if (next.workspaceName) coverTargetRef.current = coverKey('workspace', next.workspaceName);
       const baseline = snapshotArmature(instance);
       history.current = baseline ? { stack: [baseline], index: 0 } : { stack: [], index: -1 };
@@ -384,6 +577,9 @@ export function useDocumentWorkspace({
           project: next.project,
           projectName: next.projectName,
           workspaceName: next.workspaceName,
+          savedSignature: computeDocumentSignature(instance, next.texture ?? null),
+          dirty: false,
+          externalPath: next.externalPath,
         },
       ]);
       setActiveDocId(docId);
@@ -394,7 +590,7 @@ export function useDocumentWorkspace({
       setError(err instanceof Error ? err.message : String(err));
     }
   }, [
-    changeEditMode, coverTargetRef, docSeq, history, loop, projectNameRef, projectRef,
+    changeEditMode, coverTargetRef, docSeq, externalPathRef, history, loop, projectNameRef, projectRef,
     pushEventToast, refresh, resetTransientSelection, setActiveDocId, setAtlasUrl, setDocuments,
     setError, setFitToken, setHiddenSlots, setHistoryState, setLockedBones, setLockedSlots,
     setPlayer, setTextureData, setWelcomeActive, speed, workspaceRef,
@@ -458,7 +654,7 @@ export function useDocumentWorkspace({
     if (result.reason === 'exists') setNotice('同名工程已存在，换一个名字再保存');
     else if (result.reason === 'locked') setNotice(`工程正被 ${result.detail ?? 'agent'} 编辑，等它结束再保存`);
     else if (result.reason === 'invalid') setNotice('工程名只能用英文、数字、下划线、点或连字符');
-    else if (result.reason === 'unavailable') setNotice('保存到项目需要本地 dev server（npm run dev）；可用「项目另存为…」下载 .dbproj');
+    else if (result.reason === 'unavailable') setNotice('保存到工作区失败，请检查工作区目录权限或使用「项目另存为…」导出 .dbproj');
     else setNotice(`保存到项目失败：${result.detail ?? '未知错误'}`);
   }, [setNotice]);
 
@@ -479,15 +675,19 @@ export function useDocumentWorkspace({
   const loadSample = useCallback(async (sample: SampleDef) => {
     try {
       const { skeleton, texture, image } = await loadSamplePayload(sample);
-      if (!sample.root && !isReadonly()) setRecents(pushRecent(window.localStorage, { kind: 'sample', name: sample.name }));
       const url = URL.createObjectURL(image);
       const sampleDir = sample.skeleton.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
       const dirSource: 'samples' | 'ai' = sample.root === AI_ROOT ? 'ai' : 'samples';
+      if (!isReadonly()) {
+        if (dirSource === 'ai') recordRecent({ kind: 'workspace', name: sample.name });
+        else if (!sample.root) recordRecent({ kind: 'sample', name: sample.name });
+      }
       coverTargetRef.current = coverKey(dirSource === 'ai' ? 'workspace' : 'sample', sample.name);
       const next: PendingLoad = {
         skeleton,
         texture,
         imageUrl: url,
+        projectName: dirSource === 'ai' ? sample.name : undefined,
         sampleDir,
         dirSource,
         workspaceName: dirSource === 'ai' ? sample.name : undefined,
@@ -497,7 +697,129 @@ export function useDocumentWorkspace({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [buildPlayer, coverTargetRef, loadSamplePayload, pending, setError, setRecents]);
+  }, [buildPlayer, coverTargetRef, loadSamplePayload, pending, recordRecent, setError]);
+
+  const openExternalFromDisk = useCallback(async (
+    req: { paths?: string[]; dirPath?: string },
+  ): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'error'; message: string }> => {
+    if (!assertWritable('openExternalFromDisk')) return { ok: false, reason: 'error', message: 'readonly' };
+    try {
+      const res = await fetch('/api/external/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      });
+      const data = await res.json().catch(() => null) as {
+        ok?: boolean;
+        reason?: string;
+        error?: string;
+        isFolder?: boolean;
+        primaryPath?: string;
+        files?: Array<{ name: string; relativePath: string; mime: string; base64: string }>;
+      } | null;
+      if (!res.ok || !data?.ok || !Array.isArray(data.files) || data.files.length === 0) {
+        const reason = res.status === 404 || data?.reason === 'not_found' ? 'not_found' : 'error';
+        const message = reason === 'not_found' ? '找不到对应的磁盘文件或文件夹' : (data?.error ?? `HTTP ${res.status}`);
+        return { ok: false, reason, message };
+      }
+      const diskFiles = data.files.map((entry) => {
+        const bytes = decodeBase64Bytes(entry.base64);
+        const file = new File([bytes as unknown as BlobPart], entry.name, {
+          type: entry.mime || 'application/octet-stream',
+        });
+        return attachRelativePath(file, entry.relativePath || entry.name);
+      });
+      const loaded = await loadImportPackage(diskFiles, {
+        onProgress: (done, total) => setNotice(`正在烘焙 Spine 动画 ${done}/${total}…`),
+      });
+      const primaryPath = data.primaryPath;
+      const next: PendingLoad = {
+        skeleton: loaded.skeleton,
+        texture: loaded.texture ?? undefined,
+        imageUrl: loaded.imageUrl ?? undefined,
+        project: loaded.project,
+        projectName: loaded.projectName,
+        initialArmature: loaded.initialArmature,
+        source: loaded.source,
+        externalPath: primaryPath,
+      };
+      pending.current = next;
+      if (loaded.projectName) {
+        recordRecent({
+          kind: 'file',
+          name: loaded.projectName,
+          filePath: primaryPath,
+          paths: data.isFolder ? undefined : (req.paths?.length ? req.paths : (primaryPath ? [primaryPath] : undefined)),
+          isFolder: Boolean(data.isFolder),
+          formatLabel: loaded.formatLabel,
+        });
+        coverTargetRef.current = coverKey('file', loaded.projectName);
+      }
+      buildPlayer(next);
+      if (loaded.warnings.length > 0) {
+        setNoticeAction?.(loaded.missingDbprojLibrary && onPromptAttachLibrary
+          ? { label: '选择项目 / library 文件夹…', onAction: onPromptAttachLibrary }
+          : null);
+        setNotice(`已打开「${loaded.projectName}」（${loaded.warnings.join('；')}）`);
+      } else {
+        setNoticeAction?.(null);
+        setNotice(null);
+        flash(`已打开「${loaded.projectName}」（${loaded.formatLabel}）`);
+      }
+      return { ok: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setNoticeAction?.(null);
+      setNotice(`打开外部项目失败：${message}`);
+      return { ok: false, reason: 'error', message };
+    }
+  }, [
+    buildPlayer, coverTargetRef, flash, onPromptAttachLibrary, pending, recordRecent,
+    setNotice, setNoticeAction,
+  ]);
+
+  const openRecentEntry = useCallback((entry: RecentEntry, onFallbackPickFile?: () => void) => {
+    if (entry.kind === 'workspace') {
+      const project = aiProjects?.find((item) => item.name === entry.name);
+      if (project) {
+        void fetch('/api/agents', { cache: 'no-store' })
+          .then((r) => r.json())
+          .catch(() => null)
+          .then((fresh: { projects?: Array<{ name: string; lockedBy?: { displayName: string; sessionId: string } | null }> } | null) => {
+            const lock = fresh?.projects?.find((p) => p.name === entry.name)?.lockedBy ?? null;
+            if (lock) { setAiLockPrompt({ sample: project, holder: lock.displayName, sessionId: lock.sessionId }); return; }
+            void loadSample(project);
+          });
+      } else {
+        setNotice(`找不到项目「${entry.name}」（可能已被删除）`);
+        removeRecentEntry(entry);
+      }
+      return;
+    }
+    if (entry.kind === 'sample') {
+      const sample = samples.find((item) => item.name === entry.name);
+      if (sample) void loadSample(sample);
+      else setNotice(`找不到示例「${entry.name}」`);
+      return;
+    }
+    const bridge = getDesktopBridge();
+    if (bridge && (entry.filePath || (entry.paths && entry.paths.length > 0))) {
+      const req = entry.isFolder && entry.filePath
+        ? { dirPath: entry.filePath }
+        : { paths: entry.paths && entry.paths.length > 0 ? entry.paths : [entry.filePath!] };
+      void openExternalFromDisk(req).then((result) => {
+        if (!result.ok && result.reason === 'not_found') {
+          setNotice(`找不到外部项目「${entry.name}」（文件或目录可能已移动或删除，已从最近列表移除）`);
+          removeRecentEntry(entry);
+        } else if (!result.ok) {
+          setNotice(`打开「${entry.name}」失败：${result.message}`);
+        }
+      });
+      return;
+    }
+    setNotice(`「${entry.name}」是本地文件：当前环境未保存磁盘路径，请重新选择`);
+    onFallbackPickFile?.();
+  }, [aiProjects, loadSample, openExternalFromDisk, removeRecentEntry, samples, setAiLockPrompt, setNotice]);
 
   const onOpenFiles = useCallback(async (files: FileList | File[] | null) => {
     if (!assertWritable('onOpenFiles')) return;
@@ -530,7 +852,7 @@ export function useDocumentWorkspace({
       };
       pending.current = next;
       if (loaded.projectName) {
-        setRecents(pushRecent(window.localStorage, { kind: 'file', name: loaded.projectName }));
+        recordRecent({ kind: 'file', name: loaded.projectName, formatLabel: loaded.formatLabel });
         coverTargetRef.current = coverKey('file', loaded.projectName);
       }
       buildPlayer(next);
@@ -563,7 +885,7 @@ export function useDocumentWorkspace({
     }
   }, [
     buildPlayer, coverTargetRef, flash, onDropImagesWhenActive, onPromptAttachLibrary, pending, playerRef,
-    setError, setNotice, setNoticeAction, setRecents, showWelcome,
+    recordRecent, setError, setNotice, setNoticeAction, showWelcome,
   ]);
 
   const deepLinkDone = useRef(false);
@@ -661,12 +983,12 @@ export function useDocumentWorkspace({
             return;
           }
           await refreshAiProjects();
-          setRecents(pushRecent(window.localStorage, { kind: 'workspace', name: copyName }));
+          recordRecent({ kind: 'workspace', name: copyName });
           flash(`已保存新工程「${copyName}」到项目`);
         })();
       },
     });
-  }, [aiProjects, buildPlayer, flash, loadSamplePayload, pending, postWorkspaceSave, refreshAiProjects, setNotice, setPromptAsk, setRecents]);
+  }, [aiProjects, buildPlayer, flash, loadSamplePayload, pending, postWorkspaceSave, recordRecent, refreshAiProjects, setNotice, setPromptAsk]);
 
   const deleteAiProject = useCallback((name: string) => {
     if (isReadonly()) { setNotice('只读观看模式下不能删除工程'); return; }
@@ -829,10 +1151,10 @@ export function useDocumentWorkspace({
         return;
       }
       await refreshAiProjects();
-      setRecents(pushRecent(window.localStorage, { kind: 'workspace', name }));
+      recordRecent({ kind: 'workspace', name });
       flash(`${hint}；已保存到项目 ${name}`);
     })();
-  }, [aiProjects, buildPlayer, flash, pending, postWorkspaceSave, projectRef, refreshAiProjects, setRecents, setShowNewProject]);
+  }, [aiProjects, buildPlayer, flash, pending, postWorkspaceSave, projectRef, recordRecent, refreshAiProjects, setShowNewProject]);
 
   const createSymbol = useCallback((kind: SymbolKind, name: string) => {
     const current = playerRef.current;
@@ -1000,6 +1322,8 @@ export function useDocumentWorkspace({
     closeOtherDocuments,
     revealDocumentFolder,
     closeAllDocuments,
+    hasDirtyDocuments,
+    requestCloseWindow,
     refreshAiProjects,
     revokeAtlas,
     buildPlayer,
@@ -1010,6 +1334,11 @@ export function useDocumentWorkspace({
     loadSamplePayload,
     loadSample,
     onOpenFiles,
+    openExternalFromDisk,
+    openRecentEntry,
+    recordRecent,
+    removeRecentEntry,
+    clearRecentEntries,
     openAiProject,
     newFromAiProject,
     deleteAiProject,

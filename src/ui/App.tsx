@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Player } from '../core/player';
 import type { DbTextureAtlasData } from '../core/types';
 import { readCovers } from '../core/project/covers';
-import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_ASSET } from './fileTypes';
+import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_ASSET, isImageFile } from './fileTypes';
 import { FOLDER_INPUT_ATTRS, collectDroppedFiles, hasFileTransfer } from './folderFiles';
 import { addBoneBetween } from '../core/boneEdit';
 import { HeadButton, MenuBar, Panel, StatusBar, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
@@ -36,7 +36,7 @@ import { type HelpTopic } from './HelpDialog';
 import { assertWritable, isReadonly } from '../core/readonlyGuard';
 import { LiveSync } from './LiveSync';
 import {
-  DEFAULT_SETTINGS, RECENTS_KEY, readGuides, readRecents, readSettings, writeGuides, writeSettings,
+  DEFAULT_SETTINGS, readGuides, readRecents, readSettings, writeGuides, writeSettings,
   type GuideLine, type RecentEntry, type StudioSettings,
 } from '../core/project/settings';
 import { Viewer } from './Viewer';
@@ -51,6 +51,9 @@ import { AppDialogs } from './app/AppDialogs';
 import { useAppHotkeys } from './app/useAppHotkeys';
 import { useBoneAndIkActions } from './app/useBoneAndIkActions';
 import { useDocumentWorkspace } from './app/useDocumentWorkspace';
+import { getDesktopBridge } from './app/desktopBridge';
+import { useDesktopWorkspace } from './app/useDesktopWorkspace';
+import { TitlebarActions } from './app/TitlebarActions';
 import { useExportAndImport } from './app/useExportAndImport';
 import { useLiveWatch } from './app/useLiveWatch';
 import { useMeshEditActions } from './app/useMeshEditActions';
@@ -292,6 +295,7 @@ export function App() {
   const projectRef = useRef<Record<string, unknown> | null>(null);
   const projectNameRef = useRef<string>('');
   const workspaceRef = useRef<string>('');
+  const externalPathRef = useRef<string>('');
   const history = useRef<{ stack: string[]; index: number }>({ stack: [], index: -1 });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -502,6 +506,7 @@ export function App() {
     projectRef.current = null;
     projectNameRef.current = '';
     workspaceRef.current = '';
+    externalPathRef.current = '';
     pending.current = {};
     setDocuments((prev) => {
       const seen = new Set<string>();
@@ -555,8 +560,10 @@ export function App() {
 
   const {
     activateDocument, closeDocumentById, closeOtherDocuments, revealDocumentFolder, closeAllDocuments,
+    hasDirtyDocuments, requestCloseWindow,
     refreshAiProjects, buildPlayer, restoreAutosave, postWorkspaceSave, noticeSaveFailure,
-    loadSample, onOpenFiles, openAiProject, newFromAiProject, deleteAiProject, previewAnimation,
+    loadSample, onOpenFiles, openExternalFromDisk, openRecentEntry, recordRecent, removeRecentEntry, clearRecentEntries,
+    openAiProject, newFromAiProject, deleteAiProject, previewAnimation,
     openNewProject, createProject, createSymbol,
     libraryArmatures, atlasLabel, atlasRegionNames, atlasRegionRects, usedRegions,
     selectLibraryArmature, refreshLibrary, deleteLibrarySelection,
@@ -564,16 +571,35 @@ export function App() {
     player, playerRef, documents, setDocuments, activeDocId, setActiveDocId, showWelcome, setWelcomeActive, docSeq,
     atlasUrl, setAtlasUrl, textureData, setTextureData, samples, setSamples, samplesReady, setSamplesReady,
     aiProjects, setAiProjects, aiState, setAiState, setAiLockPrompt, covers, setCovers, coverTargetRef,
-    speed, loop, editModeRef, changeEditMode, modelVersion, deleteConfirmation: settings.deleteConfirmation,
+    speed, loop, editModeRef, changeEditMode, modelVersion, historyState, deleteConfirmation: settings.deleteConfirmation,
     libraryNode, setLibraryNode, libraryHighlight, setLibraryHighlight, setLiveParams,
     setPlayer, setSelectedBone, setSelectedSlot, setHiddenSlots, setLockedBones, setLockedSlots,
     setGuides, setError, setNotice, setNoticeAction, onPromptAttachLibrary: () => attachLibraryRef.current?.(),
     setDecodeStats, setModelVersion, setFitToken, setHistoryState,
     setRecents, setShowNewProject, setShowNewSymbol, setConfirmAsk, setPromptAsk, pending, projectRef,
-    projectNameRef, workspaceRef, history, resetTransientSelection,
+    projectNameRef, workspaceRef, externalPathRef, history, resetTransientSelection,
     onDropImagesWhenActive: (files) => importImagesRef.current?.(files),
     closeProject, pushHistory, refresh, flash, pushEventToast,
   });
+
+  const desktopWs = useDesktopWorkspace({ refreshAiProjects, setAiProjects, setNotice, setPromptAsk, flash });
+  useEffect(() => { void desktopWs.pullWorkspaceProjects(); }, [aiProjects, desktopWs.pullWorkspaceProjects]);
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      return bridge.onCloseRequested(() => {
+        requestCloseWindow(() => { void bridge.forceClose(); });
+      });
+    }
+    if (!hasDirtyDocuments) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasDirtyDocuments, requestCloseWindow]);
 
   useEffect(() => { writeSettings(window.localStorage, settings); }, [settings]);
   useEffect(() => { writeHotkeys(window.localStorage, hotkeys); }, [hotkeys]);
@@ -627,9 +653,9 @@ export function App() {
     dropImageFilesOnStage, importDataCommit, runExport, saveProject, saveProjectAs, exportProject,
   } = useExportAndImport({
     playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData, setDocuments,
-    pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef, folderInputRef,
+    pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, externalPathRef, fileInputRef, folderInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
-    setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
+    setModelVersion, recordRecent, openExternalFromDisk, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
     postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
   });
   importImagesRef.current = (files) => { void importAssetFiles(files, 'stage'); };
@@ -706,7 +732,11 @@ export function App() {
     clipboardKind: stageMenuActions.clipboardMeta?.kind ?? null,
     loop, animations, currentAnimation,
     stageFilter, showGuides, showLeft, showRight, showTimeline,
-    openNewProject, openFileDialog, openFolderDialog, saveProject: () => saveProject(), saveProjectAs,
+    openNewProject, openFileDialog, openFolderDialog,
+    recents,
+    onOpenRecent: (entry) => openRecentEntry(entry, openFileDialog),
+    onClearRecents: clearRecentEntries,
+    saveProject: () => saveProject(), saveProjectAs,
     closeProject: () => (activeDocId ? closeDocumentById(activeDocId) : closeProject()),
     openAssetDialog, openImportData,
     onShowNewSymbol: () => setShowNewSymbol(true), onShowExport: () => setShowExport(true),
@@ -823,6 +853,15 @@ export function App() {
         // 资源树拖切片（§109）走舞台自己的 onDrop，别在这里当成「打开文件」（空列表会把工程清空）
         if (!hasFileTransfer(event.dataTransfer)) return;
         event.preventDefault();
+        const bridge = getDesktopBridge();
+        const rawFiles = Array.from(event.dataTransfer?.files ?? []);
+        if (bridge?.getPathForFile && rawFiles.length > 0 && !rawFiles.every((f) => isImageFile(f.name))) {
+          const paths = rawFiles.map((f) => bridge.getPathForFile!(f)).filter(Boolean);
+          if (paths.length > 0) {
+            void openExternalFromDisk({ paths }).then((res) => { if (!res.ok) void onOpenFiles(rawFiles); });
+            return;
+          }
+        }
         void collectDroppedFiles(event.dataTransfer).then((dropped) => { if (dropped.length > 0) void onOpenFiles(dropped); });
       }}
     >
@@ -840,45 +879,26 @@ export function App() {
         showEditMode={!showWelcome}
         allowArmatureMode={!sheetEditing}
         right={(
-          <>
-            {/* P-10/P-17：多元件工程的元件切换（Player 早就有 setArmature） */}
-            {!showWelcome && player && player.armatureNames().length > 1 && (
-              <select
-                className="chip"
-                data-armature-select=""
-                title="当前元件（官方多元件工程）"
-                value={player.skeleton.armature.name}
-                onChange={(event) => selectLibraryArmature(event.target.value)}
-              >
-                {player.armatureNames().map((name) => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-              </select>
-            )}
-            {!showWelcome && player && player.skeleton.skins().length > 1 && (
-              <select
-                data-skin-select=""
-                title="皮肤（官方 Armature.skin[]）"
-                value={player.skeleton.skinName ?? ''}
-                onChange={(event) => {
-                  if (player.setSkin(event.target.value)) {
-                    setModelVersion((value) => value + 1);
-                    refresh();
-                    flash(`切换皮肤 → ${event.target.value || '默认'}`);
-                  }
-                }}
-                style={{ marginRight: 6 }}
-              >
-                {player.skeleton.skins().map((skin) => (
-                  <option key={skin.name || '__default'} value={skin.name}>{skin.name || '（默认皮肤）'}</option>
-                ))}
-              </select>
-            )}
-            {/* 骨骼数只在骨架工程有意义；序列帧元件没有可装配的骨架，不显示 */}
-            {!showWelcome && player && !sheetEditing && (
-              <span className="muted" style={{ padding: '0 6px' }}>{`${boneCount} 骨骼`}</span>
-            )}
-          </>
+          <TitlebarActions
+            showWelcome={showWelcome}
+            player={player}
+            sheetEditing={sheetEditing}
+            boneCount={boneCount}
+            mcpReady={desktopWs.mcpReady}
+            activeAgentCount={desktopWs.activeAgentCount}
+            availableUpdate={desktopWs.availableUpdate}
+            onOpenUpdates={() => setHelpTopic('updates')}
+            onOpenAiPanel={() => setShowAiPanel(true)}
+            onSelectArmature={selectLibraryArmature}
+            onSelectSkin={(skin) => {
+              if (player?.setSkin(skin)) {
+                setModelVersion((value) => value + 1);
+                refresh();
+                flash(`切换皮肤 → ${skin || '默认'}`);
+              }
+            }}
+            onCloseWindow={() => requestCloseWindow(() => { void getDesktopBridge()?.forceClose(); })}
+          />
         )}
       />
       {liveParams.live && liveParams.name && (
@@ -1170,9 +1190,9 @@ export function App() {
           onGuidesChange={setGuides}
           showGuides={showGuides}
           transformSpace={transformSpace}
-          onCloseDocument={closeProject}
+          onCloseDocument={closeAllDocuments}
           welcome={showWelcome}
-          documents={documents.map(({ id, name }) => ({ id, name }))}
+          documents={documents.map(({ id, name, dirty }) => ({ id, name, dirty }))}
           activeDocId={activeDocId}
           onActivateDoc={(id) => {
             if (id === '__welcome') {
@@ -1285,34 +1305,27 @@ export function App() {
           onOpenAiProject={(name) => { void openAiProject(name); }}
           onNewFromAiProject={newFromAiProject}
           onDeleteAiProject={deleteAiProject}
+          isDesktop={desktopWs.isDesktop}
+          workspaceDir={desktopWs.workspaceDir}
+          workspaceProjects={desktopWs.workspaceProjects}
+          activeAgentCount={desktopWs.activeAgentCount}
+          mcpReady={desktopWs.mcpReady}
+          onSwitchWorkspace={() => { void desktopWs.switchWorkspaceDir(); }}
+          onOpenWorkspaceFolder={() => { void desktopWs.openWorkspaceFolder(); }}
+          onOpenAiPanel={() => setShowAiPanel(true)}
+          onRevealProject={(name) => { void desktopWs.revealWorkspaceProject(name); }}
+          onRenameProject={desktopWs.promptRenameProject}
           onLoadSample={(sample?: WelcomeSample) => {
             const target = sample ? samples.find((item) => item.name === sample.name) : samples[0];
             if (target) void loadSample(target);
           }}
-          onLoadRecent={(entry) => {
-            if (entry.kind === 'workspace') {
-              const project = aiProjects?.find((item) => item.name === entry.name);
-              if (project) void openAiProject(entry.name);
-              else {
-                setNotice(`找不到项目「${entry.name}」（可能已被删除）`);
-                const next = recents.filter((item) => !(item.kind === entry.kind && item.name === entry.name));
-                try { window.localStorage.setItem(RECENTS_KEY, JSON.stringify(next)); } catch { /* 存储不可用 */ }
-                setRecents(next);
-              }
-            } else if (entry.kind === 'sample') {
-              const sample = samples.find((item) => item.name === entry.name);
-              if (sample) void loadSample(sample);
-              else setNotice(`找不到示例「${entry.name}」`);
-            } else {
-              // 浏览器不给我们按路径重开本地文件的权限 —— 直接弹出选择框让用户重新选
-              setNotice(`「${entry.name}」是本地文件：浏览器无法按路径重新打开，请在弹出的对话框里重新选择`);
-              openFileDialog();
-            }
-          }}
-          onRemoveRecent={(entry) => {
-            const next = recents.filter((item) => !(item.kind === entry.kind && item.name === entry.name));
-            try { window.localStorage.setItem(RECENTS_KEY, JSON.stringify(next)); } catch { /* 存储不可用 */ }
-            setRecents(next);
+          onLoadRecent={(entry) => openRecentEntry(entry, openFileDialog)}
+          onRemoveRecent={removeRecentEntry}
+          onClearRecents={clearRecentEntries}
+          onRevealRecentPath={(absPath) => {
+            const bridge = getDesktopBridge();
+            if (bridge) void bridge.revealPath(absPath);
+            else void fetch('/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ absPath }) });
           }}
           covers={covers}
           onPreviewAnimation={previewAnimation}
@@ -1667,6 +1680,7 @@ export function App() {
         onTogglePlugin={togglePlugin} onRemovePlugin={dropPlugin}
         onRunPlugin={(plugin) => { void runPlugin(plugin); }} onClosePlugins={() => setShowPlugins(false)}
         helpTopic={helpTopic} onHelpTopic={setHelpTopic}
+        availableUpdate={desktopWs.availableUpdate}
         aiLockPrompt={aiLockPrompt} onCloseAiLockPrompt={() => setAiLockPrompt(null)}
         onNewFromAiProject={newFromAiProject} onLoadSample={(entry) => { void loadSample(entry); }}
         showAiPanel={showAiPanel} onCloseAiPanel={() => setShowAiPanel(false)}

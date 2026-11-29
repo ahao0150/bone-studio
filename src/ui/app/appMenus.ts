@@ -1,4 +1,5 @@
 import type { Player } from '../../core/player';
+import type { RecentEntry } from '../../core/project/settings';
 import type { StageFilter } from '../../core/stageFilter';
 import type { MenuDef } from '../chrome';
 import type { HelpTopic } from '../HelpDialog';
@@ -26,6 +27,9 @@ export interface AppMenuContext {
   openNewProject: () => void;
   openFileDialog: () => void;
   openFolderDialog: () => void;
+  recents: RecentEntry[];
+  onOpenRecent: (entry: RecentEntry) => void;
+  onClearRecents: () => void;
   saveProject: () => void;
   saveProjectAs: () => void;
   closeProject: () => void;
@@ -78,6 +82,24 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
         { label: '新建项目…', accel: 'Ctrl+N', onSelect: ctx.openNewProject },
         { label: '打开项目…', accel: 'Ctrl+O', onSelect: ctx.openFileDialog },
         { label: '打开项目文件夹…', onSelect: ctx.openFolderDialog },
+        {
+          label: '最近打开',
+          dataHook: 'menu-recent',
+          children: ctx.recents.length > 0
+            ? [
+              ...ctx.recents.map((entry) => ({
+                label: entry.name,
+                rawLabel: true,
+                accel: entry.kind === 'workspace' ? '工作区' : entry.kind === 'sample' ? '示例' : (entry.isFolder ? '文件夹' : '外部'),
+                title: entry.filePath || entry.formatLabel || entry.name,
+                dataHook: 'menu-recent-item',
+                onSelect: () => ctx.onOpenRecent(entry),
+              })),
+              { kind: 'sep' as const },
+              { label: '清除最近记录', dataHook: 'menu-recent-clear', onSelect: ctx.onClearRecents },
+            ]
+            : [{ label: '暂无最近项目', disabled: true }],
+        },
         { label: '恢复自动保存…', onSelect: ctx.restoreAutosave, disabled: !ctx.hasAutosave },
         { kind: 'sep' },
         { label: '保存项目', accel: 'Ctrl+S', onSelect: () => ctx.saveProject(), disabled: !player },
@@ -166,8 +188,8 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
       label: '帮助',
       items: [
         { label: '快捷键速查…', accel: '?', onSelect: () => ctx.onHelpTopic('shortcuts') },
-        { label: '学习 DragonBones', onSelect: () => ctx.onHelpTopic('learn') },
         { label: '插件管理…', onSelect: ctx.onShowPlugins },
+        { label: '检查更新…', onSelect: () => ctx.onHelpTopic('updates') },
         { kind: 'sep' },
         { label: '关于 BoneStudio', onSelect: () => ctx.onHelpTopic('about') },
       ],

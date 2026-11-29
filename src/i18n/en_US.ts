@@ -16,6 +16,9 @@ export const EN_US: Record<string, string> = {
   '新建项目…': 'New Project…',
   '打开项目…': 'Open Project…',
   '打开项目文件夹…': 'Open Project Folder…',
+  '最近打开': 'Open Recent',
+  '清除最近记录': 'Clear Recently Opened',
+  '暂无最近项目': 'No Recent Projects',
   '打开文件夹…': 'Open Folder…',
   '打开文件…': 'Open File…',
   '保存项目': 'Save Project',
@@ -76,9 +79,9 @@ export const EN_US: Record<string, string> = {
   // AI / 帮助
   'MCP 服务…': 'MCP Server…',
   '快捷键速查…': 'Shortcuts…',
-  '学习 DragonBones': 'Learn DragonBones',
   '插件管理…': 'Plugins…',
   '插件管理...': 'Plugins...',
+  '检查更新…': 'Check for Updates…',
   '关于 BoneStudio': 'About BoneStudio',
   // 工具
   选择: 'Select',

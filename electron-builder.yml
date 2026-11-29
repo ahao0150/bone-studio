@@ -10,9 +10,23 @@ buildDependenciesFromSource: false
 files:
   - "dist/**/*"
   - "tools/desktop/main.cjs"
+  - "tools/desktop/preload.cjs"
+  - "tools/desktop/icon.png"
   - "package.json"
   - "!node_modules/**/*"
+extraResources:
+  - from: dist-mcp
+    to: mcp
+  - from: docs/SKILL-bone-studio-mcp.md
+    to: mcp/SKILL.md
+  - from: dist-desktop/local-server.mjs
+    to: server/local-server.mjs
+  - from: tools/desktop/icon.ico
+    to: icon.ico
+  - from: dist-desktop/samples
+    to: samples
 win:
+  icon: tools/desktop/icon.ico
   target:
     - target: nsis
       arch:

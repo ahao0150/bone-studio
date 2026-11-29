@@ -4,8 +4,10 @@ import { mcpInfoPlugin } from './tools/mcpInfoPlugin';
 import { livePlugin } from './tools/livePlugin';
 import { projectAdminPlugin } from './tools/projectAdminPlugin';
 import { resolveProjectsDir, resolveSamplesDir } from './tools/mcpInfoCore';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
+
+const pkgVersion = (JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { version?: string }).version ?? '1.0.0';
 
 /**
  * Dev-only helper: serve the local DragonBones Pro example exports (extracted by
@@ -99,6 +101,9 @@ function localPluginsPlugin(): Plugin {
 }
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(pkgVersion),
+  },
   // 相对资源路径：Web 静态托管与桌面 `file://` 加载都能用（桌面外壳见 tools/desktop/main.cjs）。
   base: './',
   plugins: [react(), localSamplesPlugin(), localPluginsPlugin(), staticDirPlugin('bone-studio-ai-projects', '/aiprojects', aiProjectsRoot), mcpInfoPlugin(projectsInfo), livePlugin(aiProjectsRoot), projectAdminPlugin({ projectsRoot: aiProjectsRoot, samplesRoot })],
