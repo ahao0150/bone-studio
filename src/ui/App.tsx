@@ -255,9 +255,10 @@ export function App() {
     const migrated = window.localStorage.getItem('bonestudio.background.dark');
     if (!migrated) {
       window.localStorage.setItem('bonestudio.background.dark', '1');
-      if (!saved || saved === 'checker') return 'checkerDark';
     }
-    return saved || 'checkerDark';
+    // 手绘主题：首次进入 / 旧默认棋盘 → 暖纸底；用户显式选过的其它背景优先
+    if (!saved || saved === 'checker') return 'paper';
+    return saved;
   });
   const [bboxMode, setBboxMode] = useState<'add' | 'delete' | null>(null);
   const [ikTargetPick, setIkTargetPick] = useState(false);
