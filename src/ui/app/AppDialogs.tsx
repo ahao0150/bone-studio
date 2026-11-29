@@ -189,7 +189,8 @@ export function AppDialogs(props: AppDialogsProps) {
 
       {props.swapTarget && player?.atlas && (
         <SwapImageDialog
-          regions={player.atlas.regions.map((region) => region.name)}
+          regions={player.atlas.regions}
+          atlasUrl={props.atlasUrl}
           current={(() => {
             const skinSlot = player.skeleton.currentSkin()?.slot.find((entry) => entry.name === props.swapTarget?.slot);
             const display = props.swapTarget ? skinSlot?.display?.[props.swapTarget.index] : undefined;
