@@ -1,5 +1,6 @@
 import { syncChildOrder } from './childOrder';
 import { Application, Container, Graphics, Mesh, MeshGeometry, Texture, type Buffer } from 'pixi.js';
+import type { Quad2D } from '../core/slotOutline';
 import type { RenderItem } from '../core/runtime/skeleton';
 import { BONE_SHAPE, type BoneShapeCommand, type BoneShapePath } from './boneShape.generated';
 
@@ -163,21 +164,37 @@ export class StageRenderer {
     this.initialized = true;
   }
 
+  private drawQuadPath(graphics: Graphics, quad: Quad2D): void {
+    graphics
+      .moveTo(quad[0], quad[1])
+      .lineTo(quad[2], quad[3])
+      .lineTo(quad[4], quad[5])
+      .lineTo(quad[6], quad[7])
+      .closePath();
+  }
+
   /**
    * 选中槽位的轮廓（官方截图的青色轮廓）：
    *  - 有网格：传 `edges`（网格外轮廓，世界坐标）与 `points`（轮廓顶点，画成白点）
-   *  - 没有网格：传 `rect`（渲染项的包围盒，世界坐标）
+   *  - 没有网格：传 `quad` / `quads`（随插槽旋转/斜切对齐的有向四边形，世界坐标）或兜底 `rect`
    * 内部顶点不在这里画 —— 那些只在网格编辑工具下出现（meshOverlay 负责）。
    */
   drawSlotOverlay(options: {
     edges?: Array<[number, number, number, number]>;
     points?: Array<[number, number]>;
+    quad?: Quad2D;
+    quads?: Quad2D[];
     rect?: [number, number, number, number];
     rects?: Array<[number, number, number, number]>;
   } = {}): void {
     this.slotOverlay.clear();
-    const { edges = [], points = [], rect, rects = [] } = options;
+    const { edges = [], points = [], quad, quads = [], rect, rects = [] } = options;
     const px = 1 / (Math.abs(this.slotOverlay.scale.x) || 1);
+    const allQuads = quad ? [quad, ...quads] : quads;
+    if (allQuads.length > 0) {
+      for (const q of allQuads) this.drawQuadPath(this.slotOverlay, q);
+      this.slotOverlay.stroke({ width: 1.3 * px, color: 0x67e8f9, alpha: 0.95 });
+    }
     if (rect) {
       const [x0, y0, x1, y1] = rect;
       this.slotOverlay.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
@@ -735,19 +752,21 @@ export class StageRenderer {
   drawHoverOutline(options: {
     edges?: Array<[number, number, number, number]>;
     points?: Array<[number, number]>;
+    quad?: Quad2D;
     rect?: [number, number, number, number];
   } = {}): void {
     this.hoverOutline.clear();
-    const { edges = [], points = [], rect } = options;
+    const { edges = [], points = [], quad, rect } = options;
     const px = 1 / (Math.abs(this.hoverOutline.scale.x) || 1);
     // 段数 = 真正描出去的轮廓段（判据用；0 表示画布上什么都没有）
-    this.hoverOutlinePrimitives = edges.length + (rect ? 4 : 0) + (points.length > 0 && edges.length === 0 ? 1 : 0);
+    this.hoverOutlinePrimitives = edges.length + (quad ? 4 : 0) + (rect ? 4 : 0) + (points.length > 0 && edges.length === 0 ? 1 : 0);
+    if (quad) this.drawQuadPath(this.hoverOutline, quad);
     if (rect) {
       const [x0, y0, x1, y1] = rect;
       this.hoverOutline.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
     }
     for (const [ax, ay, bx, by] of edges) this.hoverOutline.moveTo(ax, ay).lineTo(bx, by);
-    if (rect || edges.length > 0) {
+    if (quad || rect || edges.length > 0) {
       this.hoverOutline.stroke({ width: 1.6 * px, color: 0xffffff, alpha: 0.95 });
     }
   }

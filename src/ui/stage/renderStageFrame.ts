@@ -9,6 +9,7 @@ import { vertexWeightPies } from '../../core/weightPie';
 import { classifyMeshEdges, findMesh, meshEdges, outlineEdges, readUserEdges } from '../../core/meshEdit';
 import { boundingBoxOf, boundingBoxPoints } from '../../core/bboxEdit';
 import { computeSelectionGizmo } from '../../core/multiTransform';
+import { computeSlotOutline, quadAngleDeg, type Quad2D, type SlotOutlineGeometry } from '../../core/slotOutline';
 import { isSheetArmature } from '../../core/sheetEdit';
 import { ikRoleOf } from '../../core/ikEdit';
 import { drawOrder } from '../../core/zorderEdit';
@@ -441,70 +442,49 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
   }
 
   const outlineSlot = state.selectedSlot;
-  const outlineOf = (slot: string) => {
-    const out: {
-      edges?: Array<[number, number, number, number]>;
-      points?: Array<[number, number]>;
-      rect?: [number, number, number, number];
-    } = {};
-    const item = items.find((entry) => entry.slot === slot);
-    if (!item || item.positions.length < 6) return out;
-    const mesh = findMesh(player.skeleton.armature, slot);
-    const outline = mesh ? outlineEdges(mesh) : [];
-    if (outline.length > 0) {
-      const edges: Array<[number, number, number, number]> = [];
-      const points: Array<[number, number]> = [];
-      const seen = new Set<number>();
-      for (const [a, b] of outline) {
-        if (a * 2 + 1 >= item.positions.length || b * 2 + 1 >= item.positions.length) continue;
-        edges.push([item.positions[a * 2], item.positions[a * 2 + 1], item.positions[b * 2], item.positions[b * 2 + 1]]);
-        for (const v of [a, b]) {
-          if (seen.has(v)) continue;
-          seen.add(v);
-          points.push([item.positions[v * 2], item.positions[v * 2 + 1]]);
-        }
-      }
-      out.edges = edges;
-      out.points = points;
-    } else {
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (let i = 0; i + 1 < item.positions.length; i += 2) {
-        minX = Math.min(minX, item.positions[i]);
-        maxX = Math.max(maxX, item.positions[i]);
-        minY = Math.min(minY, item.positions[i + 1]);
-        maxY = Math.max(maxY, item.positions[i + 1]);
-      }
-      if (Number.isFinite(minX)) out.rect = [minX, minY, maxX, maxY];
-    }
-    return out;
-  };
+  const outlineOf = (slot: string): SlotOutlineGeometry => computeSlotOutline(
+    player.skeleton.armature,
+    items.find((entry) => entry.slot === slot),
+  );
   const selectedSlotSet = new Set<string>(selectedSlots);
   if (outlineSlot) selectedSlotSet.add(outlineSlot);
   const drawSlotSet = new Set<string>(
     [...selectedSlotSet].filter((slotName) => !(gridTool && activeMeshSlot && slotName === activeMeshSlot)),
   );
+  let drawnSlotQuads: Quad2D[] = [];
+  let drawnSlotEdgesCount = 0;
+  let drawnSlotRectsCount = 0;
   if (drawSlotSet.size === 0) {
     renderer.drawSlotOverlay({});
   } else if (drawSlotSet.size === 1) {
     const [only] = drawSlotSet;
-    renderer.drawSlotOverlay(outlineOf(only));
+    const geom = outlineOf(only);
+    if (geom.quad) drawnSlotQuads = [geom.quad];
+    drawnSlotEdgesCount = geom.edges?.length ?? 0;
+    drawnSlotRectsCount = geom.rect ? 1 : 0;
+    renderer.drawSlotOverlay(geom);
   } else {
     const mergedEdges: Array<[number, number, number, number]> = [];
     const mergedPoints: Array<[number, number]> = [];
+    const mergedQuads: Quad2D[] = [];
     const mergedRects: Array<[number, number, number, number]> = [];
     for (const slotName of drawSlotSet) {
       const part = outlineOf(slotName);
       if (part.edges) mergedEdges.push(...part.edges);
       if (part.points && slotName === outlineSlot) mergedPoints.push(...part.points);
+      if (part.quad) mergedQuads.push(part.quad);
       if (part.rect) mergedRects.push(part.rect);
     }
-    renderer.drawSlotOverlay({ edges: mergedEdges, points: mergedPoints, rects: mergedRects });
+    drawnSlotQuads = mergedQuads;
+    drawnSlotEdgesCount = mergedEdges.length;
+    drawnSlotRectsCount = mergedRects.length;
+    renderer.drawSlotOverlay({ edges: mergedEdges, points: mergedPoints, quads: mergedQuads, rects: mergedRects });
   }
   const hoverSlotName = hoverSlot ?? (externalHover?.kind === 'slot' ? externalHover.name : null);
-  renderer.drawHoverOutline(hoverSlotName && !selectedSlotSet.has(hoverSlotName) ? outlineOf(hoverSlotName) : {});
+  const hoverOutlineGeom: SlotOutlineGeometry = hoverSlotName && !selectedSlotSet.has(hoverSlotName)
+    ? outlineOf(hoverSlotName)
+    : {};
+  renderer.drawHoverOutline(hoverOutlineGeom);
 
   renderer.setAnatomyMode(anatomyMode);
   renderer.render();
@@ -554,6 +534,16 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       hoverSlot: hoverSlot ?? (externalHover?.kind === 'slot' ? externalHover.name : null),
       externalHover: externalHover ? { ...externalHover } : null,
       hoverMesh: renderer.hoverDebug(),
+      hoverOutline: {
+        quad: hoverOutlineGeom.quad
+          ? {
+            corners: hoverOutlineGeom.quad.map((n) => Number(n.toFixed(3))),
+            angleDeg: Number(quadAngleDeg(hoverOutlineGeom.quad).toFixed(2)),
+          }
+          : null,
+        edges: hoverOutlineGeom.edges?.length ?? 0,
+        hasRect: Boolean(hoverOutlineGeom.rect),
+      },
       hiddenBones: [...hiddenBones],
       lockedBones: [...(state.lockedBones ?? [])],
       slotOrder: player.skeleton.slots.map((entry) => entry.name),
@@ -664,10 +654,15 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       slotOutline: (() => {
         const outline = outlineSlot ? outlineOf(outlineSlot) : {};
         return {
-          edges: outline.edges?.length ?? 0,
+          edges: outline.edges?.length ?? drawnSlotEdgesCount,
           points: outline.points?.length ?? 0,
-          rect: !!outline.rect,
-          sample: outline.edges?.[0] ?? outline.rect ?? null,
+          rect: Boolean(outline.rect || outline.quad),
+          quads: drawnSlotQuads.map((q) => ({
+            corners: q.map((n) => Number(n.toFixed(3))),
+            angleDeg: Number(quadAngleDeg(q).toFixed(2)),
+          })),
+          aabbRects: drawnSlotRectsCount,
+          sample: outline.edges?.[0] ?? outline.quad ?? outline.rect ?? null,
           longestEdge: longestOutlineEdge(outline.edges),
         };
       })(),
