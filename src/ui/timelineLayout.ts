@@ -62,21 +62,22 @@ export type KeyKind =
   | 'translate' | 'rotate' | 'scale' | 'color' | 'displayIndex' | 'visible'
   | 'zOrder' | 'ffd' | 'event' | 'ik' | 'slot' | 'mult' | 'bone';
 
-/** `_13547.color`：单通道按类型取色；骨骼行多通道合并为 MULT，插槽行合并为 SLOT */
+/** `_13547.color`：单通道按类型取色；骨骼行多通道合并为 MULT，插槽行合并为 SLOT
+ *  （手绘暖橙主题：通道色改暖色板，仍保持逐通道可区分；官方冷色值见 docs/DBPRO-SPEC.md） */
 export const KEY_COLOR: Record<KeyKind, string> = {
-  translate: '#00A900',
-  rotate: '#0374CA',
-  scale: '#FD3C3C',
-  color: '#CA50C5',
-  displayIndex: '#7C7C7C',
-  visible: '#E45A2C',
-  zOrder: '#419CE0',
-  ffd: '#00FFFF',
-  event: '#E04D50',
-  ik: '#E04D50',
-  slot: '#EAD457',
-  mult: '#CDCDCD',
-  bone: '#D9D9D9',
+  translate: '#E07B1F',
+  rotate: '#1D8BA0',
+  scale: '#DD3D2C',
+  color: '#9F6BC0',
+  displayIndex: '#8D7355',
+  visible: '#C0891F',
+  zOrder: '#D4692F',
+  ffd: '#2E9E94',
+  event: '#E2462B',
+  ik: '#E2462B',
+  slot: '#E8B330',
+  mult: '#C9A26B',
+  bone: '#8A5325',
 };
 
 /** 每一行的底色分三档（`_982.as:174-206` / `_984.as:138-167`） */

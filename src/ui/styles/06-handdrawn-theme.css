@@ -538,5 +538,18 @@ button:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
 }
 .prop-row .prop-flag:hover:not(:disabled) { background: #ffe0b6; color: var(--ink); }
 
+/* ---------- 14. 舞台悬浮手柄（gizmo）：墨描彩贴纸 ---------- */
+.bone-gizmo .gizmo-handle {
+  border: 1.5px solid var(--ink);
+  box-shadow: 1.5px 1.5px 0 var(--ink-25);
+}
+.bone-gizmo .gizmo-move-x, .bone-gizmo .gizmo-scale-x { background: #e0492f; }
+.bone-gizmo .gizmo-move-y, .bone-gizmo .gizmo-scale-y { background: var(--hd-leaf); }
+.bone-gizmo .gizmo-stretch { background: var(--hd-mark); border-color: var(--ink); }
+.bone-gizmo .gizmo-center { background: var(--accent); border: 1.5px solid var(--ink); }
+.bone-gizmo .gizmo-rotate-ring { border: 2px solid rgba(224, 73, 47, 0.9); }
+.bone-gizmo .gizmo-rotate { background: #e0492f; border-color: var(--bg-panel); }
+
+
 
 

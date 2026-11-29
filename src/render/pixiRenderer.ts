@@ -34,6 +34,27 @@ const BONE_BODY_RAD = (BONE_SHAPE.body.deg * Math.PI) / 180;
 /** 骨钉在屏幕上的目标半径（像素）：沿用改造前 7.2px 的骨钉口径 */
 const BONE_PIN_PX = 7.2;
 
+/**
+ * 舞台叠加层的手绘配色（与 UI 主题 `06-handdrawn-theme.css` 同源）：
+ * 选中主橙、悬停浅橙、多选琥珀、父子链朱红、网格湖青 / 草绿 / 紫。
+ * `ink` 是描边墨色：所有手绘描边先铺一层更宽的墨线再叠彩线，像彩笔压着墨稿上色。
+ */
+const STAGE_HAND = {
+  ink: 0x3b2312,
+  select: 0xef6c1f,
+  selectSoft: 0xff9440,
+  multi: 0xf5a623,
+  link: 0xe0492f,
+  frame: 0xd99411,
+  autoEdge: 0xb08355,
+  meshEdge: 0x1d8ba0,
+  meshOutline: 0x7fa63f,
+  userEdge: 0xa06fc4,
+  cream: 0xfff8ea,
+  paper: 0xffe6c2,
+  leaf: 0x6b9c3c,
+} as const;
+
 export interface MeshOverlayOptions {
   /** posed triangle edges as [x0, y0, x1, y1] */
   edges?: Array<[number, number, number, number]>;
@@ -164,13 +185,70 @@ export class StageRenderer {
     this.initialized = true;
   }
 
-  private drawQuadPath(graphics: Graphics, quad: Quad2D): void {
-    graphics
-      .moveTo(quad[0], quad[1])
-      .lineTo(quad[2], quad[3])
-      .lineTo(quad[4], quad[5])
-      .lineTo(quad[6], quad[7])
-      .closePath();
+  /* ---------- 手绘描边原语（舞台线框统一走这里） ---------- */
+
+  /** 抖动偏移（世界单位）：坐标哈希，帧间稳定，不会闪。 */
+  private handJitter(x: number, y: number, px: number, seed: number): number {
+    return (
+      Math.sin(x * 0.045 + y * 0.031 + seed * 2.7) * 0.6
+      + Math.sin(y * 0.07 - x * 0.052 + seed) * 0.4
+    ) * 0.7 * px;
+  }
+
+  /** 手绘直线：按约 12 屏幕像素细分并加稳定抖动；短线自动退化成直线。 */
+  private handLine(g: Graphics, x0: number, y0: number, x1: number, y1: number, px: number, seed = 0): void {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    g.moveTo(x0, y0);
+    if (len < 1e-6) return;
+    const steps = Math.min(64, Math.max(1, Math.ceil(len / (12 * px))));
+    const fade = Math.min(1, len / (16 * px));
+    for (let i = 1; i <= steps; i++) {
+      if (i === steps) {
+        g.lineTo(x1, y1);
+        return;
+      }
+      const t = i / steps;
+      const x = x0 + dx * t;
+      const y = y0 + dy * t;
+      const w = this.handJitter(x, y, px, seed) * fade;
+      g.lineTo(x + w, y + w * 0.5);
+    }
+  }
+
+  /** 手绘矩形边框（四条手绘边，顺时针）：选中框 / 框选 / 悬停轮廓用。 */
+  private handRect(g: Graphics, x0: number, y0: number, x1: number, y1: number, px: number, seed = 0): void {
+    this.handLine(g, x0, y0, x1, y0, px, seed);
+    this.handLine(g, x1, y0, x1, y1, px, seed + 1);
+    this.handLine(g, x1, y1, x0, y1, px, seed + 2);
+    this.handLine(g, x0, y1, x0, y0, px, seed + 3);
+  }
+
+  /** 手绘四边形：沿四边画抖动线（闭合）。 */
+  private handQuad(g: Graphics, quad: Quad2D, px: number, seed = 0): void {
+    this.handLine(g, quad[0], quad[1], quad[2], quad[3], px, seed);
+    this.handLine(g, quad[2], quad[3], quad[4], quad[5], px, seed + 1);
+    this.handLine(g, quad[4], quad[5], quad[6], quad[7], px, seed + 2);
+    this.handLine(g, quad[6], quad[7], quad[0], quad[1], px, seed + 3);
+  }
+
+  /**
+   * 双描边：同一批路径先铺墨线（比彩线宽 2.1 屏幕像素）再叠彩线。
+   * `paint` 会被调用两次，内部只构建路径、不调 stroke。
+   */
+  private strokeHand(
+    g: Graphics,
+    paint: (g: Graphics) => void,
+    px: number,
+    color: number,
+    width = 1.4,
+    colorAlpha = 0.95,
+  ): void {
+    paint(g);
+    g.stroke({ width: (width + 2.1) * px, color: STAGE_HAND.ink, alpha: 0.85, cap: 'round', join: 'round' });
+    paint(g);
+    g.stroke({ width: Math.max(1, width) * px, color, alpha: colorAlpha, cap: 'round', join: 'round' });
   }
 
   /**
@@ -192,27 +270,35 @@ export class StageRenderer {
     const px = 1 / (Math.abs(this.slotOverlay.scale.x) || 1);
     const allQuads = quad ? [quad, ...quads] : quads;
     if (allQuads.length > 0) {
-      for (const q of allQuads) this.drawQuadPath(this.slotOverlay, q);
-      this.slotOverlay.stroke({ width: 1.3 * px, color: 0x67e8f9, alpha: 0.95 });
+      allQuads.forEach((q, index) => {
+        this.strokeHand(this.slotOverlay, (g) => this.handQuad(g, q, px, index * 7), px, STAGE_HAND.select, 1.6);
+      });
     }
     if (rect) {
       const [x0, y0, x1, y1] = rect;
-      this.slotOverlay.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
-      this.slotOverlay.stroke({ width: 1.2 * px, color: 0x6b7280, alpha: 0.95 });
+      const rx = Math.min(x0, x1);
+      const ry = Math.min(y0, y1);
+      const rw = Math.abs(x1 - x0);
+      const rh = Math.abs(y1 - y0);
+      this.strokeHand(this.slotOverlay, (g) => this.handRect(g, rx, ry, rx + rw, ry + rh, px, 11), px, STAGE_HAND.select, 1.5);
     }
     if (rects.length > 0) {
-      for (const [x0, y0, x1, y1] of rects) {
-        this.slotOverlay.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
-      }
-      this.slotOverlay.stroke({ width: 1.3 * px, color: 0x67e8f9, alpha: 0.95 });
+      rects.forEach(([x0, y0, x1, y1], index) => {
+        const rx = Math.min(x0, x1);
+        const ry = Math.min(y0, y1);
+        const rw = Math.abs(x1 - x0);
+        const rh = Math.abs(y1 - y0);
+        this.strokeHand(this.slotOverlay, (g) => this.handRect(g, rx, ry, rx + rw, ry + rh, px, 17 + index * 7), px, STAGE_HAND.select, 1.5);
+      });
     }
     if (edges.length > 0) {
-      for (const [ax, ay, bx, by] of edges) this.slotOverlay.moveTo(ax, ay).lineTo(bx, by);
-      this.slotOverlay.stroke({ width: 1.4 * px, color: 0x67e8f9, alpha: 0.95 });
+      this.strokeHand(this.slotOverlay, (g) => {
+        for (const [ax, ay, bx, by] of edges) g.moveTo(ax, ay).lineTo(bx, by);
+      }, px, STAGE_HAND.select, 1.5);
     }
     if (points.length > 0) {
-      for (const [px0, py0] of points) this.slotOverlay.circle(px0, py0, 2.6 * px).fill({ color: 0xffffff, alpha: 0.95 });
-      for (const [px0, py0] of points) this.slotOverlay.circle(px0, py0, 2.6 * px).stroke({ width: 0.8 * px, color: 0x0f172a, alpha: 0.7 });
+      for (const [px0, py0] of points) this.slotOverlay.circle(px0, py0, 2.9 * px).fill({ color: STAGE_HAND.cream, alpha: 0.98 });
+      for (const [px0, py0] of points) this.slotOverlay.circle(px0, py0, 2.9 * px).stroke({ width: 1.1 * px, color: STAGE_HAND.ink, alpha: 0.9 });
     }
   }
 
@@ -227,9 +313,13 @@ export class StageRenderer {
     this.frameOverlay.clear();
     if (edges.length === 0) return;
     const px = 1 / (Math.abs(this.frameOverlay.scale.x) || 1);
-    this.frameOverlay.setStrokeStyle({ width: px, color: 0x46fcff, alpha: 0.95 });
-    for (const [x0, y0, x1, y1] of edges) this.frameOverlay.moveTo(x0, y0).lineTo(x1, y1);
-    this.frameOverlay.stroke();
+    const paint = (g: Graphics) => {
+      for (const [x0, y0, x1, y1] of edges) g.moveTo(x0, y0).lineTo(x1, y1);
+    };
+    paint(this.frameOverlay);
+    this.frameOverlay.stroke({ width: 2.6 * px, color: STAGE_HAND.ink, alpha: 0.55, cap: 'round', join: 'round' });
+    paint(this.frameOverlay);
+    this.frameOverlay.stroke({ width: 1.1 * px, color: STAGE_HAND.frame, alpha: 0.9, cap: 'round', join: 'round' });
   }
 
   /**
@@ -306,7 +396,7 @@ export class StageRenderer {
   private drawOriginCross(): void {
     const px = 1 / (Math.abs(this.overlay.scale.x) || 1);
     const span = 1e6;
-    this.overlay.setStrokeStyle({ width: px, color: 0x8d8d8d, alpha: 0.9 });
+    this.overlay.setStrokeStyle({ width: px, color: 0x8a5a2e, alpha: 0.55 });
     this.overlay.moveTo(-span, 0).lineTo(span, 0);
     this.overlay.moveTo(0, -span).lineTo(0, span);
     this.overlay.stroke();
@@ -341,15 +431,15 @@ export class StageRenderer {
       const ry = Math.min(y0, y1);
       const rw = Math.abs(x1 - x0);
       const rh = Math.abs(y1 - y0);
-      this.overlay.rect(rx, ry, rw, rh).fill({ color: 0x7ab8ff, alpha: 0.12 });
-      this.overlay.setStrokeStyle({ width: px, color: 0x7ab8ff, alpha: 0.9 });
-      this.overlay.rect(rx, ry, rw, rh).stroke();
+      this.overlay.rect(rx, ry, rw, rh).fill({ color: STAGE_HAND.select, alpha: 0.10 });
+      this.strokeHand(this.overlay, (g) => this.handRect(g, rx, ry, rx + rw, ry + rh, px, 23), px, STAGE_HAND.select, 1.3);
     }
     if (selected && selected.length > 0) {
-      this.overlay.setStrokeStyle({ width: 1.6, color: 0xffd166, alpha: 0.95 });
       for (const index of selected) {
         const point = joints[index];
-        if (point) this.overlay.circle(point[0], point[1], 3).stroke();
+        if (!point) continue;
+        this.overlay.circle(point[0], point[1], 3.4).stroke({ width: 2.6, color: STAGE_HAND.ink, alpha: 0.75 });
+        this.overlay.circle(point[0], point[1], 3.4).stroke({ width: 1.5, color: STAGE_HAND.multi, alpha: 0.98 });
       }
     }
     // 父子连线先画（在骨片下层）：从父骨片末端连到子关节。离得近时箭头钉在中点，避免贴着关节被甩动。
@@ -370,12 +460,13 @@ export class StageRenderer {
       const tipX = near ? fromX + dx * 0.5 : child.x - Math.cos(angle) * Math.min(size, dist);
       const tipY = near ? fromY + dy * 0.5 : child.y - Math.sin(angle) * Math.min(size, dist);
       const head = near ? Math.min(size, Math.max(4 * px, dist * 0.4)) : size;
-      this.overlay.moveTo(fromX, fromY).lineTo(child.x, child.y).stroke({ width: 1.2 * px, color: 0xff6a3d, alpha: 0.9 });
+      this.overlay.moveTo(fromX, fromY).lineTo(child.x, child.y).stroke({ width: 3.0 * px, color: STAGE_HAND.ink, alpha: 0.8, cap: 'round' });
+      this.overlay.moveTo(fromX, fromY).lineTo(child.x, child.y).stroke({ width: 1.4 * px, color: STAGE_HAND.link, alpha: 0.95, cap: 'round' });
       this.overlay.poly([
         tipX, tipY,
         tipX - Math.cos(angle - 0.45) * head, tipY - Math.sin(angle - 0.45) * head,
         tipX - Math.cos(angle + 0.45) * head, tipY - Math.sin(angle + 0.45) * head,
-      ]).fill({ color: 0xff6a3d, alpha: 0.95 });
+      ]).fill({ color: STAGE_HAND.link, alpha: 0.95 });
     }
 
     // 骨钉 + 骨片：造型直接来自 主体.svg（几何见 boneShape.generated.ts，由脚本从源文件生成，非手抄）。
@@ -406,11 +497,11 @@ export class StageRenderer {
       ];
       const xfBody = (x: number, y: number): [number, number] => { const r = bodyRoot(x, y); return place(r[0], r[1]); };
       const style = {
-        fill: bone.accent === 'red' ? 0xe23b3b : hovered ? 0xffffff : lit ? 0xf2f2f2 : 0xd4d4d4,
-        fillAlpha: bone.accent === 'red' || bright ? 1 : 0.72,
-        dark: bone.accent === 'cyan' ? 0x3ec6d4 : 0x383838,
-        light: bright ? 0xffffff : 0xe4e4e4,
-        lightAlpha: bright ? 1 : 0.82,
+        fill: bone.accent === 'red' ? 0xe0492f : bright ? STAGE_HAND.cream : STAGE_HAND.paper,
+        fillAlpha: bone.accent === 'red' || bright ? 1 : 0.85,
+        dark: bone.accent === 'cyan' ? 0x1d8ba0 : lit ? 0xb4511a : STAGE_HAND.ink,
+        light: bright ? STAGE_HAND.cream : 0xfff2dc,
+        lightAlpha: bright ? 1 : 0.9,
       };
 
       // 环（SVG #ring）：外深内浅两圈描边，画在最下层 —— 连接杆上端会插进环里
@@ -525,7 +616,7 @@ export class StageRenderer {
     };
 
     if (autoEdges.length > 0) {
-      this.meshOverlay.setStrokeStyle({ width: 0.85 * px, color: 0xe2e8f0, alpha: 0.42 });
+      this.meshOverlay.setStrokeStyle({ width: 0.85 * px, color: STAGE_HAND.autoEdge, alpha: 0.42 });
       if (autoEdges.length <= 260) {
         strokeDashed(autoEdges, 4, 3);
       } else {
@@ -535,43 +626,43 @@ export class StageRenderer {
     }
     if (edges.length > 0) {
       const width = (pies.length > 0 ? 1.3 : 1.0) * (options.piePx ?? px);
-      this.meshOverlay.setStrokeStyle({ width, color: pies.length > 0 ? 0x8fd4ff : 0x5fd7b0, alpha: pies.length > 0 ? 0.9 : 0.55 });
+      this.meshOverlay.setStrokeStyle({ width, color: pies.length > 0 ? 0x2aa7b8 : STAGE_HAND.meshEdge, alpha: pies.length > 0 ? 0.9 : 0.62 });
       for (const [x0, y0, x1, y1] of edges) this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1);
       this.meshOverlay.stroke();
     }
     if (outlineEdges.length > 0) {
-      this.meshOverlay.setStrokeStyle({ width: 1.35 * px, color: 0x7dd3fc, alpha: 0.95 });
+      this.meshOverlay.setStrokeStyle({ width: 1.35 * px, color: STAGE_HAND.meshOutline, alpha: 0.95 });
       for (const [x0, y0, x1, y1] of outlineEdges) this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1);
       this.meshOverlay.stroke();
     }
     if (userEdges.length > 0) {
-      this.meshOverlay.setStrokeStyle({ width: 1.8 * px, color: 0xf59e0b, alpha: 0.95 });
+      this.meshOverlay.setStrokeStyle({ width: 1.8 * px, color: STAGE_HAND.userEdge, alpha: 0.95 });
       for (const [x0, y0, x1, y1] of userEdges) this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1);
       this.meshOverlay.stroke();
     }
-    for (const [x, y] of joints) this.meshOverlay.circle(x, y, 2.0 * px).fill({ color: 0xa8f0da, alpha: 0.8 });
+    for (const [x, y] of joints) this.meshOverlay.circle(x, y, 2.0 * px).fill({ color: STAGE_HAND.cream, alpha: 0.85 });
 
     if (options.highlightEdge !== undefined) {
       const target = edges[options.highlightEdge] ?? autoEdges[options.highlightEdge] ?? outlineEdges[options.highlightEdge];
       if (target) {
         const [x0, y0, x1, y1] = target;
-        this.meshOverlay.setStrokeStyle({ width: 2.4 * px, color: 0x62c878, alpha: 0.95 });
+        this.meshOverlay.setStrokeStyle({ width: 2.4 * px, color: STAGE_HAND.leaf, alpha: 0.95 });
         this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1).stroke();
       }
     }
     if (options.highlightUserEdge) {
       const [x0, y0, x1, y1] = options.highlightUserEdge;
-      this.meshOverlay.setStrokeStyle({ width: 2.8 * px, color: 0xfbbf24, alpha: 1 });
+      this.meshOverlay.setStrokeStyle({ width: 2.8 * px, color: STAGE_HAND.multi, alpha: 1 });
       this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1).stroke();
     }
     if (options.connectPreview) {
       const [x0, y0, x1, y1] = options.connectPreview;
-      this.meshOverlay.setStrokeStyle({ width: 1.8 * px, color: 0xf59e0b, alpha: 0.95 });
+      this.meshOverlay.setStrokeStyle({ width: 1.8 * px, color: STAGE_HAND.userEdge, alpha: 0.95 });
       this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1).stroke();
     }
     if (outlinePreview && outlinePreview.points.length > 0) {
       const pts = outlinePreview.points;
-      this.meshOverlay.setStrokeStyle({ width: 1.6 * px, color: 0x7dd3fc, alpha: 0.95 });
+      this.meshOverlay.setStrokeStyle({ width: 1.6 * px, color: STAGE_HAND.meshOutline, alpha: 0.95 });
       for (let i = 1; i < pts.length; i++) {
         this.meshOverlay.moveTo(pts[i - 1][0], pts[i - 1][1]).lineTo(pts[i][0], pts[i][1]);
       }
@@ -580,7 +671,7 @@ export class StageRenderer {
         const last = pts[pts.length - 1];
         this.meshOverlay.setStrokeStyle({
           width: 1.4 * px,
-          color: outlinePreview.closing ? 0x62c878 : 0x93c5fd,
+          color: outlinePreview.closing ? STAGE_HAND.leaf : STAGE_HAND.meshEdge,
           alpha: 0.85,
         });
         this.meshOverlay.moveTo(last[0], last[1]).lineTo(outlinePreview.cursor[0], outlinePreview.cursor[1]).stroke();
@@ -588,40 +679,40 @@ export class StageRenderer {
       for (let i = 0; i < pts.length; i++) {
         const isFirst = i === 0;
         const r = (isFirst ? (outlinePreview.closing ? 5.2 : 4.2) : 3.0) * px;
-        const fill = isFirst && outlinePreview.closing ? 0x62c878 : 0xf1f5f9;
+        const fill = isFirst && outlinePreview.closing ? STAGE_HAND.leaf : STAGE_HAND.cream;
         this.meshOverlay.circle(pts[i][0], pts[i][1], r).fill({ color: fill, alpha: 0.95 });
-        this.meshOverlay.circle(pts[i][0], pts[i][1], r).stroke({ width: 1.2 * px, color: 0x16181f, alpha: 0.95 });
+        this.meshOverlay.circle(pts[i][0], pts[i][1], r).stroke({ width: 1.2 * px, color: STAGE_HAND.ink, alpha: 0.95 });
       }
     }
     if (vertices.length > 0) {
-      // 普通顶点：Zipzi 风格浅心圆点 + 深描边
+      // 普通顶点：手绘纸白圆点 + 墨棕描边
       for (let i = 0; i < vertices.length; i++) {
         if (selectedSet.has(i) || i === options.hoverVertex) continue;
         const [vx, vy] = vertices[i];
-        this.meshOverlay.circle(vx, vy, 3.1 * px).fill({ color: 0xf1f5f9, alpha: 0.92 });
-        this.meshOverlay.circle(vx, vy, 3.1 * px).stroke({ width: 1.15 * px, color: 0x16181f, alpha: 0.9 });
+        this.meshOverlay.circle(vx, vy, 3.1 * px).fill({ color: STAGE_HAND.cream, alpha: 0.92 });
+        this.meshOverlay.circle(vx, vy, 3.1 * px).stroke({ width: 1.15 * px, color: STAGE_HAND.ink, alpha: 0.9 });
       }
       for (const idx of selectedSet) {
         if (idx === options.hoverVertex || !vertices[idx]) continue;
         const [vx, vy] = vertices[idx];
-        this.meshOverlay.circle(vx, vy, 4.1 * px).fill({ color: 0x6378f6, alpha: 1 });
-        this.meshOverlay.circle(vx, vy, 4.1 * px).stroke({ width: 1.4 * px, color: 0xffffff, alpha: 1 });
+        this.meshOverlay.circle(vx, vy, 4.1 * px).fill({ color: STAGE_HAND.select, alpha: 1 });
+        this.meshOverlay.circle(vx, vy, 4.1 * px).stroke({ width: 1.4 * px, color: STAGE_HAND.cream, alpha: 1 });
       }
       if (options.hoverVertex !== undefined && vertices[options.hoverVertex]) {
         const [vx, vy] = vertices[options.hoverVertex];
-        this.meshOverlay.circle(vx, vy, 4.4 * px).fill({ color: 0x62c878, alpha: 1 });
-        this.meshOverlay.circle(vx, vy, 4.4 * px).stroke({ width: 1.4 * px, color: 0xffffff, alpha: 1 });
+        this.meshOverlay.circle(vx, vy, 4.4 * px).fill({ color: STAGE_HAND.leaf, alpha: 1 });
+        this.meshOverlay.circle(vx, vy, 4.4 * px).stroke({ width: 1.4 * px, color: STAGE_HAND.cream, alpha: 1 });
       }
     }
     if (options.edgePreviewPoint) {
       const [ex, ey] = options.edgePreviewPoint;
-      this.meshOverlay.circle(ex, ey, 3.8 * px).fill({ color: 0x62c878, alpha: 0.95 });
-      this.meshOverlay.circle(ex, ey, 3.8 * px).stroke({ width: 1.3 * px, color: 0xffffff, alpha: 1 });
+      this.meshOverlay.circle(ex, ey, 3.8 * px).fill({ color: STAGE_HAND.leaf, alpha: 0.95 });
+      this.meshOverlay.circle(ex, ey, 3.8 * px).stroke({ width: 1.3 * px, color: STAGE_HAND.cream, alpha: 1 });
     }
     if (options.pendingVertex) {
       const [px0, py0] = options.pendingVertex;
-      this.meshOverlay.circle(px0, py0, 4.6 * px).stroke({ width: 1.8 * px, color: 0xf59e0b, alpha: 1 });
-      this.meshOverlay.circle(px0, py0, 2.0 * px).fill({ color: 0xfef3c7, alpha: 1 });
+      this.meshOverlay.circle(px0, py0, 4.6 * px).stroke({ width: 1.8 * px, color: STAGE_HAND.select, alpha: 1 });
+      this.meshOverlay.circle(px0, py0, 2.0 * px).fill({ color: 0xffd85e, alpha: 1 });
     }
     if (options.meshMarquee) {
       const [mx0, my0, mx1, my1] = options.meshMarquee;
@@ -629,8 +720,8 @@ export class StageRenderer {
       const ry = Math.min(my0, my1);
       const rw = Math.abs(mx1 - mx0);
       const rh = Math.abs(my1 - my0);
-      this.meshOverlay.rect(rx, ry, rw, rh).fill({ color: 0x6378f6, alpha: 0.15 });
-      this.meshOverlay.rect(rx, ry, rw, rh).stroke({ width: 1.1 * px, color: 0x7c8ff8, alpha: 0.92 });
+      this.meshOverlay.rect(rx, ry, rw, rh).fill({ color: STAGE_HAND.select, alpha: 0.14 });
+      this.strokeHand(this.meshOverlay, (g) => this.handRect(g, rx, ry, rx + rw, ry + rh, px, 41), px, STAGE_HAND.select, 1.2);
     }
     if (pies.length > 0) {
       const px = options.piePx ?? 1;
@@ -657,13 +748,13 @@ export class StageRenderer {
           }
         }
         if (kind === 'selected') {
-          this.meshOverlay.circle(pie.x, pie.y, radius + 2.6 * px).stroke({ width: 1.7 * px, color: 0x3d8bfd, alpha: 1 });
-          this.meshOverlay.circle(pie.x, pie.y, radius).stroke({ width: 2.2 * px, color: 0xffffff, alpha: 1 });
+          this.meshOverlay.circle(pie.x, pie.y, radius + 2.6 * px).stroke({ width: 1.7 * px, color: STAGE_HAND.select, alpha: 1 });
+          this.meshOverlay.circle(pie.x, pie.y, radius).stroke({ width: 2.2 * px, color: STAGE_HAND.cream, alpha: 1 });
         } else if (kind === 'hover') {
-          this.meshOverlay.circle(pie.x, pie.y, radius + 1.8 * px).stroke({ width: 1.6 * px, color: 0x8fd4ff, alpha: 1 });
-          this.meshOverlay.circle(pie.x, pie.y, radius).stroke({ width: 1.6 * px, color: 0xf4f8ff, alpha: 1 });
+          this.meshOverlay.circle(pie.x, pie.y, radius + 1.8 * px).stroke({ width: 1.6 * px, color: STAGE_HAND.selectSoft, alpha: 1 });
+          this.meshOverlay.circle(pie.x, pie.y, radius).stroke({ width: 1.6 * px, color: STAGE_HAND.cream, alpha: 1 });
         } else {
-          this.meshOverlay.circle(pie.x, pie.y, radius).stroke({ width: 1.15 * px, color: 0x1c2430, alpha: 1 });
+          this.meshOverlay.circle(pie.x, pie.y, radius).stroke({ width: 1.15 * px, color: STAGE_HAND.ink, alpha: 1 });
         }
       };
       const selected = options.selectedPie;
@@ -760,14 +851,20 @@ export class StageRenderer {
     const px = 1 / (Math.abs(this.hoverOutline.scale.x) || 1);
     // 段数 = 真正描出去的轮廓段（判据用；0 表示画布上什么都没有）
     this.hoverOutlinePrimitives = edges.length + (quad ? 4 : 0) + (rect ? 4 : 0) + (points.length > 0 && edges.length === 0 ? 1 : 0);
-    if (quad) this.drawQuadPath(this.hoverOutline, quad);
-    if (rect) {
-      const [x0, y0, x1, y1] = rect;
-      this.hoverOutline.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
-    }
-    for (const [ax, ay, bx, by] of edges) this.hoverOutline.moveTo(ax, ay).lineTo(bx, by);
+    const paint = (g: Graphics) => {
+      if (quad) this.handQuad(g, quad, px, 31);
+      if (rect) {
+        const [x0, y0, x1, y1] = rect;
+        const rx = Math.min(x0, x1);
+        const ry = Math.min(y0, y1);
+        const rw = Math.abs(x1 - x0);
+        const rh = Math.abs(y1 - y0);
+        this.handRect(g, rx, ry, rx + rw, ry + rh, px, 37);
+      }
+      for (const [ax, ay, bx, by] of edges) g.moveTo(ax, ay).lineTo(bx, by);
+    };
     if (quad || rect || edges.length > 0) {
-      this.hoverOutline.stroke({ width: 1.6 * px, color: 0xffffff, alpha: 0.95 });
+      this.strokeHand(this.hoverOutline, paint, px, STAGE_HAND.selectSoft, 1.6, 0.98);
     }
   }
 
