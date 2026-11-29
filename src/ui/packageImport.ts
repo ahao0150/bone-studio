@@ -22,6 +22,7 @@ import { blitRaster, cropRaster, type RasterImage } from '../core/raster';
 import {
   isAtlasFile, isBinarySkeletonFile, isImageFile, isJsonFile, isProjectFile, isZipFile,
 } from './fileTypes';
+import { attachRelativePath, extractProjectLibraryDirs, getRelativePath } from './folderFiles';
 import { decodeImageFileInBrowser, encodePngInBrowser } from './pngBrowser';
 
 export type ParsedAtlas = TextureAtlas;
@@ -41,6 +42,7 @@ export interface ImportPackagePreview {
   companionCount: number;
   armatureNames: string[];
   hasTexture: boolean;
+  missingDbprojLibrary?: boolean;
   textureSummary?: string;
   imageSummary?: string;
   files: ImportFileRole[];
@@ -57,9 +59,16 @@ export interface LoadedImportPackage {
   imageUrl: string | null;
   project?: Record<string, unknown>;
   projectName: string;
+  initialArmature?: string;
+  missingDbprojLibrary?: boolean;
   source?: 'spine';
   armatureNames: string[];
   warnings: string[];
+}
+
+export interface ImageCodecs {
+  decodeImage: (blob: Blob) => Promise<RasterImage>;
+  encodePng: (raster: RasterImage) => Promise<Blob>;
 }
 
 interface BoneStudioBundle {
@@ -83,6 +92,7 @@ interface AnalyzedPackage {
   dbJson: { file: File; skeleton: Record<string, unknown> } | null;
   spine: { file: File; json: SpineJson } | null;
   texture: { file: File; data: DbTextureAtlasData } | null;
+  textures: Array<{ file: File; data: DbTextureAtlasData }>;
   atlasFiles: Array<{ file: File; regionCount: number; regionNames: Set<string> }>;
   images: File[];
 }
@@ -124,13 +134,32 @@ function dataUrlToBlob(dataUrl: string): Blob | null {
   }
 }
 
-function findMatchingImage(images: File[], wantedPath?: string): File | null {
+function findMatchingImage(
+  images: File[],
+  wantedPath?: string,
+  referenceFile?: File,
+  allowSingleFallback = true,
+): File | null {
   if (images.length === 0) return null;
   if (wantedPath) {
-    const target = shortName(wantedPath).toLowerCase();
-    const hit = images.find((f) => shortName(f.name).toLowerCase() === target);
-    if (hit) return hit;
+    const normWanted = wantedPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+    if (referenceFile) {
+      const refRel = getRelativePath(referenceFile);
+      const slash = refRel.lastIndexOf('/');
+      const refDir = slash >= 0 ? refRel.slice(0, slash + 1) : '';
+      const expectedRel = `${refDir}${normWanted}`.toLowerCase();
+      const relHit = images.find((f) => getRelativePath(f).toLowerCase() === expectedRel);
+      if (relHit) return relHit;
+    }
+    const directHit = images.find((f) => getRelativePath(f).toLowerCase() === normWanted.toLowerCase());
+    if (directHit) return directHit;
+    const target = shortName(normWanted).toLowerCase();
+    const baseHit = images.find((f) => shortName(getRelativePath(f)).toLowerCase() === target);
+    if (baseHit) return baseHit;
+    if (!allowSingleFallback) return null;
+    return images.length === 1 ? images[0] : images[images.length - 1];
   }
+  if (!allowSingleFallback && images.length > 1) return null;
   return images[images.length - 1];
 }
 
@@ -139,7 +168,161 @@ function makeVirtualFile(name: string, data: Uint8Array): File {
     : isImageFile(name) ? 'image/png'
       : isAtlasFile(name) ? 'text/plain'
         : 'application/octet-stream';
-  return new File([data as unknown as BlobPart], name, { type });
+  return attachRelativePath(new File([data as unknown as BlobPart], shortName(name), { type }), name);
+}
+
+/** 收集骨架内引用的所有图片/网格贴图路径。 */
+export function collectSkeletonDisplayPaths(skeleton: Record<string, unknown>): Set<string> {
+  const wanted = new Set<string>();
+  const armatures = Array.isArray(skeleton.armature) ? skeleton.armature : [];
+  for (const arm of armatures) {
+    if (!arm || typeof arm !== 'object') continue;
+    const skins = Array.isArray((arm as { skin?: unknown }).skin) ? (arm as { skin: unknown[] }).skin : [];
+    for (const skin of skins) {
+      if (!skin || typeof skin !== 'object') continue;
+      const slots = Array.isArray((skin as { slot?: unknown }).slot) ? (skin as { slot: unknown[] }).slot : [];
+      for (const slot of slots) {
+        if (!slot || typeof slot !== 'object') continue;
+        const displays = Array.isArray((slot as { display?: unknown }).display) ? (slot as { display: unknown[] }).display : [];
+        for (const dp of displays) {
+          if (!dp || typeof dp !== 'object') continue;
+          const rec = dp as { type?: unknown; path?: unknown; name?: unknown };
+          if (rec.type && rec.type !== 'image' && rec.type !== 'mesh') continue;
+          const key = typeof rec.path === 'string' && rec.path ? rec.path
+            : typeof rec.name === 'string' && rec.name ? rec.name : '';
+          if (key) wanted.add(key);
+        }
+      }
+    }
+  }
+  return wanted;
+}
+
+/** 解析 `library/` 下散图 PNG 对应的切片名（例如 `Dragon/library/parts/head.png` → `parts/head`）。 */
+export function resolveLooseImageRegionName(
+  file: File,
+  libraryDirs: string[],
+  wantedDisplays: Set<string>,
+): string {
+  const relNoExt = getRelativePath(file).replace(/\.(png|jpe?g|webp)$/i, '');
+  let candidate = relNoExt;
+  for (const libDir of libraryDirs) {
+    const cleanDir = libDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleanDir) continue;
+    const lowerRel = relNoExt.toLowerCase();
+    const lowerDir = cleanDir.toLowerCase();
+    if (lowerRel.startsWith(`${lowerDir}/`)) {
+      candidate = relNoExt.slice(cleanDir.length + 1);
+      break;
+    }
+    const marker = `/${lowerDir}/`;
+    const idx = lowerRel.indexOf(marker);
+    if (idx >= 0) {
+      candidate = relNoExt.slice(idx + marker.length);
+      break;
+    }
+  }
+
+  if (wantedDisplays.has(candidate)) return candidate;
+  const lowerCand = candidate.toLowerCase();
+  const suffixHits = [...wantedDisplays].filter((d) => {
+    const ld = d.toLowerCase();
+    return ld === lowerCand || ld.endsWith(`/${lowerCand}`) || lowerCand.endsWith(`/${ld}`);
+  });
+  if (suffixHits.length === 1) return suffixHits[0];
+
+  const base = shortName(candidate).toLowerCase();
+  const baseHits = [...wantedDisplays].filter((d) => shortName(d).toLowerCase() === base);
+  if (baseHits.length === 1) return baseHits[0];
+
+  return candidate;
+}
+
+function matchDbprojTextures(
+  state: AnalyzedPackage,
+  project: Record<string, unknown> | null,
+  skeleton: Record<string, unknown>,
+) {
+  const wantedDisplays = collectSkeletonDisplayPaths(skeleton);
+  const libraryDirs = extractProjectLibraryDirs(project);
+  const matchedAtlases: Array<{ file: File; data: DbTextureAtlasData; image: File }> = [];
+  const usedImages = new Set<File>();
+
+  for (const texEntry of state.textures) {
+    const available = state.images.filter((img) => !usedImages.has(img));
+    const img = findMatchingImage(available, texEntry.data.imagePath, texEntry.file, false);
+    if (img) {
+      usedImages.add(img);
+      matchedAtlases.push({ file: texEntry.file, data: texEntry.data, image: img });
+    }
+  }
+
+  const looseImages = state.images.filter((img) => !usedImages.has(img));
+  return { matchedAtlases, looseImages, wantedDisplays, libraryDirs };
+}
+
+async function buildCombinedAtlas(
+  matchedAtlases: Array<{ file: File; data: DbTextureAtlasData; image: File }>,
+  looseImages: File[],
+  atlasName: string,
+  libraryDirs: string[],
+  wantedDisplays: Set<string>,
+  codecs: ImageCodecs = { decodeImage: decodeImageFileInBrowser, encodePng: encodePngInBrowser },
+): Promise<{ texture: DbTextureAtlasData; imageBlob: Blob } | null> {
+  if (matchedAtlases.length === 0 && looseImages.length === 0) return null;
+  if (matchedAtlases.length === 1 && looseImages.length === 0) {
+    return { texture: matchedAtlases[0].data, imageBlob: matchedAtlases[0].image };
+  }
+
+  const usedNames = new Set<string>();
+  const sources: AtlasSource[] = [];
+  const rasters = new Map<string, RasterImage>();
+
+  for (const entry of matchedAtlases) {
+    const pageRaster = await codecs.decodeImage(entry.image);
+    const parsed = parseTextureAtlas(entry.data);
+    for (const region of parsed.regions) {
+      if (usedNames.has(region.name)) continue;
+      usedNames.add(region.name);
+      const cw = Math.max(1, Math.min(region.width, pageRaster.width - region.x));
+      const ch = Math.max(1, Math.min(region.height, pageRaster.height - region.y));
+      sources.push({
+        name: region.name,
+        width: cw,
+        height: ch,
+        frameX: region.frameX,
+        frameY: region.frameY,
+        frameWidth: region.frameWidth,
+        frameHeight: region.frameHeight,
+      });
+      rasters.set(region.name, cropRaster(pageRaster, region.x, region.y, cw, ch));
+    }
+  }
+
+  for (const imgFile of looseImages) {
+    const regionName = resolveLooseImageRegionName(imgFile, libraryDirs, wantedDisplays);
+    if (usedNames.has(regionName)) continue;
+    const raster = await codecs.decodeImage(imgFile);
+    usedNames.add(regionName);
+    sources.push({ name: regionName, width: raster.width, height: raster.height });
+    rasters.set(regionName, raster);
+  }
+
+  if (sources.length === 0) return null;
+  const packed = packAtlas(sources, { maxWidth: 2048, padding: 2 });
+  const page: RasterImage = {
+    width: Math.max(1, packed.width),
+    height: Math.max(1, packed.height),
+    rgba: new Uint8Array(Math.max(1, packed.width) * Math.max(1, packed.height) * 4),
+  };
+  for (const placement of packed.placements) {
+    const sprite = rasters.get(placement.name);
+    if (sprite) blitRaster(page, sprite, placement.x, placement.y);
+  }
+  const safeName = atlasName || 'atlas';
+  const json = serializeTextureAtlas(packed, { imagePath: `${safeName}_tex.png`, name: safeName });
+  const imageBlob = await codecs.encodePng(page);
+  return { texture: json, imageBlob };
 }
 
 async function analyzeFiles(inputFiles: File[]): Promise<AnalyzedPackage> {
@@ -156,6 +339,7 @@ async function analyzeFiles(inputFiles: File[]): Promise<AnalyzedPackage> {
     dbJson: null,
     spine: null,
     texture: null,
+    textures: [],
     atlasFiles: [],
     images: [],
   };
@@ -282,6 +466,7 @@ async function analyzeFiles(inputFiles: File[]): Promise<AnalyzedPackage> {
       } else if (kind === 'texture') {
         const tex = json as DbTextureAtlasData;
         state.texture ??= { file, data: tex };
+        state.textures.push({ file, data: tex });
         state.fileRoles.push({ name: file.name, role: 'texture', detail: `${tex.SubTexture?.length ?? 0} 个切片` });
       } else if (kind === 'spine') {
         const sk = json as SpineJson;
@@ -308,6 +493,7 @@ function selectPrimary(state: AnalyzedPackage): {
   primaryFile: File | null;
   armatureNames: string[];
   hasTexture: boolean;
+  missingDbprojLibrary?: boolean;
   textureSummary?: string;
   imageSummary?: string;
   extraWarnings: string[];
@@ -333,19 +519,36 @@ function selectPrimary(state: AnalyzedPackage): {
   }
 
   if (state.dbproj) {
-    const { file, skeleton } = state.dbproj;
-    const tex = state.texture?.data ?? null;
-    const img = findMatchingImage(state.images, tex?.imagePath);
-    if (!tex || !img) {
-      extraWarnings.push('.dbproj 不含纹理图集：若需显示贴图，请同时补充 *_tex.json 与 *.png');
+    const { file, project, skeleton } = state.dbproj;
+    const { matchedAtlases, looseImages, wantedDisplays } = matchDbprojTextures(state, project, skeleton);
+    const hasAtlas = matchedAtlases.length > 0;
+    const hasLoose = looseImages.length > 0;
+    const hasTexture = hasAtlas || hasLoose;
+    const missingDbprojLibrary = !hasTexture && wantedDisplays.size > 0;
+    if (missingDbprojLibrary) {
+      extraWarnings.push('未找到配套贴图（library/ 目录下的图集或散图 PNG）：可点击「选择项目 / library 文件夹…」补充，或直接拖入整个工程文件夹');
     }
+    const totalAtlasRegions = matchedAtlases.reduce((sum, entry) => sum + (entry.data.SubTexture?.length ?? 0), 0);
+    const textureSummary = matchedAtlases.length > 1
+      ? `${matchedAtlases.length} 份图集（共 ${totalAtlasRegions} 个切片）${hasLoose ? ` + ${looseImages.length} 张散图` : ''}`
+      : matchedAtlases.length === 1
+        ? `${shortName(matchedAtlases[0].file.name)}（${totalAtlasRegions} 个切片）${hasLoose ? ` + ${looseImages.length} 张散图` : ''}`
+        : hasLoose
+          ? `散图目录（${looseImages.length} 张 PNG，导入时自动打包）`
+          : undefined;
+    const imageSummary = matchedAtlases.length === 1 && !hasLoose
+      ? shortName(matchedAtlases[0].image.name)
+      : hasTexture
+        ? `${matchedAtlases.length + looseImages.length} 张贴图`
+        : undefined;
     return {
       innerFormat: 'db-proj',
       primaryFile: file,
       armatureNames: armatureNamesOf(skeleton),
-      hasTexture: Boolean(tex && img),
-      textureSummary: tex ? `${shortName(state.texture!.file.name)}（${tex.SubTexture?.length ?? 0} 个切片）` : undefined,
-      imageSummary: img ? shortName(img.name) : undefined,
+      hasTexture,
+      missingDbprojLibrary,
+      textureSummary,
+      imageSummary,
       extraWarnings,
     };
   }
@@ -467,6 +670,7 @@ export async function inspectImportFiles(files: File[]): Promise<ImportPackagePr
     companionCount,
     armatureNames: picked.armatureNames,
     hasTexture: picked.hasTexture,
+    missingDbprojLibrary: picked.missingDbprojLibrary,
     textureSummary: picked.textureSummary,
     imageSummary: picked.imageSummary,
     files: state.fileRoles,
@@ -478,7 +682,7 @@ export async function inspectImportFiles(files: File[]): Promise<ImportPackagePr
 /** 将文件集合完整加载为可直接建 Player 或合并入当前项目的载荷。 */
 export async function loadImportPackage(
   files: File[],
-  options: { onProgress?: (done: number, total: number) => void } = {},
+  options: { onProgress?: (done: number, total: number) => void; codecs?: ImageCodecs } = {},
 ): Promise<LoadedImportPackage> {
   if (files.length === 0) throw new Error('没有可导入的文件');
 
@@ -535,18 +739,32 @@ export async function loadImportPackage(
 
   if (state.dbproj) {
     const { file, project, skeleton } = state.dbproj;
-    const texture = state.texture?.data ?? null;
-    const imageFile = findMatchingImage(state.images, texture?.imagePath);
     const armatures = armatureNamesOf(skeleton);
+    const projectName = deriveProjectName(file.name, armatures[0]);
+    const rawInitial = typeof project.currentArmatureName === 'string'
+      ? project.currentArmatureName
+      : typeof project.currentArmature === 'string'
+        ? project.currentArmature
+        : undefined;
+    const initialArmature = rawInitial && armatures.includes(rawInitial) ? rawInitial : undefined;
+    const { matchedAtlases, looseImages, wantedDisplays, libraryDirs } = matchDbprojTextures(state, project, skeleton);
+    const combined = (matchedAtlases.length > 0 || looseImages.length > 0)
+      ? await buildCombinedAtlas(matchedAtlases, looseImages, projectName, libraryDirs, wantedDisplays, options.codecs)
+      : null;
+    const texture = combined?.texture ?? null;
+    const imageBlob = combined?.imageBlob ?? null;
+    const hasTexture = Boolean(texture && imageBlob);
     return {
       format,
       formatLabel,
       skeleton,
       texture,
-      imageBlob: imageFile,
-      imageUrl: makeUrl(imageFile),
+      imageBlob,
+      imageUrl: makeUrl(imageBlob),
       project,
-      projectName: deriveProjectName(file.name, armatures[0]),
+      projectName,
+      initialArmature,
+      missingDbprojLibrary: !hasTexture && wantedDisplays.size > 0,
       armatureNames: armatures,
       warnings,
     };
@@ -705,5 +923,41 @@ export async function mergeIncomingTextureAtlas(params: {
     json,
     pngBlob,
     renamedRegions,
+  };
+}
+
+/** 为已打开的 `.dbproj` 工程补充加载 `library/` 文件夹内的图集或散图 PNG。 */
+export async function loadDbprojLibraryFiles(
+  files: File[],
+  skeleton: Record<string, unknown>,
+  project: Record<string, unknown> | null,
+  projectName: string,
+  codecs?: ImageCodecs,
+): Promise<{
+  texture: DbTextureAtlasData;
+  imageBlob: Blob;
+  imageUrl: string | null;
+  regionCount: number;
+} | null> {
+  if (files.length === 0) return null;
+  const state = await analyzeFiles(files);
+  const { matchedAtlases, looseImages, wantedDisplays, libraryDirs } = matchDbprojTextures(state, project, skeleton);
+  const combined = await buildCombinedAtlas(
+    matchedAtlases,
+    looseImages,
+    projectName || 'project',
+    libraryDirs,
+    wantedDisplays,
+    codecs,
+  );
+  if (!combined) return null;
+  const imageUrl = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+    ? URL.createObjectURL(combined.imageBlob)
+    : null;
+  return {
+    texture: combined.texture,
+    imageBlob: combined.imageBlob,
+    imageUrl,
+    regionCount: combined.texture.SubTexture?.length ?? 0,
   };
 }

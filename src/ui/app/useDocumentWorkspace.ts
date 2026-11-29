@@ -18,6 +18,7 @@ import { assertWritable, isReadonly } from '../../core/readonlyGuard';
 import { renderCover } from '../../render/coverRenderer';
 import { renderCoverAnimation, type CoverAnimation } from '../../render/coverAnimation';
 import { isImageFile } from '../fileTypes';
+import { resolveDbprojCompanionFiles } from '../folderFiles';
 import type { ConfirmRequest } from '../ConfirmDialog';
 import type { NewProjectKind } from '../NewProjectDialog';
 import { validateWorkspaceProjectName, type PromptRequest } from '../PromptDialog';
@@ -25,7 +26,7 @@ import { loadImportPackage } from '../packageImport';
 import {
   AI_ROOT, blobToDataUrl, decodeSurfaceBones, fetchSamplePreview, rootOf,
   uniqueProjectName, workspaceSaveReason,
-  type AiProjectState, type OpenDocument, type PendingLoad, type SampleDef, type WorkspaceSaveResult,
+  type AiProjectState, type NoticeAction, type OpenDocument, type PendingLoad, type SampleDef, type WorkspaceSaveResult,
 } from './appHelpers';
 import type { LiveParamsState } from './useLiveWatch';
 
@@ -81,6 +82,8 @@ export interface UseDocumentWorkspaceParams {
   setGuides: Dispatch<SetStateAction<GuideLine[]>>;
   setError: Dispatch<SetStateAction<string | null>>;
   setNotice: Dispatch<SetStateAction<string | null>>;
+  setNoticeAction?: Dispatch<SetStateAction<NoticeAction | null>>;
+  onPromptAttachLibrary?: () => void;
   setDecodeStats: Dispatch<SetStateAction<{ surfaces: number; pending: string[] } | null>>;
   setModelVersion: Dispatch<SetStateAction<number>>;
   setFitToken: Dispatch<SetStateAction<number>>;
@@ -150,6 +153,8 @@ export function useDocumentWorkspace({
   setGuides: _setGuides,
   setError,
   setNotice,
+  setNoticeAction,
+  onPromptAttachLibrary,
   setDecodeStats,
   setModelVersion,
   setFitToken,
@@ -342,6 +347,11 @@ export function useDocumentWorkspace({
       instance.playing = false;
       instance.setupPose = true;
       instance.position = 0;
+      if (next.initialArmature && instance.armatureNames().includes(next.initialArmature)) {
+        instance.setArmature(next.initialArmature);
+        instance.setupPose = true;
+        instance.position = 0;
+      }
       instance.applyPose();
       changeEditMode('armature');
       setPlayer(instance);
@@ -489,22 +499,24 @@ export function useDocumentWorkspace({
     }
   }, [buildPlayer, coverTargetRef, loadSamplePayload, pending, setError, setRecents]);
 
-  const onOpenFiles = useCallback(async (files: FileList | null) => {
+  const onOpenFiles = useCallback(async (files: FileList | File[] | null) => {
     if (!assertWritable('onOpenFiles')) return;
     if (!files || files.length === 0) return;
-    const list = Array.from(files);
+    const list = Array.isArray(files) ? files : Array.from(files);
 
     if (list.every((file) => isImageFile(file.name))) {
       if (!showWelcome && playerRef.current && onDropImagesWhenActive) {
         onDropImagesWhenActive(list);
       } else {
+        setNoticeAction?.(null);
         setNotice('这是图片素材文件：请先打开或新建一个工程，再拖入舞台或使用「文件 → 导入资源到舞台 / 资源库…」。');
       }
       return;
     }
 
     try {
-      const loaded = await loadImportPackage(list, {
+      const resolvedList = await resolveDbprojCompanionFiles(list);
+      const loaded = await loadImportPackage(resolvedList, {
         onProgress: (done, total) => setNotice(`正在烘焙 Spine 动画 ${done}/${total}…`),
       });
       const next: PendingLoad = {
@@ -513,6 +525,7 @@ export function useDocumentWorkspace({
         imageUrl: loaded.imageUrl ?? undefined,
         project: loaded.project,
         projectName: loaded.projectName,
+        initialArmature: loaded.initialArmature,
         source: loaded.source,
       };
       pending.current = next;
@@ -522,8 +535,12 @@ export function useDocumentWorkspace({
       }
       buildPlayer(next);
       if (loaded.warnings.length > 0) {
+        setNoticeAction?.(loaded.missingDbprojLibrary && onPromptAttachLibrary
+          ? { label: '选择项目 / library 文件夹…', onAction: onPromptAttachLibrary }
+          : null);
         setNotice(`已打开「${loaded.projectName}」（${loaded.warnings.join('；')}）`);
       } else {
+        setNoticeAction?.(null);
         setNotice(null);
         flash(`已打开「${loaded.projectName}」（${loaded.formatLabel}）`);
       }
@@ -541,11 +558,12 @@ export function useDocumentWorkspace({
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
+      setNoticeAction?.(null);
       setNotice(`打开失败：${message}`);
     }
   }, [
-    buildPlayer, coverTargetRef, flash, onDropImagesWhenActive, pending, playerRef,
-    setError, setNotice, setRecents, showWelcome,
+    buildPlayer, coverTargetRef, flash, onDropImagesWhenActive, onPromptAttachLibrary, pending, playerRef,
+    setError, setNotice, setNoticeAction, setRecents, showWelcome,
   ]);
 
   const deepLinkDone = useRef(false);

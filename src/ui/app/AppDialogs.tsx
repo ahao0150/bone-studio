@@ -20,7 +20,7 @@ import { PromptDialog, type PromptRequest } from '../PromptDialog';
 import { RenameDialog } from '../RenameDialog';
 import { SettingsDialog } from '../SettingsDialog';
 import { SwapImageDialog } from '../SwapImageDialog';
-import { directoryPicker, type SampleDef } from './appHelpers';
+import { directoryPicker, type NoticeAction, type SampleDef } from './appHelpers';
 
 export interface AppDialogsProps {
   player: Player | null;
@@ -88,6 +88,7 @@ export interface AppDialogsProps {
   onCloseSettings: () => void;
   toast: string | null;
   notice: string | null;
+  noticeAction?: NoticeAction | null;
   onCloseNotice: () => void;
 }
 
@@ -392,7 +393,24 @@ export function AppDialogs(props: AppDialogsProps) {
             </div>
             <div className="dialog-body" data-notice="" style={{ lineHeight: 1.75, whiteSpace: 'pre-wrap', color: 'var(--text-dim)' }}>{props.notice}</div>
             <div className="dialog-foot">
-              <button className="btn btn-primary" onClick={props.onCloseNotice}>确定</button>
+              {props.noticeAction ? (
+                <>
+                  <button
+                    className="btn btn-primary"
+                    data-notice-action=""
+                    onClick={() => {
+                      const run = props.noticeAction!.onAction;
+                      props.onCloseNotice();
+                      run();
+                    }}
+                  >
+                    {props.noticeAction.label}
+                  </button>
+                  <button className="btn" onClick={props.onCloseNotice}>确定</button>
+                </>
+              ) : (
+                <button className="btn btn-primary" onClick={props.onCloseNotice}>确定</button>
+              )}
             </div>
           </div>
         </div>

@@ -97,7 +97,7 @@ function Card({ kind, name, cover, tag, data, onOpen, onRemove, onPreview }: {
 }
 
 export function WelcomeScreen({
-  samples, recents, covers, onNewProject, onOpenFiles, onImportData, onLoadSample, onLoadRecent, onRemoveRecent, onPreviewAnimation,
+  samples, recents, covers, onNewProject, onOpenFiles, onOpenFolder, onImportData, onLoadSample, onLoadRecent, onRemoveRecent, onPreviewAnimation,
   aiProjects, onOpenAiProject, onNewFromAiProject, onDeleteAiProject,
 }: {
   aiProjects?: WelcomeAiProject[];
@@ -113,6 +113,7 @@ export function WelcomeScreen({
   covers: Record<string, string>;
   onNewProject: () => void;
   onOpenFiles: () => void;
+  onOpenFolder?: () => void;
   onImportData?: () => void;
   onLoadSample: (sample: WelcomeSample) => void;
   onLoadRecent: (entry: RecentEntry) => void;
@@ -136,6 +137,11 @@ export function WelcomeScreen({
             <button className="btn" data-welcome-open="" onClick={onOpenFiles}>
               <Icon name="folder" size={14} />打开项目…
             </button>
+            {onOpenFolder && (
+              <button className="btn" data-welcome-open-folder="" onClick={onOpenFolder}>
+                <Icon name="folder" size={14} />打开文件夹…
+              </button>
+            )}
             {onImportData && (
               <button className="btn" data-welcome-import="" onClick={onImportData}>
                 <Icon name="export" size={14} />导入数据…

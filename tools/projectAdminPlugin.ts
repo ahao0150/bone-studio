@@ -23,6 +23,7 @@ import { lockHolder } from '../src/mcp/session';
 import { saveToWorkspace } from '../src/mcp/workspace';
 import { encodePng } from '../src/tools/png';
 import type { DbSkeletonData, DbTextureAtlasData } from '../src/core/types';
+import { defaultDbprojSearchRoots, resolveDbprojLibraryFiles, type ResolveDbprojLibraryRequest } from './dbprojLibrary';
 
 interface Options {
   projectsRoot: () => string;
@@ -204,6 +205,18 @@ export function projectAdminPlugin(options: Options): Plugin {
           openFolder(target);
           res.statusCode = 204;
           res.end();
+        }).catch(() => sendJson(res, 400, { error: 'bad body' }));
+      });
+
+      // ---- 单选 .dbproj 时按文件指纹自动回溯同目录 library/ 配套纹理 ----
+      server.middlewares.use('/api/dbproj/resolve-library', (req, res) => {
+        if (req.method !== 'POST') { sendJson(res, 405, { error: 'POST only' }); return; }
+        void readBody(req, 16 * 1024).then((raw) => {
+          let body: ResolveDbprojLibraryRequest;
+          try { body = JSON.parse(raw) as ResolveDbprojLibraryRequest; } catch { sendJson(res, 400, { error: 'bad body' }); return; }
+          const roots = defaultDbprojSearchRoots(process.env, [options.samplesRoot(), options.projectsRoot()]);
+          const result = resolveDbprojLibraryFiles(body, roots);
+          sendJson(res, 200, result);
         }).catch(() => sendJson(res, 400, { error: 'bad body' }));
       });
     },

@@ -25,6 +25,7 @@ export interface AppMenuContext {
   showTimeline: boolean;
   openNewProject: () => void;
   openFileDialog: () => void;
+  openFolderDialog: () => void;
   saveProject: () => void;
   saveProjectAs: () => void;
   closeProject: () => void;
@@ -76,6 +77,7 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
       items: [
         { label: '新建项目…', accel: 'Ctrl+N', onSelect: ctx.openNewProject },
         { label: '打开项目…', accel: 'Ctrl+O', onSelect: ctx.openFileDialog },
+        { label: '打开项目文件夹…', onSelect: ctx.openFolderDialog },
         { label: '恢复自动保存…', onSelect: ctx.restoreAutosave, disabled: !ctx.hasAutosave },
         { kind: 'sep' },
         { label: '保存项目', accel: 'Ctrl+S', onSelect: () => ctx.saveProject(), disabled: !player },

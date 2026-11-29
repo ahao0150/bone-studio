@@ -94,8 +94,15 @@ export interface PendingLoad {
   dirSource?: 'samples' | 'ai';
   /** 文档属于工作区工程 `projects/<name>` 时记名字：Ctrl+S 写回该项目而不是下载文件 */
   workspaceName?: string;
+  /** 工程文件声明的初始当前元件名（如 `currentArmatureName`） */
+  initialArmature?: string;
   /** 打开来源：Spine 导入的文档在页签/提示里标出来（保存仍是普通 DB 工程） */
   source?: 'file' | 'spine';
+}
+
+export interface NoticeAction {
+  label: string;
+  onAction: () => void;
 }
 
 /** P-09 可自定义的工具键：键 -> [动作 id, 工具 id]（官方 `Setting.hotkey`） */

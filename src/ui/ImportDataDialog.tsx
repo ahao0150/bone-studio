@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { Icon } from './icons';
+import { FOLDER_INPUT_ATTRS, collectDroppedFiles, resolveDbprojCompanionFiles } from './folderFiles';
 import { inspectImportFiles, type ImportPackagePreview } from './packageImport';
 
 export interface ImportDataCommit {
@@ -25,42 +26,6 @@ const IMPORT_ACCEPT = '.json,.JSON,.dbbin,.DBBIN,.dbproj,.DBPROJ,.zip,.ZIP,.atla
 const ROLE_LABELS: Record<string, string> = {
   skeleton: '骨架', texture: '图集', atlas: 'Atlas', image: '贴图', project: '工程', zip: '压缩包', ignored: '忽略',
 };
-const FOLDER_ATTRS = { webkitdirectory: '' } as Record<string, string>;
-
-interface FsEntryLike {
-  isFile: boolean;
-  isDirectory: boolean;
-  file?: (ok: (file: File) => void, err?: (e: unknown) => void) => void;
-  createReader?: () => { readEntries: (ok: (entries: FsEntryLike[]) => void, err?: (e: unknown) => void) => void };
-}
-
-async function readEntryFiles(entry: FsEntryLike): Promise<File[]> {
-  if (entry.isFile && entry.file) {
-    return new Promise<File[]>((done) => entry.file!((f) => done([f]), () => done([])));
-  }
-  if (!entry.isDirectory || !entry.createReader) return [];
-  const reader = entry.createReader();
-  const all: FsEntryLike[] = [];
-  for (;;) {
-    const batch = await new Promise<FsEntryLike[]>((done) => reader.readEntries(done, () => done([])));
-    if (batch.length === 0) break;
-    all.push(...batch);
-  }
-  return (await Promise.all(all.map(readEntryFiles))).flat();
-}
-
-async function collectDroppedFiles(dt: DataTransfer): Promise<File[]> {
-  const entries: FsEntryLike[] = [];
-  for (const item of Array.from(dt.items ?? [])) {
-    const entry = (item as unknown as { webkitGetAsEntry?: () => FsEntryLike | null }).webkitGetAsEntry?.();
-    if (entry) entries.push(entry);
-  }
-  if (entries.length > 0) {
-    const collected = (await Promise.all(entries.map(readEntryFiles))).flat();
-    if (collected.length > 0) return collected;
-  }
-  return Array.from(dt.files ?? []);
-}
 
 function mergeFilesByName(prev: File[], incoming: File[]): File[] {
   const map = new Map<string, File>();
@@ -108,8 +73,13 @@ export function ImportDataDialog({ hasActiveProject, existingArmatures, onImport
     const seq = ++inspectSeq.current;
     if (nextFiles.length === 0) { setPreview(null); setInspecting(false); return; }
     setInspecting(true);
-    void inspectImportFiles(nextFiles)
-      .then((result) => { if (seq === inspectSeq.current) { setPreview(result); setInspecting(false); } })
+    void resolveDbprojCompanionFiles(nextFiles)
+      .then(async (resolvedFiles) => {
+        if (seq !== inspectSeq.current) return;
+        if (resolvedFiles.length !== nextFiles.length) setFiles(resolvedFiles);
+        const result = await inspectImportFiles(resolvedFiles);
+        if (seq === inspectSeq.current) { setPreview(result); setInspecting(false); }
+      })
       .catch((error: unknown) => {
         if (seq !== inspectSeq.current) return;
         setPreview(null);
@@ -252,7 +222,7 @@ export function ImportDataDialog({ hasActiveProject, existingArmatures, onImport
               ref={folderInputRef}
               type="file"
               multiple
-              {...FOLDER_ATTRS}
+              {...FOLDER_INPUT_ATTRS}
               style={{ display: 'none' }}
               onChange={(event) => { replaceFiles(event.target.files); event.target.value = ''; }}
             />

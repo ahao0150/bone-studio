@@ -10,6 +10,7 @@ import { serializeSpineSkeleton } from '../../core/export/spine';
 import { exportSpine4 } from '../../core/export/spine4';
 import { buildZip } from '../../core/export/zip';
 import { serializeSkeletonData } from '../../core/parse/ske';
+import { parseTextureAtlas } from '../../core/parse/texture';
 import { coverKey } from '../../core/project/covers';
 import { serializeDbproj, wrapSkeletonAsProject } from '../../core/project/dbproj';
 import { pushRecent, type RecentEntry } from '../../core/project/settings';
@@ -20,7 +21,7 @@ import { addSlot, slotData } from '../../core/slotEdit';
 import type { ExportRequest } from '../exportFormats';
 import type { ImportDataCommit } from '../ImportDataDialog';
 import { validateFileBaseName, validateWorkspaceProjectName, type PromptRequest } from '../PromptDialog';
-import { loadImportPackage, mergeIncomingTextureAtlas } from '../packageImport';
+import { loadDbprojLibraryFiles, loadImportPackage, mergeIncomingTextureAtlas } from '../packageImport';
 import { decodeImageFileInBrowser, encodePngInBrowser } from '../pngBrowser';
 import {
   blobToDataUrl, directoryPicker, downloadBinary, downloadBlob, downloadJson,
@@ -42,6 +43,7 @@ export interface UseExportAndImportParams {
   projectNameRef: MutableRefObject<string>;
   workspaceRef: MutableRefObject<string>;
   fileInputRef: MutableRefObject<HTMLInputElement | null>;
+  folderInputRef: MutableRefObject<HTMLInputElement | null>;
   setSelectedBone: Dispatch<SetStateAction<string | null>>;
   setSelectedBones: Dispatch<SetStateAction<Set<string>>>;
   setSelectedSlot: Dispatch<SetStateAction<string | null>>;
@@ -69,7 +71,7 @@ export interface UseExportAndImportParams {
 export function useExportAndImport(params: UseExportAndImportParams) {
   const {
     playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData,
-    setDocuments, pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef,
+    setDocuments, pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef, folderInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
     setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
     postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
@@ -77,6 +79,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
 
   const assetInputRef = useRef<HTMLInputElement>(null);
   const assetTargetRef = useRef<'stage' | 'library'>('library');
+  const folderModeRef = useRef<'open' | 'attach-library'>('open');
 
   const replaceActiveAtlasUrl = useCallback((nextUrl: string, nextTexture: DbTextureAtlasData) => {
     const sharedByOther = documents.some((doc) => doc.id !== activeDocId && doc.atlasUrl === atlasUrl);
@@ -93,6 +96,58 @@ export function useExportAndImport(params: UseExportAndImportParams) {
   }, [activeDocId, atlasUrl, documents, setAtlasUrl, setDocuments, setTextureData]);
 
   const openFileDialog = useCallback(() => fileInputRef.current?.click(), [fileInputRef]);
+
+  const openFolderDialog = useCallback(() => {
+    folderModeRef.current = 'open';
+    folderInputRef.current?.click();
+  }, [folderInputRef]);
+
+  const openLibraryFolderDialog = useCallback(() => {
+    folderModeRef.current = 'attach-library';
+    folderInputRef.current?.click();
+  }, [folderInputRef]);
+
+  const attachLibraryFiles = useCallback(async (files: FileList | File[] | null) => {
+    if (!assertWritable('attachLibraryFiles')) return;
+    const current = playerRef.current;
+    const list = files ? Array.from(files) : [];
+    if (!current || list.length === 0) return;
+    try {
+      const loaded = await loadDbprojLibraryFiles(
+        list,
+        current.doc.raw as unknown as Record<string, unknown>,
+        projectRef.current,
+        projectNameRef.current || current.doc.name || 'project',
+      );
+      if (!loaded || !loaded.imageUrl) {
+        setNotice('所选文件夹中未找到纹理图集（texture.json / *_tex.json）或 PNG 贴图');
+        return;
+      }
+      current.atlases[0] = parseTextureAtlas(loaded.texture);
+      replaceActiveAtlasUrl(loaded.imageUrl, loaded.texture);
+      current.rebuildSkeleton();
+      current.applyPose();
+      setModelVersion((value) => value + 1);
+      refresh();
+      setNotice(null);
+      flash(`已加载贴图（${loaded.regionCount} 个切片）`);
+    } catch (error) {
+      setNotice(`加载贴图失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, [flash, playerRef, projectNameRef, projectRef, refresh, replaceActiveAtlasUrl, setModelVersion, setNotice]);
+
+  const handleFolderInputFiles = useCallback(async (
+    files: FileList | null,
+    onOpenFiles: (files: FileList | File[] | null) => Promise<void>,
+  ) => {
+    if (!files || files.length === 0) return;
+    if (folderModeRef.current === 'attach-library') {
+      folderModeRef.current = 'open';
+      await attachLibraryFiles(files);
+      return;
+    }
+    await onOpenFiles(files);
+  }, [attachLibraryFiles]);
 
   const openAssetDialog = useCallback((target: 'stage' | 'library') => {
     assetTargetRef.current = target;
@@ -602,6 +657,9 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     assetInputRef,
     replaceActiveAtlasUrl,
     openFileDialog,
+    openFolderDialog,
+    openLibraryFolderDialog,
+    handleFolderInputFiles,
     openAssetDialog,
     importAssetFiles,
     dropImageFilesOnStage,

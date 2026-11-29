@@ -3,6 +3,7 @@ import { Player } from '../core/player';
 import type { DbTextureAtlasData } from '../core/types';
 import { readCovers } from '../core/project/covers';
 import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_ASSET } from './fileTypes';
+import { FOLDER_INPUT_ATTRS, collectDroppedFiles, hasFileTransfer } from './folderFiles';
 import { addBoneBetween } from '../core/boneEdit';
 import { HeadButton, MenuBar, Panel, StatusBar, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
 import { InfoPanel, ProjectBrowser, PropertiesPanel } from './panels';
@@ -42,7 +43,7 @@ import { Viewer } from './Viewer';
 import type { ConfirmRequest } from './ConfirmDialog';
 import type { PromptRequest } from './PromptDialog';
 import {
-  readonlyMenus, STAGE_BACKGROUNDS, type AiProjectState, type OpenDocument, type PendingLoad, type SampleDef,
+  readonlyMenus, STAGE_BACKGROUNDS, type AiProjectState, type NoticeAction, type OpenDocument, type PendingLoad, type SampleDef,
 } from './app/appHelpers';
 import { buildAppMenus } from './app/appMenus';
 import { AppContextMenus } from './app/AppContextMenus';
@@ -209,6 +210,7 @@ export function App() {
   const [rightTop, setRightTop] = useStoredSize('rightTop', 360);
   const [stats, setStats] = useState({ items: 0, fps: 0, ms: 0 });
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeAction, setNoticeAction] = useState<NoticeAction | null>(null);
   /** non-blocking status toast: DragonBones never blocks the stage after a completed action */
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -292,6 +294,7 @@ export function App() {
   const workspaceRef = useRef<string>('');
   const history = useRef<{ stack: string[]; index: number }>({ stack: [], index: -1 });
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const playerRef = useRef<Player | null>(null);
   playerRef.current = player;
   const stageFilterRef = useRef(stageFilter);
@@ -478,6 +481,7 @@ export function App() {
   });
 
   const importImagesRef = useRef<((files: File[]) => void) | null>(null);
+  const attachLibraryRef = useRef<(() => void) | null>(null);
   const resetTransientSelection = useCallback(() => {
     setSelectedBone(null);
     setSelectedBones(new Set());
@@ -563,7 +567,8 @@ export function App() {
     speed, loop, editModeRef, changeEditMode, modelVersion, deleteConfirmation: settings.deleteConfirmation,
     libraryNode, setLibraryNode, libraryHighlight, setLibraryHighlight, setLiveParams,
     setPlayer, setSelectedBone, setSelectedSlot, setHiddenSlots, setLockedBones, setLockedSlots,
-    setGuides, setError, setNotice, setDecodeStats, setModelVersion, setFitToken, setHistoryState,
+    setGuides, setError, setNotice, setNoticeAction, onPromptAttachLibrary: () => attachLibraryRef.current?.(),
+    setDecodeStats, setModelVersion, setFitToken, setHistoryState,
     setRecents, setShowNewProject, setShowNewSymbol, setConfirmAsk, setPromptAsk, pending, projectRef,
     projectNameRef, workspaceRef, history, resetTransientSelection,
     onDropImagesWhenActive: (files) => importImagesRef.current?.(files),
@@ -617,16 +622,18 @@ export function App() {
   });
 
   const {
-    assetInputRef, replaceActiveAtlasUrl, openFileDialog, openAssetDialog, importAssetFiles,
+    assetInputRef, replaceActiveAtlasUrl, openFileDialog, openFolderDialog, openLibraryFolderDialog,
+    handleFolderInputFiles, openAssetDialog, importAssetFiles,
     dropImageFilesOnStage, importDataCommit, runExport, saveProject, saveProjectAs, exportProject,
   } = useExportAndImport({
     playerRef, documents, activeDocId, atlasUrl, setAtlasUrl, textureData, setTextureData, setDocuments,
-    pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef,
+    pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, fileInputRef, folderInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
     setModelVersion, setRecents, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
     postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
   });
   importImagesRef.current = (files) => { void importAssetFiles(files, 'stage'); };
+  attachLibraryRef.current = openLibraryFolderDialog;
 
   const {
     renameSlotSelection, changeSlotBlend, changeSlotDisplay, changeSlotColor, beginSlotColor,
@@ -699,7 +706,7 @@ export function App() {
     clipboardKind: stageMenuActions.clipboardMeta?.kind ?? null,
     loop, animations, currentAnimation,
     stageFilter, showGuides, showLeft, showRight, showTimeline,
-    openNewProject, openFileDialog, saveProject: () => saveProject(), saveProjectAs,
+    openNewProject, openFileDialog, openFolderDialog, saveProject: () => saveProject(), saveProjectAs,
     closeProject: () => (activeDocId ? closeDocumentById(activeDocId) : closeProject()),
     openAssetDialog, openImportData,
     onShowNewSymbol: () => setShowNewSymbol(true), onShowExport: () => setShowExport(true),
@@ -813,30 +820,18 @@ export function App() {
       className="app"
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
-        const files = event.dataTransfer.files;
         // 资源树拖切片（§109）走舞台自己的 onDrop，别在这里当成「打开文件」（空列表会把工程清空）
-        if (!files || files.length === 0) return;
+        if (!hasFileTransfer(event.dataTransfer)) return;
         event.preventDefault();
-        void onOpenFiles(files);
+        void collectDroppedFiles(event.dataTransfer).then((dropped) => { if (dropped.length > 0) void onOpenFiles(dropped); });
       }}
     >
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        accept={ACCEPT_OPEN_PROJECT}
-        style={{ display: 'none' }}
-        onChange={(event) => { void onOpenFiles(event.target.files); event.target.value = ''; }}
-      />
-      <input
-        ref={assetInputRef}
-        type="file"
-        multiple
-        accept={ACCEPT_IMPORT_ASSET}
-        data-asset-input=""
-        style={{ display: 'none' }}
-        onChange={(event) => { void importAssetFiles(event.target.files); event.target.value = ''; }}
-      />
+      <input ref={fileInputRef} type="file" multiple accept={ACCEPT_OPEN_PROJECT} style={{ display: 'none' }}
+        onChange={(event) => { void onOpenFiles(event.target.files); event.target.value = ''; }} />
+      <input ref={folderInputRef} type="file" multiple {...FOLDER_INPUT_ATTRS} data-project-folder-input="" style={{ display: 'none' }}
+        onChange={(event) => { void handleFolderInputFiles(event.target.files, onOpenFiles); event.target.value = ''; }} />
+      <input ref={assetInputRef} type="file" multiple accept={ACCEPT_IMPORT_ASSET} data-asset-input="" style={{ display: 'none' }}
+        onChange={(event) => { void importAssetFiles(event.target.files); event.target.value = ''; }} />
       <MenuBar
         title="BoneStudio"
         menus={readonlyMode ? readonlyMenus(menus) : menus}
@@ -1279,6 +1274,7 @@ export function App() {
           error={error}
           onFit={() => setFitToken((value) => value + 1)}
           onOpenFiles={openFileDialog}
+          onOpenFolder={openFolderDialog}
           onImportData={openImportData}
           samples={samples}
           recents={recents}
@@ -1692,7 +1688,8 @@ export function App() {
         onHotkeyReset={(id) => setHotkeys((current) => { const next = { ...current }; delete next[id]; return next; })}
         onHotkeyResetAll={() => { setHotkeys({}); flash('已恢复默认快捷键设置'); }}
         onCloseSettings={() => setShowSettings(false)}
-        toast={toast} notice={notice} onCloseNotice={() => setNotice(null)}
+        toast={toast} notice={notice} noticeAction={noticeAction}
+        onCloseNotice={() => { setNotice(null); setNoticeAction(null); }}
       />
     </div>
   );

@@ -167,6 +167,7 @@ export interface ViewerProps {
   armatureName: string;
   error: string | null;
   onOpenFiles: () => void;
+  onOpenFolder?: () => void;
   onImportData?: () => void;
   onLoadSample?: (sample?: WelcomeSample) => void;
   sampleName?: string;
@@ -366,6 +367,7 @@ export function Viewer(props: ViewerProps) {
             recents={recents ?? []}
             onNewProject={() => onNewProject?.()}
             onOpenFiles={onOpenFiles}
+            onOpenFolder={props.onOpenFolder}
             onImportData={props.onImportData}
             onLoadSample={(sample) => onLoadSample?.(sample)}
             onLoadRecent={(entry) => onLoadRecent?.(entry)}

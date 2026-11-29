@@ -20,7 +20,8 @@ import { emptySheetSkeleton, emptySkeleton } from '../src/core/project/newProjec
 import { serializeDbproj, wrapSkeletonAsProject } from '../src/core/project/dbproj';
 import { Player } from '../src/core/player';
 import { restoreArmature, snapshotArmature } from '../src/core/editing';
-import { inspectImportFiles, loadImportPackage } from '../src/ui/packageImport';
+import { attachRelativePath } from '../src/ui/folderFiles';
+import { inspectImportFiles, loadDbprojLibraryFiles, loadImportPackage, type ImageCodecs } from '../src/ui/packageImport';
 import { EXPORT_DATA_TYPES, exportFileNames } from '../src/ui/exportFormats';
 import type { DbArmatureData, DbSkeletonData, DbTextureAtlasData } from '../src/core/types';
 
@@ -365,5 +366,137 @@ describe('packageImport (inspectImportFiles & loadImportPackage) & exportFileNam
     expect(exportFileNames({ type: 'spine', name: 'hero', data: true, texture: true, zip: true }, true)).toEqual(['hero.zip']);
     expect(exportFileNames({ type: 'spine', name: 'hero', data: true, texture: true, zip: false }, true)).toEqual(['hero.json', 'hero.atlas', 'hero.png']);
     expect(exportFileNames({ type: 'spine', name: 'hero', data: true, texture: false, zip: true }, false)).toEqual(['hero.zip']);
+  });
+
+  it('loads .dbproj with library/texture.json (no top-level width/height) and currentArmatureName', async () => {
+    const ske = {
+      armature: [
+        {
+          name: 'First',
+          bone: [{ name: 'root' }],
+          slot: [],
+          skin: [{ name: '', slot: [] }],
+          animation: [],
+        },
+        {
+          name: 'Dragon',
+          bone: [{ name: 'root' }],
+          slot: [{ name: 'headSlot', parent: 'root' }],
+          skin: [{ name: '', slot: [{ name: 'headSlot', display: [{ name: 'parts/head', path: 'parts/head', type: 'image' }] }] }],
+          animation: [],
+        },
+      ],
+    } as unknown as Record<string, unknown>;
+    const proj = {
+      ...wrapSkeletonAsProject(ske),
+      currentArmatureName: 'Dragon',
+      library: { Dragon: 'library/' },
+    };
+    const projBytes = serializeDbproj(proj);
+    // Mimics real DragonBones library/texture.json (omits top-level width/height)
+    const tex = {
+      imagePath: 'texture.png',
+      name: 'Dragon',
+      SubTexture: [{ name: 'parts/head', x: 0, y: 0, width: 1, height: 1 }],
+    };
+    const pngBytes = Uint8Array.from(atob(TINY_PNG_DATA_URL.split(',')[1]), (c) => c.charCodeAt(0));
+    const files = [
+      attachRelativePath(new File([projBytes as unknown as BlobPart], 'Dragon.dbproj'), 'Dragon/Dragon.dbproj'),
+      attachRelativePath(new File([JSON.stringify(tex)], 'texture.json'), 'Dragon/library/texture.json'),
+      attachRelativePath(new File([pngBytes as unknown as BlobPart], 'texture.png', { type: 'image/png' }), 'Dragon/library/texture.png'),
+    ];
+
+    const preview = await inspectImportFiles(files);
+    expect(preview.errors).toEqual([]);
+    expect(preview.warnings).toEqual([]);
+    expect(preview.hasTexture).toBe(true);
+    expect(preview.missingDbprojLibrary).toBe(false);
+
+    const loaded = await loadImportPackage(files);
+    expect(loaded.warnings).toEqual([]);
+    expect(loaded.missingDbprojLibrary).toBe(false);
+    expect(loaded.initialArmature).toBe('Dragon');
+    expect(loaded.texture?.SubTexture?.map((s) => s.name)).toEqual(['parts/head']);
+    expect(loaded.imageBlob?.size).toBe(pngBytes.length);
+  });
+
+  it('packs loose PNGs in library/ into an atlas for .dbproj', async () => {
+    const ske = {
+      armature: [
+        {
+          name: 'Hero',
+          bone: [{ name: 'root' }],
+          slot: [{ name: 'head', parent: 'root' }, { name: 'body', parent: 'root' }],
+          skin: [{
+            name: '',
+            slot: [
+              { name: 'head', display: [{ name: 'parts/head', path: 'parts/head', type: 'image' }] },
+              { name: 'body', display: [{ name: 'parts/body', path: 'parts/body', type: 'image' }] },
+            ],
+          }],
+          animation: [],
+        },
+      ],
+    } as unknown as Record<string, unknown>;
+    const proj = { ...wrapSkeletonAsProject(ske), library: { Hero: 'library/' } };
+    const projBytes = serializeDbproj(proj);
+    const pngBytes = Uint8Array.from(atob(TINY_PNG_DATA_URL.split(',')[1]), (c) => c.charCodeAt(0));
+    const files = [
+      attachRelativePath(new File([projBytes as unknown as BlobPart], 'Hero.dbproj'), 'Hero/Hero.dbproj'),
+      attachRelativePath(new File([pngBytes as unknown as BlobPart], 'head.png', { type: 'image/png' }), 'Hero/library/parts/head.png'),
+      attachRelativePath(new File([pngBytes as unknown as BlobPart], 'body.png', { type: 'image/png' }), 'Hero/library/parts/body.png'),
+    ];
+    const mockCodecs: ImageCodecs = {
+      decodeImage: async () => ({ width: 4, height: 4, rgba: new Uint8Array(4 * 4 * 4).fill(255) }),
+      encodePng: async (raster) => new Blob([raster.rgba as unknown as BlobPart], { type: 'image/png' }),
+    };
+
+    const preview = await inspectImportFiles(files);
+    expect(preview.errors).toEqual([]);
+    expect(preview.warnings).toEqual([]);
+    expect(preview.hasTexture).toBe(true);
+
+    const loaded = await loadImportPackage(files, { codecs: mockCodecs });
+    expect(loaded.warnings).toEqual([]);
+    expect(loaded.missingDbprojLibrary).toBe(false);
+    expect(loaded.texture?.SubTexture?.map((s) => s.name).sort()).toEqual(['parts/body', 'parts/head']);
+    expect(loaded.imageBlob).toBeTruthy();
+  });
+
+  it('skips missing-texture warning for empty .dbproj and flags missing library when displays exist', async () => {
+    const emptyProjBytes = serializeDbproj(wrapSkeletonAsProject(emptySkeleton({ name: 'NewProject' }) as unknown as Record<string, unknown>));
+    const emptyFiles = [new File([emptyProjBytes as unknown as BlobPart], 'NewProject.dbproj')];
+    const emptyLoaded = await loadImportPackage(emptyFiles);
+    expect(emptyLoaded.warnings).toEqual([]);
+    expect(emptyLoaded.missingDbprojLibrary).toBe(false);
+
+    const withDisplaySke = {
+      armature: [{
+        name: 'Dragon',
+        bone: [{ name: 'root' }],
+        slot: [{ name: 'head', parent: 'root' }],
+        skin: [{ name: '', slot: [{ name: 'head', display: [{ name: 'parts/head', path: 'parts/head', type: 'image' }] }] }],
+        animation: [],
+      }],
+    } as unknown as Record<string, unknown>;
+    const loneProjBytes = serializeDbproj(wrapSkeletonAsProject(withDisplaySke));
+    const loneLoaded = await loadImportPackage([new File([loneProjBytes as unknown as BlobPart], 'Dragon.dbproj')]);
+    expect(loneLoaded.missingDbprojLibrary).toBe(true);
+    expect(loneLoaded.warnings.some((w) => w.includes('library/'))).toBe(true);
+
+    const pngBytes = Uint8Array.from(atob(TINY_PNG_DATA_URL.split(',')[1]), (c) => c.charCodeAt(0));
+    const tex = { imagePath: 'texture.png', name: 'Dragon', SubTexture: [{ name: 'parts/head', x: 0, y: 0, width: 1, height: 1 }] };
+    const attached = await loadDbprojLibraryFiles(
+      [
+        attachRelativePath(new File([JSON.stringify(tex)], 'texture.json'), 'library/texture.json'),
+        attachRelativePath(new File([pngBytes as unknown as BlobPart], 'texture.png', { type: 'image/png' }), 'library/texture.png'),
+      ],
+      withDisplaySke,
+      { library: { Dragon: 'library/' } },
+      'Dragon',
+    );
+    expect(attached).not.toBeNull();
+    expect(attached!.regionCount).toBe(1);
+    expect(attached!.texture.SubTexture[0].name).toBe('parts/head');
   });
 });

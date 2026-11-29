@@ -15,6 +15,8 @@ export const EN_US: Record<string, string> = {
   // 文件菜单
   '新建项目…': 'New Project…',
   '打开项目…': 'Open Project…',
+  '打开项目文件夹…': 'Open Project Folder…',
+  '打开文件夹…': 'Open Folder…',
   '打开文件…': 'Open File…',
   '保存项目': 'Save Project',
   '保存项目 .dbproj': 'Save Project .dbproj',
