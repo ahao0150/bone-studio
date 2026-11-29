@@ -1,13 +1,14 @@
 /**
  * MCP 工作区：MCP 写出的工程放在 `projects/<name>/`，并登记到 `projects/manifest.json`。
  * dev server 把同一个目录挂在 `/aiprojects/...`（BONESTUDIO_PROJECTS > <repo>/projects），编辑器读到同一份文件；
- * 打开 `?aiproject=<name>&live=1` 的页面会在 `rev` 变化时原地更新（SSE，兜底整页重载） → agent 的每次写入都能在编辑器里看到。
+ * BoneStudio 的软件内协作中枢（useAiCollab）通过 SSE `/api/live` 在项目标签页中实时原地同步，无需独立预览链接。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DbSkeletonData, DbTextureAtlasData } from '../core/types';
+import { COLLAB_PREFIX, collabMirrorId, isCollabKey, projectStorageDir } from './session';
 
 export interface ManifestEntry { name: string; skeleton: string; texture: string; image: string; rev?: number; source?: string }
 
@@ -41,36 +42,62 @@ export function safeName(name: string): string {
   return n;
 }
 
+/** 兼容工作区工程名与 `@collab:<mirrorId>` 协作镜像键 */
+export function safeTargetKey(name: string): string {
+  if (isCollabKey(name)) {
+    const id = collabMirrorId(name);
+    if (!id) throw new Error('bad collab mirror key');
+    return `${COLLAB_PREFIX}${id}`;
+  }
+  return safeName(name);
+}
+
 /** 写守卫（server.ts 装上会话写锁）：saveToWorkspace 落盘前调用，抛错即拒绝写入 */
 let writeGuard: ((project: string) => void) | null = null;
 export function setWriteGuard(fn: ((project: string) => void) | null): void { writeGuard = fn; }
 
 export function saveToWorkspace(name: string, ske: DbSkeletonData | string, tex: DbTextureAtlasData, png: Uint8Array, source?: string): ManifestEntry & { dir: string } {
-  const n = safeName(name);
-  writeGuard?.(n);
-  const dir = join(projectsDir(), n);
+  const key = safeTargetKey(name);
+  writeGuard?.(key);
+  const mirror = collabMirrorId(key);
+  const stem = mirror ?? key;
+  const dir = projectStorageDir(projectsDir(), key);
   mkdirSync(dir, { recursive: true });
-  const texOut = { ...tex, imagePath: `${n}_tex.png` };
-  writeFileSync(join(dir, `${n}_ske.json`), typeof ske === 'string' ? ske : JSON.stringify(ske));
-  writeFileSync(join(dir, `${n}_tex.json`), JSON.stringify(texOut, null, 1));
-  writeFileSync(join(dir, `${n}_tex.png`), png);
+  const texOut = { ...tex, imagePath: `${stem}_tex.png` };
+  writeFileSync(join(dir, `${stem}_ske.json`), typeof ske === 'string' ? ske : JSON.stringify(ske));
+  writeFileSync(join(dir, `${stem}_tex.json`), JSON.stringify(texOut, null, 1));
+  writeFileSync(join(dir, `${stem}_tex.png`), png);
+  if (mirror) {
+    return {
+      name: key,
+      skeleton: `.collab/${mirror}/${stem}_ske.json`,
+      texture: `.collab/${mirror}/${stem}_tex.json`,
+      image: `.collab/${mirror}/${stem}_tex.png`,
+      rev: Date.now(),
+      dir,
+    };
+  }
   const manifest = readManifest();
-  const entry: ManifestEntry = { name: n, skeleton: `${n}/${n}_ske.json`, texture: `${n}/${n}_tex.json`, image: `${n}/${n}_tex.png`, rev: Date.now(), ...(source ? { source } : {}) };
-  const i = manifest.samples.findIndex((s) => s.name === n);
+  const entry: ManifestEntry = { name: stem, skeleton: `${stem}/${stem}_ske.json`, texture: `${stem}/${stem}_tex.json`, image: `${stem}/${stem}_tex.png`, rev: Date.now(), ...(source ? { source } : {}) };
+  const i = manifest.samples.findIndex((s) => s.name === stem);
   if (i >= 0) { const prevSource = manifest.samples[i].source; manifest.samples[i] = { ...manifest.samples[i], ...entry, ...(prevSource ? { source: prevSource } : {}) }; if (!prevSource && source === 'ui') delete manifest.samples[i].source; } else manifest.samples.push(entry);
   writeFileSync(join(projectsDir(), 'manifest.json'), JSON.stringify(manifest, null, 1));
   return { ...entry, dir };
 }
 
-export function loadFromWorkspace(name: string): { ske: unknown; tex: DbTextureAtlasData; png: Uint8Array; dir: string } {
-  const n = safeName(name);
-  const dir = join(projectsDir(), n);
-  if (!existsSync(join(dir, `${n}_ske.json`))) throw new Error(`no workspace project: ${n}`);
+export function loadFromWorkspace(name: string): { ske: unknown; tex: DbTextureAtlasData; png: Uint8Array; dir: string; key: string; stem: string } {
+  const key = safeTargetKey(name);
+  const mirror = collabMirrorId(key);
+  const stem = mirror ?? key;
+  const dir = projectStorageDir(projectsDir(), key);
+  if (!existsSync(join(dir, `${stem}_ske.json`))) throw new Error(`no workspace project: ${key}`);
   return {
-    ske: JSON.parse(readFileSync(join(dir, `${n}_ske.json`), 'utf8')),
-    tex: JSON.parse(readFileSync(join(dir, `${n}_tex.json`), 'utf8')),
-    png: readFileSync(join(dir, `${n}_tex.png`)),
+    ske: JSON.parse(readFileSync(join(dir, `${stem}_ske.json`), 'utf8')),
+    tex: JSON.parse(readFileSync(join(dir, `${stem}_tex.json`), 'utf8')),
+    png: readFileSync(join(dir, `${stem}_tex.png`)),
     dir,
+    key,
+    stem,
   };
 }
 
@@ -98,9 +125,11 @@ export async function findEditorUrl(): Promise<string | null> {
   } else {
     const desktopUrl = desktopRuntimeUrl();
     if (desktopUrl) candidates.push(desktopUrl);
-    for (const p of [5178, 5179, 5180, 5181]) {
-      const url = `http://127.0.0.1:${p}`;
-      if (!candidates.includes(url)) candidates.push(url);
+    for (const p of [5178, 5179, 5180, 5181, 5182]) {
+      for (const host of ['127.0.0.1', 'localhost']) {
+        const url = `http://${host}:${p}`;
+        if (!candidates.includes(url)) candidates.push(url);
+      }
     }
   }
   const names = new Set(readManifest().samples.map((s) => s.name));
@@ -114,4 +143,54 @@ export async function findEditorUrl(): Promise<string | null> {
     } catch { /* next */ }
   }
   return null;
+}
+
+/** 请求正在运行的编辑器把指定 Tab 的内存最新态刷盘（工作区或 .collab 镜像），确保 AI 基于用户当前画面操作 */
+export async function requestEditorSync(opts: {
+  collabKey: string;
+  tabId?: string | null;
+  reason: 'flush' | 'mirror';
+  sessionId?: string | null;
+  agentName?: string | null;
+}): Promise<{ ok: boolean; error?: string; dir?: string; rev?: number }> {
+  const base = await findEditorUrl();
+  if (!base) return { ok: false, error: 'editor not running' };
+  try {
+    const res = await fetch(`${base}/api/editor/sync-request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts),
+      signal: AbortSignal.timeout(7000),
+    });
+    const data = await res.json().catch(() => null) as { ok?: boolean; error?: string; dir?: string; rev?: number } | null;
+    if (!res.ok || !data?.ok) return { ok: false, error: data?.error ?? `HTTP ${res.status}` };
+    return { ok: true, dir: data.dir, rev: data.rev };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** 通知运行中的 BoneStudio 在项目 Tabs 中打开或聚焦对应项目 */
+export async function requestEditorFocus(opts: {
+  project: string;
+  collabKey?: string | null;
+  tabId?: string | null;
+  animation?: string | null;
+  frame?: number | null;
+  play?: boolean;
+}): Promise<{ running: boolean; delivered: boolean; baseUrl: string | null }> {
+  const base = await findEditorUrl();
+  if (!base) return { running: false, delivered: false, baseUrl: null };
+  try {
+    const res = await fetch(`${base}/api/editor/focus`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts),
+      signal: AbortSignal.timeout(2500),
+    });
+    const data = await res.json().catch(() => null) as { ok?: boolean; delivered?: boolean } | null;
+    return { running: true, delivered: Boolean(res.ok && data?.delivered), baseUrl: base };
+  } catch {
+    return { running: true, delivered: false, baseUrl: base };
+  }
 }

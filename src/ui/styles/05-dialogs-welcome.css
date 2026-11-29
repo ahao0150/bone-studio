@@ -969,10 +969,25 @@
   border-radius: 999px; box-shadow: var(--shadow-float), var(--inner-highlight);
   max-width: min(900px, 90vw); white-space: nowrap;
 }
+.ai-collab-bar {
+  position: absolute; top: 28px; left: 50%; transform: translateX(-50%); z-index: 45;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 4px 8px 4px 11px; border-radius: 999px;
+  background: rgba(20, 24, 30, 0.92); backdrop-filter: blur(8px);
+  border: 1px solid rgba(66, 201, 131, 0.48);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+  font-size: 11px; color: var(--text-bright);
+  max-width: calc(100% - 140px); white-space: nowrap;
+}
+.ai-collab-title { font-weight: 600; color: var(--ok); }
+.ai-collab-meta { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
+.ai-collab-follow { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 11px; color: var(--text-dim); }
+.ai-collab-takeover { font-size: 11px; height: 22px; padding: 0 8px; }
 .live-banner-title { font-weight: 600; color: var(--accent-soft); }
 .live-follow { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; background: var(--text-mute); }
 .live-dot.active { background: var(--ok); }
+.live-dot.pulse { animation: bs-ai-pulse 1.6s ease-out infinite; }
 .live-dot.idle { background: var(--warn); }
 .live-dot.stale { background: var(--text-mute); }
 .bs-readonly [data-ro-block] input, .bs-readonly [data-ro-block] select, .bs-readonly [data-ro-block] textarea,

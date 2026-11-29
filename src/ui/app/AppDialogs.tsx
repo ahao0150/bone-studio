@@ -21,7 +21,7 @@ import { PromptDialog, type PromptRequest } from '../PromptDialog';
 import { RenameDialog } from '../RenameDialog';
 import { SettingsDialog } from '../SettingsDialog';
 import { SwapImageDialog } from '../SwapImageDialog';
-import { directoryPicker, type NoticeAction, type SampleDef } from './appHelpers';
+import { directoryPicker, type NoticeAction } from './appHelpers';
 
 export interface AppDialogsProps {
   player: Player | null;
@@ -65,15 +65,10 @@ export interface AppDialogsProps {
   helpTopic: HelpTopic | null;
   onHelpTopic: (topic: HelpTopic | null) => void;
   availableUpdate?: UpdateCheckResult | null;
-  aiLockPrompt: { sample: SampleDef; holder: string; sessionId: string } | null;
-  onCloseAiLockPrompt: () => void;
-  onNewFromAiProject: (name: string) => void;
-  onLoadSample: (sample: SampleDef) => void;
   showAiPanel: boolean;
   onCloseAiPanel: () => void;
-  liveSampleName: string | null;
-  readonlyMode: boolean;
-  onOpenAiProject: (name: string) => void;
+  openCollabKeys?: Set<string>;
+  onOpenAiProject: (collabKey: string) => void;
   showExport: boolean;
   onExport: (request: ExportRequest) => Promise<boolean>;
   onCloseExport: () => void;
@@ -286,67 +281,11 @@ export function AppDialogs(props: AppDialogsProps) {
         />
       )}
 
-      {props.aiLockPrompt && (
-        <div className="dialog-backdrop confirm-dialog" data-ai-lock-prompt="" onClick={props.onCloseAiLockPrompt}>
-          <div className="panel dialog-panel ailock-panel" role="dialog" aria-labelledby="ailock-title" onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => { if (event.key === 'Escape') props.onCloseAiLockPrompt(); }}>
-            <div className="panel-head">
-              <Icon name="alert" size={13} className="confirm-head-icon warn" />
-              <span className="panel-title">工程锁定提示</span>
-              <span className="spacer" />
-              <HeadButton icon="x" title="关闭" onClick={props.onCloseAiLockPrompt} />
-            </div>
-            <div className="dialog-body">
-              <div className="ailock-head">
-                <span className="ailock-icon" aria-hidden="true">🔒</span>
-                <div className="ailock-headtext">
-                  <span id="ailock-title" className="ailock-title">工程正被 agent 编辑</span>
-                  <span className="ailock-sub">为避免和 agent 的写入冲突，请选择打开方式</span>
-                </div>
-              </div>
-              <div className="ailock-info confirm-message">
-                <div className="ailock-kv"><span className="ailock-k">工程</span><span className="ailock-v" title={props.aiLockPrompt.sample.name}>{props.aiLockPrompt.sample.name}</span></div>
-                <div className="ailock-kv"><span className="ailock-k">持锁 agent</span><span className="ailock-v" title={props.aiLockPrompt.holder}><span className="ailock-dot" />{props.aiLockPrompt.holder}</span></div>
-              </div>
-              <div className="ailock-actions">
-                <button className="ailock-opt primary" data-ai-lock-watch="" autoFocus onClick={() => {
-                  const { sample: entry, sessionId } = props.aiLockPrompt!;
-                  props.onCloseAiLockPrompt();
-                  window.open(`/?aiproject=${encodeURIComponent(entry.name)}&live=1&readonly=1&agent=${encodeURIComponent(sessionId)}`, '_blank');
-                }}>
-                  <span className="ailock-opt-icon">👁</span>
-                  <span className="ailock-opt-text"><span className="ailock-opt-label">只读观看（新标签页）</span><span className="ailock-opt-desc">实时看 agent 的编辑，不会影响它（推荐）</span></span>
-                </button>
-                <button className="ailock-opt" data-ai-lock-new="" onClick={() => {
-                  const name = props.aiLockPrompt!.sample.name;
-                  props.onCloseAiLockPrompt();
-                  props.onNewFromAiProject(name);
-                }}>
-                  <span className="ailock-opt-icon">＋</span>
-                  <span className="ailock-opt-text"><span className="ailock-opt-label">基于它新建</span><span className="ailock-opt-desc">复制当前已保存的版本，保存为 projects/ 里的独立新工程</span></span>
-                </button>
-                <button className="ailock-opt warn" data-ai-lock-open="" onClick={() => {
-                  const entry = props.aiLockPrompt!.sample;
-                  props.onCloseAiLockPrompt();
-                  props.onLoadSample(entry);
-                }}>
-                  <span className="ailock-opt-icon">⚠</span>
-                  <span className="ailock-opt-text"><span className="ailock-opt-label">仍然打开编辑</span><span className="ailock-opt-desc">只是本地副本，不写回工作区，可能很快与 agent 不一致</span></span>
-                </button>
-              </div>
-            </div>
-            <div className="dialog-foot">
-              <button className="btn btn-ghost" data-ai-lock-cancel="" onClick={props.onCloseAiLockPrompt}>取消</button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {props.showAiPanel && (
         <AiMcpDialog
           onClose={props.onCloseAiPanel}
-          sampleName={props.liveSampleName}
-          onOpenProject={props.readonlyMode ? undefined : (name) => { props.onCloseAiPanel(); props.onOpenAiProject(name); }}
+          openCollabKeys={props.openCollabKeys}
+          onOpenProject={(collabKey) => { props.onCloseAiPanel(); props.onOpenAiProject(collabKey); }}
         />
       )}
 

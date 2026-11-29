@@ -19,9 +19,13 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
       expect(init.protocolVersion).toBe('2025-06-18');
       const list = await mcp.request('tools/list', {});
       const names = list.tools.map((t: { name: string }) => t.name);
-      for (const n of ['project_import', 'image_add', 'mesh_create', 'weights_auto', 'bone_key', 'slot_key', 'render_frame', 'render_animation', 'spine_export', 'editor_url', 'editor_screenshot']) expect(names).toContain(n);
+      for (const n of ['project_import', 'image_add', 'mesh_create', 'weights_auto', 'bone_key', 'slot_key', 'render_frame', 'render_animation', 'spine_export', 'editor_url', 'editor_screenshot', 'editor_tabs', 'session_release']) expect(names).toContain(n);
       await mcp.call('project_new', { name: 'stdio' });
       await mcp.call('bone_create', { name: 'b1', parent: 'root', length: 50 });
+      expect(existsSync(join(dir, 'stdio', '.lock'))).toBe(true);
+      const rel = await mcp.call('session_release', {});
+      expect(rel.released).toContain('stdio');
+      expect(existsSync(join(dir, 'stdio', '.lock'))).toBe(false);
       await mcp.call('bone_key', { bone: 'b1', frame: 12, rotate: 30 });
       const out = join(dir, 'f.png');
       await mcp.call('render_frame', { out, frame: 6 });

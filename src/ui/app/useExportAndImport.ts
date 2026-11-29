@@ -774,7 +774,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
               const sig = computeDocumentSignature(active, textureData);
               setDocuments((prev) => prev.map((doc) => (
                 doc.id === activeDocId
-                  ? { ...doc, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai', savedSignature: sig, dirty: false }
+                  ? { ...doc, collabKey: name, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai', savedSignature: sig, dirty: false }
                   : doc
               )));
               await refreshAiProjects();

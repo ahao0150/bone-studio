@@ -104,7 +104,11 @@ const CLIENT_CARDS: Array<{ id: ClientId; name: string; subtitle: string; target
   { id: 'codex', name: 'Codex CLI', subtitle: '自动写入 ~/.codex/config.toml 与 Skill', targetDesc: '~/.codex/config.toml + skills/bonestudio-mcp' },
 ];
 
-export function AiMcpDialog({ onClose, sampleName, onOpenProject }: { onClose: () => void; sampleName?: string | null; onOpenProject?: (name: string) => void }) {
+export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
+  onClose: () => void;
+  onOpenProject?: (name: string) => void;
+  openCollabKeys?: Set<string>;
+}) {
   const [tab, setTab] = useState<Tab>('status');
   const [info, setInfo] = useState<McpInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -190,7 +194,6 @@ export function AiMcpDialog({ onClose, sampleName, onOpenProject }: { onClose: (
 
   const root = repoPathFor(os, info);
   const origin = window.location.origin;
-  const liveUrl = `${origin}/?aiproject=${encodeURIComponent(sampleName || '<工程名>')}&live=1`;
   const snippets = useMemo(() => mcpSnippets(client, os, root, info), [client, os, root, info]);
   const prompt = useMemo(() => agentPrompt({ root, os, editorOrigin: origin, info }), [root, os, origin, info]);
   const isDesktopMode = info?.mode === 'desktop';
@@ -199,7 +202,7 @@ export function AiMcpDialog({ onClose, sampleName, onOpenProject }: { onClose: (
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: 'status', label: '引擎状态' },
     ...(isDesktopMode ? [{ id: 'connect' as Tab, label: '一键接入客户端' }] : []),
-    { id: 'live', label: '实时预览' },
+    { id: 'live', label: 'AI 协作' },
     { id: 'config', label: '手动配置' },
     { id: 'skill', label: 'Skill 下载' },
     { id: 'prompt', label: 'Agent 提示词' },
@@ -274,7 +277,7 @@ export function AiMcpDialog({ onClose, sampleName, onOpenProject }: { onClose: (
           </div>
           {error && <div className="dialog-note" style={{ color: 'var(--warn)' }}>{error}</div>}
 
-          {tab === 'live' && <LiveAgentsPanel onOpenProject={onOpenProject} />}
+          {tab === 'live' && <LiveAgentsPanel onOpenProject={onOpenProject} openCollabKeys={openCollabKeys} />}
 
           {tab === 'connect' && isDesktopMode && (
             <div style={{ display: 'grid', gap: 10 }} data-mcp-connect="">
@@ -346,7 +349,7 @@ export function AiMcpDialog({ onClose, sampleName, onOpenProject }: { onClose: (
                     )}
                   </span>
                 ))}
-                {row('实时链接', <a href={liveUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-soft)' }}>{liveUrl}</a>)}
+                {row('协作方式', '在软件顶部「项目标签页」中直接实时同步与动态锁定（操作期间锁定该页签，切换其它页签可正常编辑）')}
                 {row('运行环境', info ? `${info.platform} · node ${info.node}` : '—')}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

@@ -142,7 +142,8 @@ export function agentPrompt(opts: { root: string; os: OsId; editorOrigin: string
       `- env: ${envNote}`,
       `- Skill 下载：${editorOrigin}/api/mcp/skill.md（保存为你的 skills/bonestudio-mcp/SKILL.md）`,
       '',
-      '接入并重新加载 MCP 后，请调用 session_set {name:"<你的 agent 名>", task:"安装自检"}、project_list 与 skeleton_summary 验证工具数与工作区目录，并告诉我结果。',
+      '接入并重新加载 MCP 后，请调用 session_set {name:"<你的 agent 名>", task:"安装自检"}、editor_tabs、project_list 与 skeleton_summary 验证工具数与工作区目录，并告诉我结果。',
+      '协作约定：要修改用户当前打开的项目，先调 editor_tabs 或 project_open {activeTab:true}；写入期间软件对应项目页签会自动实时同步并锁定编辑，本轮改完后请调 session_release 立即归还编辑权。',
     ].join('\n');
   }
   return [
@@ -167,10 +168,10 @@ export function agentPrompt(opts: { root: string; os: OsId; editorOrigin: string
     '   - Cursor：写入 .cursor/mcp.json 的 mcpServers["bone-studio"]',
     `   - Claude Code：claude mcp add bone-studio -s user -e BONESTUDIO_PROJECTS=${root}/projects -- node ${root}/dist-mcp/server.js`,
     '   - Codex：在 ~/.codex/config.toml 加 [mcp_servers.bone-studio]（command/args/env 同上）',
-    '4. 重新加载 MCP 后自检：先调用 session_set {name:"<你的 agent 名>", task:"安装自检"}（以后每次开工都先调它，编辑器「实时预览」按这个名字显示你），再调用 bone-studio 的 project_list（应返回工作区目录与工程列表），再调用 skeleton_summary（没打开工程时报 "no project open" 属正常）。',
-    '   能看到 44 个左右的工具（project_import、bone_key、render_animation、spine_export…）就算成功。',
-    '   多个 agent 同时工作时，写别人锁住的工程会报「正被 <名字> 编辑」——换工程或 project_save 另存，不要硬写。',
-    '   在编辑器里看：仓库根目录 npm run dev → 欢迎页「AI 工程」分区（与内置示例分开），或用 editor_url 返回的 ?aiproject=<工程>&live=1 链接；AI 工作区由 BONESTUDIO_PROJECTS 决定（默认 <仓库>/projects），不要设 BONESTUDIO_SAMPLES。',
+    '4. 重新加载 MCP 后自检：先调用 session_set {name:"<你的 agent 名>", task:"安装自检"}（以后每次开工都先调它，编辑器项目页签与「AI 协作」按这个名字显示你），再调用 editor_tabs 与 project_list（返回软件当前打开的页签与工作区工程列表），再调用 skeleton_summary（没打开工程时报 "no project open" 属正常）。',
+    '   能看到 46 个左右的工具（editor_tabs、project_open、session_release、bone_key、render_animation、spine_export…）就算成功。',
+    '   协作约定：要操作用户已在软件中打开的项目，可直接 project_open {activeTab:true} 或按 tabId/name 打开；写入期间 BoneStudio 会在项目标签页里实时原地同步并锁定该页签（其它页签可正常编辑），本轮操作完成后请调用 session_release 立即归还编辑权。',
+    '   多个 agent 同时工作时，写别人锁住的工程或用户刚接管的工程会被拒绝——换工程或 project_save 另存，不要硬写。AI 工作区由 BONESTUDIO_PROJECTS 决定（默认 <仓库>/projects），不要设 BONESTUDIO_SAMPLES。',
     '5. 把结果（工具数量、session_set 返回的会话 id、project_list 返回、你修改了哪些配置文件）告诉我。不要修改仓库里的其它代码。',
   ].join('\n');
 }

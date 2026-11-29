@@ -16,7 +16,8 @@ import { buildZip } from '../core/export/zip';
 import { Player } from '../core/player';
 import { animationBounds, renderPlayer } from '../core/render/softRaster';
 import type { DbSkeletonData, DbTextureAtlasData } from '../core/types';
-import { listSessions, lockHolder, readLock } from '../mcp/session';
+import { COLLAB_PREFIX, listActiveLocks, listSessions, lockHolder, readEditorState, readLock } from '../mcp/session';
+import { createCollabBridge } from '../mcp/collabBridge';
 import { saveToWorkspace, type ManifestEntry } from '../mcp/workspace';
 import { decodePng, encodePng } from '../tools/png';
 import { defaultDbprojSearchRoots, resolveDbprojLibraryFiles, type ResolveDbprojLibraryRequest } from '../../tools/dbprojLibrary';
@@ -169,6 +170,7 @@ function scanWorkspaceEntries(dir: string): ManifestEntry[] {
 
 function ensureWorkspaceScaffold(dir: string): void {
   mkdirSync(join(dir, '.sessions'), { recursive: true });
+  mkdirSync(join(dir, '.collab'), { recursive: true });
   const manifestFile = join(dir, 'manifest.json');
   if (!existsSync(manifestFile)) writeManifestEntries(dir, []);
 }
@@ -297,8 +299,13 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
 
   const aggregateState = (now = Date.now()) => {
     const sessions = listSessions(workspaceDir, now);
+    const locks = listActiveLocks(workspaceDir, now);
+    const editor = readEditorState(workspaceDir, now);
     const entries = scanWorkspaceEntries(workspaceDir);
-    const projects = entries.filter((m) => m.source !== 'ui').map((m) => {
+    const projects = entries.filter((m) => {
+      if (m.source !== 'ui') return true;
+      return Boolean(locks[m.name]) || sessions.some((s) => s.project === m.name);
+    }).map((m) => {
       const lock = readLock(workspaceDir, m.name);
       const holder = lock ? lockHolder(workspaceDir, m.name, '', now) : null;
       const skePath = join(workspaceDir, m.skeleton);
@@ -306,15 +313,22 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
       return {
         name: m.name,
         rev: m.rev ?? mtime,
-        lockedBy: holder ? { sessionId: holder.sessionId, displayName: holder.displayName ?? holder.sessionId } : null,
+        lockedBy: holder ? { sessionId: holder.sessionId, displayName: holder.displayName ?? holder.sessionId, lastTool: holder.lastTool ?? null, expiresAt: holder.expiresAt ?? null } : null,
         thumb: `/api/thumb/${encodeURIComponent(m.name)}.png?v=${Math.round(mtime)}`,
         sessions: sessions.filter((s) => s.project === m.name).map((s) => s.id),
       };
     });
     const counts = { active: 0, idle: 0, stale: 0 };
     for (const s of sessions) counts[s.status]++;
-    return { now: new Date(now).toISOString(), projectsDir: workspaceDir, counts, sessions, projects };
+    return { now: new Date(now).toISOString(), projectsDir: workspaceDir, counts, sessions, projects, locks, editor };
   };
+
+  const collab = createCollabBridge({
+    getProjectsDir: () => workspaceDir,
+    broadcast,
+    broadcastAgents: () => broadcast('agents', aggregateState()),
+    getClientCount: () => clients.size,
+  });
 
   const workspaceProjectsPayload = (now = Date.now()) => {
     const entries = scanWorkspaceEntries(workspaceDir);
@@ -377,16 +391,45 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
     let agentsTimer: ReturnType<typeof setTimeout> | null = null;
     const projTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+    const scheduleAgents = () => {
+      if (agentsTimer) clearTimeout(agentsTimer);
+      agentsTimer = setTimeout(() => { agentsTimer = null; broadcast('agents', aggregateState()); }, 150);
+    };
+
     const onChange = (rel: string | null) => {
-      if (!rel || rel.endsWith('.tmp')) return;
-      const parts = rel.split(/[\\/]/);
+      if (!rel) return;
+      const norm = rel.replace(/\\/g, '/');
+      if (norm.endsWith('.tmp') || norm === '.sessions/editor.json') return;
+      const parts = norm.split('/');
       const head = parts[0];
       if (head === '.sessions' || parts[1] === '.lock') {
-        if (agentsTimer) clearTimeout(agentsTimer);
-        agentsTimer = setTimeout(() => { agentsTimer = null; broadcast('agents', aggregateState()); }, 150);
+        scheduleAgents();
         return;
       }
-      if (head === 'manifest.json' || parts.length < 2 || !/\.(json|png|dbbin)$/.test(rel) || parts[1] === 'cover.png') return;
+      if (head === '.collab') {
+        const mirrorId = parts[1];
+        const file = parts[2];
+        if (!mirrorId || !file) return;
+        if (file === '.lock') { scheduleAgents(); return; }
+        if (!/\.(json|png)$/.test(file)) return;
+        const collabKey = `${COLLAB_PREFIX}${mirrorId}`;
+        const prev = projTimers.get(collabKey);
+        if (prev) clearTimeout(prev);
+        projTimers.set(collabKey, setTimeout(() => {
+          projTimers.delete(collabKey);
+          const ske = join(workspaceDir, '.collab', mirrorId, `${mirrorId}_ske.json`);
+          broadcast('project', {
+            name: collabKey,
+            isCollab: true,
+            rev: Date.now(),
+            mtime: existsSync(ske) ? statSync(ske).mtimeMs : null,
+            at: Date.now(),
+          });
+          broadcast('agents', aggregateState());
+        }, 150));
+        return;
+      }
+      if (head === 'manifest.json' || parts.length < 2 || !/\.(json|png|dbbin)$/.test(norm) || parts[1] === 'cover.png') return;
       const prev = projTimers.get(head);
       if (prev) clearTimeout(prev);
       projTimers.set(head, setTimeout(() => {
@@ -408,6 +451,7 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
       };
       add('');
       add('.sessions');
+      add('.collab');
       for (const n of readdirSync(workspaceDir)) {
         if (!n.startsWith('.') && statSync(join(workspaceDir, n)).isDirectory()) add(n);
       }
@@ -417,14 +461,39 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
   resetWatchers();
 
   let lastSig = '';
+  const lastRevs = new Map<string, number>();
   const tick = setInterval(() => {
     try {
       const a = aggregateState();
-      const sig = a.sessions.map((s) => `${s.id}:${s.status}`).join(',') + '|' + a.projects.map((p) => `${p.name}:${p.lockedBy?.sessionId ?? ''}`).join(',');
+      const lockSig = Object.entries(a.locks).sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => `${k}:${v.sessionId}:${v.lastTool ?? ''}`).join(',');
+      const sig = a.sessions.map((s) => `${s.id}:${s.status}`).join(',') + '|' + lockSig;
       if (sig !== lastSig) { lastSig = sig; broadcast('agents', a); }
+      for (const p of a.projects) {
+        const rev = Number(p.rev ?? 0);
+        const prev = lastRevs.get(p.name);
+        if (prev !== undefined && prev !== rev) {
+          broadcast('project', { name: p.name, rev, at: Date.now() });
+        }
+        lastRevs.set(p.name, rev);
+      }
+      const cDir = join(workspaceDir, '.collab');
+      if (existsSync(cDir)) {
+        for (const entry of readdirSync(cDir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const ske = join(cDir, entry.name, `${entry.name}_ske.json`);
+          if (!existsSync(ske)) continue;
+          const key = `${COLLAB_PREFIX}${entry.name}`;
+          const mtime = Math.round(statSync(ske).mtimeMs);
+          const prev = lastRevs.get(key);
+          if (prev !== undefined && prev !== mtime) {
+            broadcast('project', { name: key, isCollab: true, rev: mtime, mtime, at: Date.now() });
+          }
+          lastRevs.set(key, mtime);
+        }
+      }
       for (const c of clients) c.write(': ping\n\n');
     } catch { /* next tick */ }
-  }, 5000);
+  }, 1500);
 
   const mcpOpts = () => ({
     isPackaged: options.isPackaged,
@@ -718,6 +787,11 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
         return;
       }
 
+      // ---- 编辑器 ↔ MCP 双向协作桥接 ----
+      if (await collab.handleRequest(req, res, urlPath)) {
+        return;
+      }
+
       // ---- 实时监控 & 缩略图 ----
       if (urlPath === '/api/agents' && method === 'GET') {
         sendJson(res, 200, aggregateState());
@@ -902,6 +976,7 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
     getWorkspaceDir: () => workspaceDir,
     close: async () => {
       clearInterval(tick);
+      collab.dispose();
       for (const w of watchers) { try { w.close(); } catch { /* ignore */ } }
       watchers = [];
       for (const c of clients) { try { c.end(); } catch { /* ignore */ } }

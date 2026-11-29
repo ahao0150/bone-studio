@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLEANUP_MS, LockedError, STALE_MS, Session, atomicWriteJson, listSessions, lockHolder, resolveDisplayName, sessionStatus, summarizeArgs } from '../src/mcp/session';
+import {
+  CLEANUP_MS, EDIT_LEASE_MS, LockedError, STALE_MS, USER_TAKEOVER_MS,
+  Session, atomicWriteJson, listActiveLocks, listSessions, lockHolder,
+  readEditorState, resolveDisplayName, sessionStatus, summarizeArgs,
+  takeoverLock, writeEditorState,
+} from '../src/mcp/session';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'bs-sess-'));
 
@@ -99,5 +104,84 @@ describe('project write lock', () => {
     mkdirSync(join(dir, 'p'), { recursive: true });
     atomicWriteJson(join(dir, 'p', '.lock'), { sessionId: 'ghost', heartbeat: new Date(t).toISOString() });
     expect(lockHolder(dir, 'p', 'me', t)).toBeNull();
+  });
+
+  it('expires active write lease even while heartbeat flushes, supports release and switch-project auto release', () => {
+    const dir = tmp();
+    let t = Date.parse('2026-10-14T03:00:00Z');
+    const a = new Session({ projectsDir: dir, pid: 1, env: {}, now: () => t, id: 'A' });
+    a.setAgent('Alice');
+    a.setProject('hero');
+    a.noteTool('bone_key', { bone: 'root' });
+    a.acquire('hero');
+    expect(a.holds('hero')).toBe(true);
+    expect(lockHolder(dir, 'hero', '', t)?.lastTool).toBe('bone_key');
+
+    // 切工程自动释放旧工程锁
+    a.setProject('other');
+    expect(a.holds('hero')).toBe(false);
+    expect(existsSync(join(dir, 'hero', '.lock'))).toBe(false);
+
+    // 重新获锁，推进时间超过 EDIT_LEASE_MS，flush 只续会话心跳，不无限延租，自动释锁
+    a.noteTool('bone_create', { name: 'b1' });
+    a.acquire('other');
+    t += EDIT_LEASE_MS + 100;
+    a.flush();
+    expect(a.holds('other')).toBe(false);
+    expect(existsSync(join(dir, 'other', '.lock'))).toBe(false);
+    expect(lockHolder(dir, 'other', '', t)).toBeNull();
+
+    // 显式 release 立即解锁
+    a.acquire('other');
+    expect(a.release('other')).toEqual(['other']);
+    expect(existsSync(join(dir, 'other', '.lock'))).toBe(false);
+    a.close();
+  });
+
+  it('user takeover frees editor immediately and blocks agent writes during protection window', () => {
+    const dir = tmp();
+    let t = Date.parse('2026-10-14T04:00:00Z');
+    const a = new Session({ projectsDir: dir, pid: 1, env: {}, now: () => t, id: 'A' });
+    a.setAgent('Alice');
+    a.acquire('hero');
+
+    const tk = takeoverLock(dir, 'hero', t);
+    expect(tk.sessionId).toBe('__user__');
+    // 编辑器视角（selfId = ''）不认为自己被锁
+    expect(lockHolder(dir, 'hero', '', t)).toBeNull();
+    // AI 视角在保护窗内写入会被拒
+    expect(() => a.acquire('hero')).toThrow(LockedError);
+    try { a.acquire('hero'); } catch (e) { expect((e as Error).message).toContain('接管'); }
+
+    // 保护期过后，AI 可再次获锁
+    t += USER_TAKEOVER_MS + 100;
+    a.flush();
+    a.acquire('hero');
+    expect(a.holds('hero')).toBe(true);
+    a.close();
+  });
+
+  it('supports @collab mirror locks and preserves editor.json from listSessions cleanup', () => {
+    const dir = tmp();
+    const t = Date.parse('2026-10-14T05:00:00Z');
+    const a = new Session({ projectsDir: dir, pid: 1, env: {}, now: () => t, id: 'A' });
+    a.setAgent('Alice');
+    const key = '@collab:ext-demo-1';
+    a.noteTool('slot_key', { slot: 's1' });
+    a.acquire(key);
+    expect(existsSync(join(dir, '.collab', 'ext-demo-1', '.lock'))).toBe(true);
+    const locks = listActiveLocks(dir, t);
+    expect(locks[key]?.sessionId).toBe('A');
+    expect(locks[key]?.lastTool).toBe('slot_key');
+
+    writeEditorState(dir, {
+      clientId: 'ed-1',
+      showingWelcome: false,
+      activeTabId: 'doc-1',
+      tabs: [{ id: 'doc-1', name: 'demo', kind: 'external', collabKey: key, dirty: true, active: true, armature: 'Armature', animation: null, frame: 0 }],
+    }, t);
+    expect(listSessions(dir, t).map((s) => s.id)).toEqual(['A']);
+    expect(readEditorState(dir, t)?.tabs[0]?.collabKey).toBe(key);
+    a.close();
   });
 });

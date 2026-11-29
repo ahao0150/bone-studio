@@ -27,7 +27,8 @@ import type { DbArmatureData, DbBoneTimeline, DbDisplayData, DbSkeletonData, DbT
 import { blitRaster, cropRaster, decodePng, encodePng, type RasterImage } from '../tools/png';
 import { importCharacter } from '../tools/pipelineImport';
 import { validateSpineExport } from '../tools/spineValidate';
-import { findEditorUrl, loadFromWorkspace, projectsDir, readManifest, saveToWorkspace } from './workspace';
+import { findEditorUrl, loadFromWorkspace, projectsDir, readManifest, requestEditorFocus, requestEditorSync, saveToWorkspace, safeTargetKey } from './workspace';
+import { collabMirrorId, isCollabKey, listActiveLocks, readEditorState } from './session';
 import type { EditorState } from './tools';
 import { capture, pushUndo, restore, stacksOf, type HistEntry } from './history';
 import { rebaseSlotDisplays } from '../core/bindCompensate';
@@ -38,8 +39,10 @@ export interface StudioState extends EditorState {
   name?: string;
   tex?: DbTextureAtlasData | null;
   page?: RasterImage | null;
-  /** 工程在工作区：每次写入后自动保存（编辑器 live 重载） */
+  /** 工程在工作区或协作镜像中：每次写入后自动同步到编辑器对应 Tab */
   autoSync?: boolean;
+  /** 关联的编辑器 Tab ID（若从编辑器打开的 Tab 切入） */
+  tabId?: string | null;
   lastSync?: { dir: string; rev?: number } | null;
   paint?: PaintDocument;
 }
@@ -81,9 +84,37 @@ function sync(s: StudioState): { dir: string; rev?: number } {
   const pending = `${paintFile}.${process.pid}.tmp`;
   writeFileSync(pending, JSON.stringify(s.paint ?? { version: 1, stacks: {} }));
   renameSync(pending, paintFile);
+  const stem = collabMirrorId(entry.name) ?? entry.name;
   s.lastSync = { dir: entry.dir, rev: entry.rev };
-  s.path = join(entry.dir, `${entry.name}_ske.json`);
+  s.path = join(entry.dir, `${stem}_ske.json`);
   return s.lastSync;
+}
+
+/** 供 tools.ts 等底层写工具调用：若工程已挂载工作区或协作镜像，立刻落盘以触发软件热更新 */
+export function syncIfAuto(s: StudioState): void {
+  if (s.autoSync && s.player && s.tex && s.page) sync(s);
+}
+
+/** 从工作区或协作镜像重新加载最新快照到内存（保持当前动画与播放头） */
+export function reloadFromWorkspace(s: StudioState, key: string): void {
+  const prevAnim = s.player?.animation?.name;
+  const prevPos = s.player?.position ?? 0;
+  const prevSetup = s.player?.setupPose ?? true;
+  const w = loadFromWorkspace(key);
+  setProject(s, w.key, w.ske, w.tex, decodePng(w.png));
+  const paintFile = join(w.dir, 'paint_layers.json');
+  if (existsSync(paintFile)) {
+    const saved = JSON.parse(readFileSync(paintFile, 'utf8')) as PaintDocument;
+    if (saved.version === 1 && saved.stacks && typeof saved.stacks === 'object') s.paint = saved;
+  }
+  if (s.player) {
+    if (prevAnim && s.player.animationNames().includes(prevAnim)) s.player.setAnimation(prevAnim);
+    s.player.setupPose = prevSetup;
+    s.player.seek(prevPos);
+  }
+  s.autoSync = true;
+  s.lastSync = { dir: w.dir };
+  s.path = join(w.dir, `${w.stem}_ske.json`);
 }
 
 function setProject(s: StudioState, name: string, ske: unknown, tex: DbTextureAtlasData | null, page: RasterImage | null): void {
@@ -146,39 +177,166 @@ export function projectImport(s: StudioState, args: { path: string; name?: strin
   return { ...summary(s), source: pkg.source, from: pkg.from };
 }
 
-export function projectOpen(s: StudioState, args: { name?: string; file?: string; texture?: string; image?: string }): unknown {
-  if (args.name) {
-    const w = loadFromWorkspace(args.name);
-    setProject(s, args.name, w.ske, w.tex, decodePng(w.png));
+export async function projectOpen(
+  s: StudioState,
+  args: { name?: string; tabId?: string; activeTab?: boolean; collabKey?: string; file?: string; texture?: string; image?: string },
+  ctx?: { sessionId?: string; agentName?: string },
+): Promise<unknown> {
+  const editor = readEditorState(projectsDir());
+
+  // 1) 按编辑器当前活动 Tab / 指定 tabId / collabKey 打开（支持工作区工程与外部 .dbproj 协作镜像）
+  if (args.activeTab || args.tabId || args.collabKey) {
+    let tab = args.tabId
+      ? editor?.tabs.find((t) => t.id === args.tabId)
+      : args.collabKey
+        ? editor?.tabs.find((t) => t.collabKey === args.collabKey)
+        : editor?.tabs.find((t) => t.active) ?? (editor?.activeTabId ? editor.tabs.find((t) => t.id === editor.activeTabId) : undefined);
+
+    if (!tab && args.collabKey) {
+      const w = loadFromWorkspace(args.collabKey);
+      setProject(s, w.key, w.ske, w.tex, decodePng(w.png));
+      s.autoSync = true;
+      s.tabId = null;
+      s.lastSync = { dir: w.dir };
+      s.path = join(w.dir, `${w.stem}_ske.json`);
+      return { ...summary(s), collabKey: w.key, isCollab: isCollabKey(w.key) };
+    }
+    if (!tab) {
+      throw new Error(
+        args.tabId
+          ? `editor tab not found: ${args.tabId} (call editor_tabs to inspect open tabs)`
+          : 'no active tab open in BoneStudio editor (open a project tab or pass name / file)',
+      );
+    }
+    const targetKey = tab.collabKey;
+    const mirror = isCollabKey(targetKey);
+    if (mirror || tab.dirty) {
+      const synced = await requestEditorSync({
+        collabKey: targetKey,
+        tabId: tab.id,
+        reason: mirror ? 'mirror' : 'flush',
+        sessionId: ctx?.sessionId ?? null,
+        agentName: ctx?.agentName ?? null,
+      });
+      if (!synced.ok) {
+        if (mirror) throw new Error(`同步编辑器页签「${tab.name}」到协作镜像失败：${synced.error ?? '未知错误'}`);
+        // 工作区项目若同步失败但磁盘已有文件，降级警告不强行阻断
+      }
+    }
+    const w = loadFromWorkspace(targetKey);
+    setProject(s, w.key, w.ske, w.tex, decodePng(w.png));
     const paintFile = join(w.dir, 'paint_layers.json');
     if (existsSync(paintFile)) {
       const saved = JSON.parse(readFileSync(paintFile, 'utf8')) as PaintDocument;
       if (saved.version !== 1 || !saved.stacks || typeof saved.stacks !== 'object') throw new Error('invalid paint_layers.json');
       s.paint = saved;
     }
-    s.autoSync = true; s.lastSync = { dir: w.dir };
-    s.path = join(w.dir, `${args.name}_ske.json`);
-    return summary(s);
+    s.autoSync = true;
+    s.tabId = tab.id;
+    s.lastSync = { dir: w.dir };
+    s.path = join(w.dir, `${w.stem}_ske.json`);
+    return {
+      ...summary(s),
+      tabId: tab.id,
+      tabName: tab.name,
+      tabKind: tab.kind,
+      collabKey: w.key,
+      isCollab: mirror,
+      syncedFromEditor: mirror || tab.dirty,
+    };
   }
-  if (!args.file) throw new Error('give name (workspace project) or file');
+
+  // 2) 按工作区工程名打开（若该工程在编辑器里正打开且有未保存修改，先同步再读）
+  if (args.name) {
+    const key = safeTargetKey(args.name);
+    const openTab = editor?.tabs.find((t) => t.collabKey === key || t.workspaceName === key || t.name === args.name);
+    if (openTab && isCollabKey(openTab.collabKey) && !readManifest().samples.some((m) => m.name === key)) {
+      // 用户按名字点了一个外部已打开的 Tab（不在工作区里）→ 自动走镜像协作
+      return projectOpen(s, { tabId: openTab.id }, ctx);
+    }
+    if (openTab && openTab.dirty) {
+      await requestEditorSync({
+        collabKey: openTab.collabKey,
+        tabId: openTab.id,
+        reason: 'flush',
+        sessionId: ctx?.sessionId ?? null,
+        agentName: ctx?.agentName ?? null,
+      });
+    }
+    const w = loadFromWorkspace(key);
+    setProject(s, w.key, w.ske, w.tex, decodePng(w.png));
+    const paintFile = join(w.dir, 'paint_layers.json');
+    if (existsSync(paintFile)) {
+      const saved = JSON.parse(readFileSync(paintFile, 'utf8')) as PaintDocument;
+      if (saved.version !== 1 || !saved.stacks || typeof saved.stacks !== 'object') throw new Error('invalid paint_layers.json');
+      s.paint = saved;
+    }
+    s.autoSync = true;
+    s.tabId = openTab?.id ?? null;
+    s.lastSync = { dir: w.dir };
+    s.path = join(w.dir, `${w.stem}_ske.json`);
+    return { ...summary(s), tabId: s.tabId, syncedFromEditor: Boolean(openTab?.dirty) };
+  }
+
+  // 3) 按磁盘文件路径打开
+  if (!args.file) throw new Error('give name (workspace project), activeTab/tabId (editor tab), or file');
   const tex = args.texture ? JSON.parse(readFileSync(args.texture, 'utf8')) as DbTextureAtlasData : null;
   const img = args.image ?? (tex && args.texture ? join(dirname(args.texture), tex.imagePath) : undefined);
   const page = img && existsSync(img) ? decodePng(readFileSync(img)) : null;
   const doc = JSON.parse(readFileSync(args.file, 'utf8'));
   setProject(s, String(doc.name ?? 'project'), doc, tex, page);
-  s.autoSync = false; s.path = args.file;
+  s.autoSync = false; s.tabId = null; s.path = args.file;
   return summary(s);
 }
 
 export function projectSave(s: StudioState, args: { name?: string }): unknown {
-  if (args.name) s.name = args.name;
+  if (args.name) {
+    s.name = args.name;
+    s.tabId = null;
+  }
   s.autoSync = true;
   const r = sync(s);
   return { ...summary(s), dir: r.dir, rev: r.rev };
 }
 
+export function editorTabs(): unknown {
+  const dir = projectsDir();
+  const editor = readEditorState(dir);
+  const locks = listActiveLocks(dir);
+  if (!editor) {
+    return {
+      editorRunning: false,
+      activeTabId: null,
+      showingWelcome: true,
+      tabs: [],
+      hint: 'BoneStudio 编辑器尚未连接，可直接操作工作区工程（project_list / project_open）。',
+    };
+  }
+  return {
+    editorRunning: true,
+    activeTabId: editor.activeTabId,
+    showingWelcome: editor.showingWelcome,
+    updatedAt: editor.updatedAt,
+    tabs: editor.tabs.map((tab) => {
+      const lock = locks[tab.collabKey];
+      return {
+        ...tab,
+        lockedBy: lock ? { sessionId: lock.sessionId, displayName: lock.displayName ?? lock.sessionId, lastTool: lock.lastTool ?? null, expiresAt: lock.expiresAt ?? null } : null,
+      };
+    }),
+  };
+}
+
 export function projectList(): unknown {
-  return { dir: projectsDir(), projects: readManifest().samples };
+  const dir = projectsDir();
+  const editor = readEditorState(dir);
+  return {
+    dir,
+    projects: readManifest().samples,
+    editorRunning: Boolean(editor),
+    activeTabId: editor?.activeTabId ?? null,
+    editorTabs: editor?.tabs ?? [],
+  };
 }
 
 export function syncAfterHistory(s: StudioState, result: unknown): unknown {
@@ -193,14 +351,15 @@ function boneWorlds(arm: DbArmatureData): Mat2D[] { return new Skeleton(arm).bin
 
 /** 把一张 PNG 放进图集（整页重排），返回区域名 */
 function addRegion(s: StudioState, name: string, img: RasterImage): string {
-  const tex = s.tex ?? ({ name: s.name, imagePath: `${s.name}_tex.png`, SubTexture: [] } as DbTextureAtlasData);
+  const stem = collabMirrorId(s.name ?? '') ?? s.name ?? 'project';
+  const tex = s.tex ?? ({ name: stem, imagePath: `${stem}_tex.png`, SubTexture: [] } as DbTextureAtlasData);
   const page = s.page ?? { width: 1, height: 1, rgba: new Uint8Array(4) };
   const existing = (tex.SubTexture ?? []).filter((t) => t.name !== name).map((t) => ({ meta: t, img: cropRaster(page, t.x, t.y, t.width, t.height) }));
   const sources = [...existing.map((e) => ({ name: e.meta.name, width: e.meta.width, height: e.meta.height, frameX: e.meta.frameX, frameY: e.meta.frameY, frameWidth: e.meta.frameWidth, frameHeight: e.meta.frameHeight })), { name, width: img.width, height: img.height }];
   const packed = packAtlas(sources, { padding: 2, maxWidth: 2048 });
   const out: RasterImage = { width: packed.width, height: packed.height, rgba: new Uint8Array(packed.width * packed.height * 4) };
   packed.placements.forEach((p, i) => blitRaster(out, i < existing.length ? existing[i].img : img, p.x, p.y));
-  s.tex = serializeTextureAtlas(packed, { imagePath: `${s.name}_tex.png`, name: s.name });
+  s.tex = serializeTextureAtlas(packed, { imagePath: `${stem}_tex.png`, name: stem });
   s.page = out;
   return name;
 }
@@ -819,18 +978,37 @@ export function dragonbonesExport(s: StudioState, args: { outDir: string; name?:
 /* ---------------- 编辑器联动 ---------------- */
 
 export async function editorUrl(s: StudioState, args: { animation?: string; frame?: number; play?: boolean }): Promise<unknown> {
-  const base = await findEditorUrl();
   const name = s.name;
+  let focusRes: { running: boolean; delivered: boolean; baseUrl: string | null } = { running: false, delivered: false, baseUrl: null };
+  if (name) {
+    focusRes = await requestEditorFocus({
+      project: name,
+      collabKey: name,
+      tabId: s.tabId ?? null,
+      animation: args.animation ?? null,
+      frame: typeof args.frame === 'number' ? args.frame : null,
+      play: Boolean(args.play),
+    });
+  } else {
+    const base = await findEditorUrl();
+    focusRes = { running: Boolean(base), delivered: false, baseUrl: base };
+  }
+  const base = focusRes.baseUrl;
   const q = new URLSearchParams();
-  if (name) q.set('aiproject', name);
-  q.set('live', '1');
+  if (name && !isCollabKey(name)) q.set('aiproject', name);
   if (args.animation) q.set('anim', args.animation);
   if (args.frame) q.set('frame', String(args.frame));
   if (args.play) q.set('play', '1');
   return {
-    running: Boolean(base),
-    url: base ? `${base}/?${q}` : null,
-    hint: base ? 'live=1: the page updates in place (SSE) whenever the MCP writes the project' : 'start the editor: npm run dev (serves the AI workspace at /aiprojects; BONESTUDIO_PROJECTS overrides the dir)',
+    running: focusRes.running,
+    focusedInEditor: focusRes.delivered,
+    collabKey: name ?? null,
+    url: base && name && !isCollabKey(name) ? `${base}/?${q}` : base,
+    hint: focusRes.delivered
+      ? '已在 BoneStudio 软件的项目标签页中打开/聚焦该项目；修改会自动原地同步并在操作期间锁定该页签。'
+      : base
+        ? 'BoneStudio 正在运行，请在软件内项目标签页查看（无需打开独立浏览器预览链接）。'
+        : 'BoneStudio 未运行：启动软件后将在项目标签页中自动显示协作工程。',
     workspace: projectsDir(),
   };
 }
@@ -847,7 +1025,7 @@ export async function editorScreenshot(s: StudioState, args: { out: string; anim
     const page = await browser.newPage();
     await page.setViewport({ width: args.width ?? 1440, height: args.height ?? 900 });
     // dev server 有 HMR websocket，networkidle 永远等不到 → 等 DOM + canvas 出现
-    await page.goto(info.url.replace('live=1', 'live=0'), { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.goto(info.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForSelector('canvas', { timeout: 20000 }).catch(() => undefined);
     await new Promise((r) => setTimeout(r, args.waitMs ?? 2500));
     mkdirSync(dirname(resolve(args.out)), { recursive: true });

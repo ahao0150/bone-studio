@@ -34,7 +34,7 @@ import { Sash, useStoredSize } from './Sash';
 import type { WelcomeSample } from './WelcomeScreen';
 import { type HelpTopic } from './HelpDialog';
 import { assertWritable, isReadonly } from '../core/readonlyGuard';
-import { LiveSync } from './LiveSync';
+import { AiCollabBar } from './AiCollabBar';
 import {
   DEFAULT_SETTINGS, readGuides, readRecents, readSettings, writeGuides, writeSettings,
   type GuideLine, type RecentEntry, type StudioSettings,
@@ -55,7 +55,7 @@ import { getDesktopBridge } from './app/desktopBridge';
 import { useDesktopWorkspace } from './app/useDesktopWorkspace';
 import { TitlebarActions } from './app/TitlebarActions';
 import { useExportAndImport } from './app/useExportAndImport';
-import { useLiveWatch } from './app/useLiveWatch';
+import { useAiCollab } from './app/useAiCollab';
 import { useMeshEditActions } from './app/useMeshEditActions';
 import { usePluginManager } from './app/usePluginManager';
 import { useSheetActions } from './app/useSheetActions';
@@ -88,7 +88,6 @@ export function App() {
   /** AI 工作区工程（`/aiprojects/manifest.json`）；null = 还没拉到 */
   const [aiProjects, setAiProjects] = useState<SampleDef[] | null>(null);
   const [aiState, setAiState] = useState<Record<string, AiProjectState>>({});
-  const [aiLockPrompt, setAiLockPrompt] = useState<{ sample: SampleDef; holder: string; sessionId: string } | null>(null);
   /** 欢迎页卡片封面（`coverKey(kind, name)` → JPEG data URL） */
   const [covers, setCovers] = useState<Record<string, string>>(() => {
     try {
@@ -542,10 +541,47 @@ export function App() {
     };
   }, []);
 
-  const { liveParams, setLiveParams, readonlyMode, exitWatch, onLiveApplied } = useLiveWatch({
-    player, playerRef, modelVersion, tool, setTool, changeEditMode, closeProject,
-    flash, setModelVersion, setVersion,
+  const showWelcome = welcomeActive || !player;
+  const effectivePlayer = showWelcome ? null : player;
+  const isDocLockedRef = useRef<(doc: OpenDocument) => boolean>(() => false);
+  const dismissLockedRef = useRef<(collabKey: string) => void>(() => {});
+
+  const {
+    activateDocument, closeDocumentById, closeOtherDocuments, revealDocumentFolder, closeAllDocuments,
+    hasDirtyDocuments, requestCloseWindow,
+    refreshAiProjects, buildPlayer, restoreAutosave, postWorkspaceSave, noticeSaveFailure,
+    loadSample, onOpenFiles, openExternalFromDisk, openRecentEntry, recordRecent, removeRecentEntry, clearRecentEntries,
+    openWorkspaceTab, openAiProject, newFromAiProject, deleteAiProject, previewAnimation,
+    openNewProject, createProject, createSymbol,
+    libraryArmatures, atlasLabel, atlasRegionNames, atlasRegionRects, usedRegions,
+    selectLibraryArmature, refreshLibrary, deleteLibrarySelection,
+  } = useDocumentWorkspace({
+    player, playerRef, documents, setDocuments, activeDocId, setActiveDocId, showWelcome, setWelcomeActive, docSeq,
+    atlasUrl, setAtlasUrl, textureData, setTextureData, samples, setSamples, samplesReady, setSamplesReady,
+    aiProjects, setAiProjects, aiState, setAiState, covers, setCovers, coverTargetRef,
+    speed, loop, editModeRef, changeEditMode, modelVersion, historyState, deleteConfirmation: settings.deleteConfirmation,
+    libraryNode, setLibraryNode, libraryHighlight, setLibraryHighlight,
+    setPlayer, setSelectedBone, setSelectedSlot, setHiddenSlots, setLockedBones, setLockedSlots,
+    setGuides, setError, setNotice, setNoticeAction, onPromptAttachLibrary: () => attachLibraryRef.current?.(),
+    setDecodeStats, setModelVersion, setFitToken, setHistoryState,
+    setRecents, setShowNewProject, setShowNewSymbol, setConfirmAsk, setPromptAsk, pending, projectRef,
+    projectNameRef, workspaceRef, externalPathRef, history, resetTransientSelection,
+    onDropImagesWhenActive: (files) => importImagesRef.current?.(files),
+    isDocLocked: (doc) => isDocLockedRef.current(doc),
+    onCloseLockedDoc: (collabKey) => dismissLockedRef.current(collabKey),
+    closeProject, pushHistory, refresh, flash, pushEventToast,
   });
+
+  const aiCollab = useAiCollab({
+    documents, setDocuments, activeDocId, showWelcome,
+    player, playerRef, modelVersion, history, setHistoryState,
+    setAtlasUrl, setTextureData, setAiState, setModelVersion, setVersion,
+    tool, setTool, changeEditMode, openWorkspaceTab, activateDocument,
+    refreshAiProjects, flash,
+  });
+  isDocLockedRef.current = aiCollab.isDocLocked;
+  dismissLockedRef.current = aiCollab.markDismissedLockedTab;
+  const readonlyMode = aiCollab.readonlyMode;
   readonlyModeRef.current = readonlyMode;
 
   const { toolLocks, selectTool } = useToolSelection({
@@ -555,32 +591,14 @@ export function App() {
     openMeshEditor, flash,
   });
 
-  const showWelcome = welcomeActive || !player;
-  const effectivePlayer = showWelcome ? null : player;
-
-  const {
-    activateDocument, closeDocumentById, closeOtherDocuments, revealDocumentFolder, closeAllDocuments,
-    hasDirtyDocuments, requestCloseWindow,
-    refreshAiProjects, buildPlayer, restoreAutosave, postWorkspaceSave, noticeSaveFailure,
-    loadSample, onOpenFiles, openExternalFromDisk, openRecentEntry, recordRecent, removeRecentEntry, clearRecentEntries,
-    openAiProject, newFromAiProject, deleteAiProject, previewAnimation,
-    openNewProject, createProject, createSymbol,
-    libraryArmatures, atlasLabel, atlasRegionNames, atlasRegionRects, usedRegions,
-    selectLibraryArmature, refreshLibrary, deleteLibrarySelection,
-  } = useDocumentWorkspace({
-    player, playerRef, documents, setDocuments, activeDocId, setActiveDocId, showWelcome, setWelcomeActive, docSeq,
-    atlasUrl, setAtlasUrl, textureData, setTextureData, samples, setSamples, samplesReady, setSamplesReady,
-    aiProjects, setAiProjects, aiState, setAiState, setAiLockPrompt, covers, setCovers, coverTargetRef,
-    speed, loop, editModeRef, changeEditMode, modelVersion, historyState, deleteConfirmation: settings.deleteConfirmation,
-    libraryNode, setLibraryNode, libraryHighlight, setLibraryHighlight, setLiveParams,
-    setPlayer, setSelectedBone, setSelectedSlot, setHiddenSlots, setLockedBones, setLockedSlots,
-    setGuides, setError, setNotice, setNoticeAction, onPromptAttachLibrary: () => attachLibraryRef.current?.(),
-    setDecodeStats, setModelVersion, setFitToken, setHistoryState,
-    setRecents, setShowNewProject, setShowNewSymbol, setConfirmAsk, setPromptAsk, pending, projectRef,
-    projectNameRef, workspaceRef, externalPathRef, history, resetTransientSelection,
-    onDropImagesWhenActive: (files) => importImagesRef.current?.(files),
-    closeProject, pushHistory, refresh, flash, pushEventToast,
-  });
+  const openCollabProject = useCallback((collabKey: string) => {
+    const existing = documents.find((doc) => doc.collabKey === collabKey);
+    if (existing) {
+      activateDocument(existing.id);
+      return;
+    }
+    void openAiProject(collabKey);
+  }, [activateDocument, documents, openAiProject]);
 
   const desktopWs = useDesktopWorkspace({ refreshAiProjects, setAiProjects, setNotice, setPromptAsk, flash });
   useEffect(() => { void desktopWs.pullWorkspaceProjects(); }, [aiProjects, desktopWs.pullWorkspaceProjects]);
@@ -885,7 +903,7 @@ export function App() {
             sheetEditing={sheetEditing}
             boneCount={boneCount}
             mcpReady={desktopWs.mcpReady}
-            activeAgentCount={desktopWs.activeAgentCount}
+            activeAgentCount={Math.max(aiCollab.activeAgentCount, desktopWs.activeAgentCount)}
             availableUpdate={desktopWs.availableUpdate}
             onOpenUpdates={() => setHelpTopic('updates')}
             onOpenAiPanel={() => setShowAiPanel(true)}
@@ -901,19 +919,6 @@ export function App() {
           />
         )}
       />
-      {liveParams.live && liveParams.name && (
-        <LiveSync
-          key={`${liveParams.root}/${liveParams.name}`}
-          sample={liveParams.name}
-          root={liveParams.root}
-          onExit={exitWatch}
-          readonly={readonlyMode}
-          agentId={liveParams.agent}
-          getPlayer={() => playerRef.current}
-          onApplied={onLiveApplied}
-          flash={flash}
-        />
-      )}
 
       <div
         className={`workspace${showWelcome ? ' welcome' : ''}${sheetEditing && !showWelcome ? ' mode-sheet' : ''}${showLeft ? '' : ' no-left'}${showRight ? '' : ' no-right'}`}
@@ -1192,7 +1197,13 @@ export function App() {
           transformSpace={transformSpace}
           onCloseDocument={closeAllDocuments}
           welcome={showWelcome}
-          documents={documents.map(({ id, name, dirty }) => ({ id, name, dirty }))}
+          documents={documents.map(({ id, name, dirty, collabKey }) => ({
+            id,
+            name,
+            dirty,
+            aiLockedBy: aiCollab.lockMap[collabKey]?.displayName ?? null,
+            aiTool: aiCollab.lockMap[collabKey]?.lastTool ?? null,
+          }))}
           activeDocId={activeDocId}
           onActivateDoc={(id) => {
             if (id === '__welcome') {
@@ -1206,6 +1217,16 @@ export function App() {
           onCloseAllDocs={closeAllDocuments}
           onRevealDoc={revealDocumentFolder}
           readonlyMode={readonlyMode}
+          collabBanner={aiCollab.activeLock ? (
+            <AiCollabBar
+              lock={aiCollab.activeLock}
+              connected={aiCollab.connected}
+              syncCount={aiCollab.syncCounts[aiCollab.activeLock.collabKey] ?? 0}
+              follow={aiCollab.followAgent}
+              onFollowChange={aiCollab.toggleFollowAgent}
+              onTakeover={() => { void aiCollab.takeoverActiveTab(); }}
+            />
+          ) : null}
           backgroundId={backgroundId}
           backgrounds={STAGE_BACKGROUNDS.map((entry) => ({ id: entry.id, name: entry.name }))}
           onBackground={setBackgroundId}
@@ -1308,7 +1329,7 @@ export function App() {
           isDesktop={desktopWs.isDesktop}
           workspaceDir={desktopWs.workspaceDir}
           workspaceProjects={desktopWs.workspaceProjects}
-          activeAgentCount={desktopWs.activeAgentCount}
+          activeAgentCount={Math.max(aiCollab.activeAgentCount, desktopWs.activeAgentCount)}
           mcpReady={desktopWs.mcpReady}
           onSwitchWorkspace={() => { void desktopWs.switchWorkspaceDir(); }}
           onOpenWorkspaceFolder={() => { void desktopWs.openWorkspaceFolder(); }}
@@ -1579,60 +1600,29 @@ export function App() {
       )}
 
       <AppContextMenus
-        stageMenu={stageMenu}
-        stageMenuRef={stageMenuRef}
-        stageMenuStyle={stageMenuStyle}
-        editMode={editMode}
-        sheetEditing={sheetEditing}
-        lockedBones={lockedBones}
-        hiddenBones={hiddenBones}
+        stageMenu={stageMenu} stageMenuRef={stageMenuRef} stageMenuStyle={stageMenuStyle}
+        editMode={editMode} sheetEditing={sheetEditing} lockedBones={lockedBones} hiddenBones={hiddenBones}
         hasObjectClipboard={Boolean(stageMenuActions.clipboardMeta)}
         clipboardKind={stageMenuActions.clipboardMeta?.kind ?? null}
         clipboardSummary={stageMenuActions.clipboardMeta?.summary ?? null}
-        guidesCount={guides.length}
-        onClose={() => setStageMenu(null)}
-        onInsertBone={stageMenuActions.onInsertBone}
-        onInsertSlot={stageMenuActions.onInsertSlot}
-        onInsertBBox={stageMenuActions.onInsertBBox}
-        onDuplicateBone={stageMenuActions.onDuplicateBone}
-        onCopyBone={stageMenuActions.onCopyBone}
-        onPasteBone={stageMenuActions.onPasteBone}
-        onSelectivePaste={stageMenuActions.onSelectivePaste}
-        onSelectivePasteRoot={stageMenuActions.onSelectivePasteRoot}
-        onSetParent={stageMenuActions.onSetParent}
-        onCopyTransform={copyTransform}
-        onPasteTransform={pasteTransform}
-        onRenameSelection={renameSelection}
-        onDeleteBone={stageMenuActions.onDeleteBone}
-        onToggleLockBone={stageMenuActions.onToggleLockBone}
-        onToggleHideBone={stageMenuActions.onToggleHideBone}
-        onApplyBonePattern={applyBonePattern}
-        onShowAll={stageMenuActions.onShowAll}
-        onSelectRelative={selectRelative}
-        onSelectChildSlots={stageMenuActions.onSelectChildSlots}
-        onInvertBoneSelection={invertBoneSelection}
-        onDeleteSlot={stageMenuActions.onDeleteSlot}
-        onReorderSlot={reorderFromMenu}
-        onCopySlotProperty={stageMenuActions.onCopySlotProperty}
-        onPasteSlotProperty={stageMenuActions.onPasteSlotProperty}
-        onCopySlot={stageMenuActions.onCopySlot}
-        onPasteSlot={stageMenuActions.onPasteSlot}
-        onPasteObject={stageMenuActions.onPasteObject}
-        onSelectAllBlank={stageMenuActions.onSelectAllBlank}
-        onImportImagesBlank={stageMenuActions.onImportImagesBlank}
-        onClearGuidesBlank={stageMenuActions.onClearGuidesBlank}
-        onSwapImage={stageMenuActions.onSwapImage}
-        onApplySlotPattern={applySlotPattern}
-        onShowInLibrary={stageMenuActions.onShowInLibrary}
-        onConvertToMesh={stageMenuActions.onConvertToMesh}
-        onConvertToImage={stageMenuActions.onConvertToImage}
-        onConvertToSymbol={stageMenuActions.onConvertToSymbol}
-        onCopyDisplay={stageMenuActions.onCopyDisplay}
-        onPasteDisplay={stageMenuActions.onPasteDisplay}
-        onSwitchDisplay={stageMenuActions.onSwitchDisplay}
-        onDeleteDisplay={stageMenuActions.onDeleteDisplay}
-        onSelectAllSlots={stageMenuActions.onSelectAllSlots}
-        onInvertSlotSelection={stageMenuActions.onInvertSlotSelection}
+        guidesCount={guides.length} onClose={() => setStageMenu(null)}
+        onInsertBone={stageMenuActions.onInsertBone} onInsertSlot={stageMenuActions.onInsertSlot} onInsertBBox={stageMenuActions.onInsertBBox}
+        onDuplicateBone={stageMenuActions.onDuplicateBone} onCopyBone={stageMenuActions.onCopyBone} onPasteBone={stageMenuActions.onPasteBone}
+        onSelectivePaste={stageMenuActions.onSelectivePaste} onSelectivePasteRoot={stageMenuActions.onSelectivePasteRoot}
+        onSetParent={stageMenuActions.onSetParent} onCopyTransform={copyTransform} onPasteTransform={pasteTransform}
+        onRenameSelection={renameSelection} onDeleteBone={stageMenuActions.onDeleteBone}
+        onToggleLockBone={stageMenuActions.onToggleLockBone} onToggleHideBone={stageMenuActions.onToggleHideBone}
+        onApplyBonePattern={applyBonePattern} onShowAll={stageMenuActions.onShowAll}
+        onSelectRelative={selectRelative} onSelectChildSlots={stageMenuActions.onSelectChildSlots} onInvertBoneSelection={invertBoneSelection}
+        onDeleteSlot={stageMenuActions.onDeleteSlot} onReorderSlot={reorderFromMenu}
+        onCopySlotProperty={stageMenuActions.onCopySlotProperty} onPasteSlotProperty={stageMenuActions.onPasteSlotProperty}
+        onCopySlot={stageMenuActions.onCopySlot} onPasteSlot={stageMenuActions.onPasteSlot} onPasteObject={stageMenuActions.onPasteObject}
+        onSelectAllBlank={stageMenuActions.onSelectAllBlank} onImportImagesBlank={stageMenuActions.onImportImagesBlank} onClearGuidesBlank={stageMenuActions.onClearGuidesBlank}
+        onSwapImage={stageMenuActions.onSwapImage} onApplySlotPattern={applySlotPattern} onShowInLibrary={stageMenuActions.onShowInLibrary}
+        onConvertToMesh={stageMenuActions.onConvertToMesh} onConvertToImage={stageMenuActions.onConvertToImage} onConvertToSymbol={stageMenuActions.onConvertToSymbol}
+        onCopyDisplay={stageMenuActions.onCopyDisplay} onPasteDisplay={stageMenuActions.onPasteDisplay}
+        onSwitchDisplay={stageMenuActions.onSwitchDisplay} onDeleteDisplay={stageMenuActions.onDeleteDisplay}
+        onSelectAllSlots={stageMenuActions.onSelectAllSlots} onInvertSlotSelection={stageMenuActions.onInvertSlotSelection}
       />
       {!showWelcome && (
       <StatusBar>
@@ -1681,11 +1671,9 @@ export function App() {
         onRunPlugin={(plugin) => { void runPlugin(plugin); }} onClosePlugins={() => setShowPlugins(false)}
         helpTopic={helpTopic} onHelpTopic={setHelpTopic}
         availableUpdate={desktopWs.availableUpdate}
-        aiLockPrompt={aiLockPrompt} onCloseAiLockPrompt={() => setAiLockPrompt(null)}
-        onNewFromAiProject={newFromAiProject} onLoadSample={(entry) => { void loadSample(entry); }}
         showAiPanel={showAiPanel} onCloseAiPanel={() => setShowAiPanel(false)}
-        liveSampleName={liveParams.name || (showWelcome ? null : workspaceRef.current || null)}
-        readonlyMode={readonlyMode} onOpenAiProject={(name) => { void openAiProject(name); }}
+        openCollabKeys={aiCollab.openCollabKeys}
+        onOpenAiProject={openCollabProject}
         showExport={showExport} onExport={runExport} onCloseExport={() => setShowExport(false)}
         showSettings={showSettings} settings={settings}
         onChangeSettings={(patch) => setSettings((current) => ({ ...current, ...patch }))}

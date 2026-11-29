@@ -1,17 +1,53 @@
 /**
- * 「AI → MCP 服务 → 实时预览」：按工程分组列出 MCP 会话（SSE `/api/live` 推送，断线回退 5 s 轮询 `/api/agents`）。
- * 点条目 → 新窗口 `?sample=<工程>&live=1&readonly=1&agent=<会话>` 只读观看。几十个会话也只是一张平铺列表 + 过滤框。
+ * 「AI · MCP 服务中心 → AI 协作」：按工程/协作页签分组列出 MCP 会话（SSE `/api/live` 推送，断线回退轮询 `/api/agents`）。
+ * 点击条目或按钮直接在软件顶部的项目标签页中打开或切换，不再弹出独立浏览器窗口。
  */
 import { useEffect, useMemo, useState } from 'react';
+import { isCollabKey } from './app/appHelpers';
 
 export interface LiveSession {
-  id: string; displayName: string; clientName?: string; clientVersion?: string; task?: string; pid: number;
-  project?: string | null; lastTool?: string | null; lastArgs?: string | null; lastToolAt?: string | null;
+  id: string;
+  displayName: string;
+  clientName?: string;
+  clientVersion?: string;
+  task?: string;
+  pid: number;
+  project?: string | null;
+  lastTool?: string | null;
+  lastArgs?: string | null;
+  lastToolAt?: string | null;
   lastRender?: { animation?: string | null; frame?: number | null } | null;
-  startedAt: string; updatedAt: string; status: 'active' | 'idle' | 'stale';
+  startedAt: string;
+  updatedAt: string;
+  status: 'active' | 'idle' | 'stale';
 }
-export interface LiveProject { name: string; rev: number; lockedBy: { sessionId: string; displayName: string } | null; thumb: string; sessions: string[] }
-export interface AgentsSnapshot { now: string; projectsDir: string; counts: Record<string, number>; sessions: LiveSession[]; projects: LiveProject[] }
+
+export interface LiveProject {
+  name: string;
+  rev: number;
+  lockedBy: { sessionId: string; displayName: string; lastTool?: string | null; expiresAt?: string | null } | null;
+  thumb: string;
+  sessions: string[];
+}
+
+export interface LiveEditorTab {
+  id: string;
+  name: string;
+  kind: 'workspace' | 'external' | 'sample' | 'unsaved';
+  collabKey: string;
+  dirty: boolean;
+  active: boolean;
+}
+
+export interface AgentsSnapshot {
+  now: string;
+  projectsDir: string;
+  counts: Record<string, number>;
+  sessions: LiveSession[];
+  projects: LiveProject[];
+  locks?: Record<string, { sessionId: string; displayName?: string; lastTool?: string | null; expiresAt?: string }>;
+  editor?: { activeTabId: string | null; tabs: LiveEditorTab[] } | null;
+}
 
 export function relTime(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return '—';
@@ -24,43 +60,94 @@ export function relTime(iso: string | null | undefined, now = Date.now()): strin
 
 const STATUS_LABEL = { active: '活动', idle: '空闲', stale: '失联' } as const;
 
-/** 分组：每个工程一组（含无人编辑的工程），没有工程的会话归到「未打开工程」 */
-export function groupByProject(snap: AgentsSnapshot, filter: string): Array<{ project: LiveProject | null; name: string; sessions: LiveSession[] }> {
+export interface GroupedLiveItem {
+  project: LiveProject | null;
+  collabKey: string | null;
+  name: string;
+  isMirror?: boolean;
+  lockedBy?: string | null;
+  sessions: LiveSession[];
+}
+
+/** 分组：工作区工程 + 编辑器外部镜像协作页签 + 未打开工程的会话 */
+export function groupByProject(snap: AgentsSnapshot, filter: string): GroupedLiveItem[] {
   const f = filter.trim().toLowerCase();
   const match = (s: LiveSession) => !f || [s.displayName, s.clientName, s.project, s.lastTool, s.task].some((v) => v?.toLowerCase().includes(f));
-  const groups: Array<{ project: LiveProject | null; name: string; sessions: LiveSession[] }> = snap.projects.map((p) => ({ project: p, name: p.name, sessions: snap.sessions.filter((s) => s.project === p.name && match(s)) }));
-  const orphans = snap.sessions.filter((s) => (!s.project || !snap.projects.some((p) => p.name === s.project)) && match(s));
+  const groups: GroupedLiveItem[] = snap.projects.map((p) => ({
+    project: p,
+    collabKey: p.name,
+    name: p.name,
+    lockedBy: p.lockedBy?.displayName ?? null,
+    sessions: snap.sessions.filter((s) => s.project === p.name && match(s)),
+  }));
+
+  // 编辑器外部 .dbproj / 临时页签的协作镜像（@collab:*）
+  const mirrorKeys = new Set<string>();
+  for (const s of snap.sessions) if (s.project && isCollabKey(s.project)) mirrorKeys.add(s.project);
+  for (const k of Object.keys(snap.locks ?? {})) if (isCollabKey(k)) mirrorKeys.add(k);
+  for (const key of mirrorKeys) {
+    const tab = snap.editor?.tabs?.find((t) => t.collabKey === key);
+    const lock = snap.locks?.[key];
+    const displayTitle = tab ? `${tab.name}（外部页签）` : key;
+    const sess = snap.sessions.filter((s) => s.project === key && match(s));
+    if (!f || sess.length > 0 || displayTitle.toLowerCase().includes(f)) {
+      groups.push({
+        project: null,
+        collabKey: key,
+        name: displayTitle,
+        isMirror: true,
+        lockedBy: lock && lock.sessionId !== '__user__' ? (lock.displayName ?? lock.sessionId) : null,
+        sessions: sess,
+      });
+    }
+  }
+
+  const knownKeys = new Set(groups.map((g) => g.collabKey).filter(Boolean));
+  const orphans = snap.sessions.filter((s) => (!s.project || !knownKeys.has(s.project)) && match(s));
   const out = groups.filter((g) => !f || g.sessions.length > 0 || g.name.toLowerCase().includes(f));
-  out.sort((a, b) => (b.sessions.length - a.sessions.length) || a.name.localeCompare(b.name));
-  if (orphans.length) out.push({ project: null, name: '未打开工程', sessions: orphans });
+  out.sort((a, b) => (Number(Boolean(b.lockedBy)) - Number(Boolean(a.lockedBy))) || (b.sessions.length - a.sessions.length) || a.name.localeCompare(b.name));
+  if (orphans.length) out.push({ project: null, collabKey: null, name: '未打开工程', sessions: orphans });
   return out;
 }
 
-export function watchUrl(project: string, sessionId?: string | null): string {
-  return `/?aiproject=${encodeURIComponent(project)}&live=1&readonly=1${sessionId ? `&agent=${encodeURIComponent(sessionId)}` : ''}`;
-}
-
-export function LiveAgentsPanel({ onOpenProject }: { onOpenProject?: (name: string) => void } = {}) {
+export function LiveAgentsPanel({
+  onOpenProject,
+  openCollabKeys,
+}: {
+  onOpenProject?: (collabKey: string) => void;
+  openCollabKeys?: Set<string>;
+} = {}) {
   const [snap, setSnap] = useState<AgentsSnapshot | null>(null);
   const [filter, setFilter] = useState('');
   const [sse, setSse] = useState(false);
   const [, setTick] = useState(0);
+
   useEffect(() => {
     const es = new EventSource('/api/live');
     es.onopen = () => setSse(true);
     es.onerror = () => setSse(false);
-    es.addEventListener('agents', (ev) => setSnap(JSON.parse((ev as MessageEvent).data) as AgentsSnapshot));
+    es.addEventListener('agents', (ev) => {
+      try { setSnap(JSON.parse((ev as MessageEvent).data) as AgentsSnapshot); } catch { /* ignore */ }
+    });
     const poll = window.setInterval(() => {
-      setTick((t) => t + 1);   // 相对时间
-      if (es.readyState !== EventSource.OPEN) fetch('/api/agents', { cache: 'no-store' }).then((r) => r.json()).then(setSnap).catch(() => undefined);
+      setTick((t) => t + 1);
+      if (es.readyState !== EventSource.OPEN) {
+        fetch('/api/agents', { cache: 'no-store' }).then((r) => r.json()).then(setSnap).catch(() => undefined);
+      }
     }, 5000);
     return () => { es.close(); window.clearInterval(poll); };
   }, []);
+
   const groups = useMemo(() => (snap ? groupByProject(snap, filter) : []), [snap, filter]);
-  // 新标签页观看（保留 opener，「退出观看」可以直接关掉它回到这里；当前标签的工程不受影响）
-  const open = (project: string, id?: string) => window.open(watchUrl(project, id), '_blank');
+  const openInTab = (collabKey: string | null) => {
+    if (collabKey && onOpenProject) onOpenProject(collabKey);
+  };
+
   return (
     <div style={{ display: 'grid', gap: 8 }} data-live-panel="">
+      <div className="dialog-note">
+        AI 操作对应项目时会自动在软件顶部项目标签页中实时同步并锁定该页签；操作期间切换至其它空闲标签页可正常编辑，AI 释放锁或点击「接管编辑」后立刻恢复可编辑。
+      </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <input className="dialog-input" data-live-filter="" placeholder="过滤：agent / 客户端 / 工程 / 工具" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ flex: 1 }} />
         <span className="muted" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
@@ -68,37 +155,72 @@ export function LiveAgentsPanel({ onOpenProject }: { onOpenProject?: (name: stri
         </span>
       </div>
       <div className="live-list" data-live-list="">
-        {snap && groups.length === 0 && <span className="muted">还没有 MCP 会话。agent 调用 session_set / project_* 后会出现在这里（工作区 {snap.projectsDir}）。</span>}
-        {groups.map((g) => (
-          <div key={g.name} className="live-group" data-live-project={g.name}>
-            {g.project
-              ? <img className="live-thumb" src={g.project.thumb} alt={g.name} loading="lazy" onClick={() => open(g.name, g.sessions[0]?.id)} style={{ cursor: 'pointer' }} />
-              : <div className="live-thumb" />}
-            <div style={{ display: 'grid', gap: 2, alignContent: 'start', minWidth: 0 }}>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <span style={{ fontWeight: 600 }}>{g.name}</span>
-                {g.project?.lockedBy && <span className="muted" style={{ fontSize: 11 }}>🔒 {g.project.lockedBy.displayName}</span>}
-                <span className="spacer" style={{ flex: 1 }} />
-                {g.project && onOpenProject && <button className="chip" data-live-edit={g.name} title={g.project.lockedBy ? `正被 ${g.project.lockedBy.displayName} 编辑，会先提示` : '在当前标签页打开编辑'} onClick={() => onOpenProject(g.name)}>打开编辑</button>}
-                {g.project && <button className="chip" data-live-open={g.name} onClick={() => open(g.name, g.sessions[0]?.id)}>只读观看</button>}
-              </div>
-              {g.sessions.length === 0 && <span className="muted" style={{ fontSize: 11 }}>当前没有 agent 在编辑</span>}
-              {g.sessions.map((s) => (
-                <div key={s.id} className="live-agent" data-live-agent={s.id} title={`${s.lastTool ?? ''} ${s.lastArgs ?? ''}`} onClick={() => g.project && open(g.name, s.id)}>
-                  <span className={`live-dot ${s.status}`} title={STATUS_LABEL[s.status]} />
-                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    <b>{s.displayName}</b>
-                    <span className="muted"> · {s.clientName ?? '未知客户端'}{s.clientVersion ? ` ${s.clientVersion}` : ''}</span>
-                    {s.task && <span className="muted"> · {s.task}</span>}
-                    <br />
-                    <span className="muted" style={{ fontFamily: 'var(--mono)', fontSize: 11 }}>{s.lastTool ?? '—'} {s.lastArgs ?? ''}</span>
-                  </span>
-                  <span className="muted" style={{ fontSize: 11 }}>{relTime(s.lastToolAt ?? s.updatedAt)}</span>
+        {snap && groups.length === 0 && (
+          <span className="muted">还没有 MCP 会话。agent 调用 session_set / editor_tabs / project_* 后会出现在这里（工作区 {snap.projectsDir}）。</span>
+        )}
+        {groups.map((g) => {
+          const isOpened = Boolean(g.collabKey && openCollabKeys?.has(g.collabKey));
+          return (
+            <div key={g.collabKey ?? g.name} className="live-group" data-live-project={g.collabKey ?? g.name}>
+              {g.project ? (
+                <img
+                  className="live-thumb"
+                  src={g.project.thumb}
+                  alt={g.name}
+                  loading="lazy"
+                  onClick={() => openInTab(g.collabKey)}
+                  style={{ cursor: 'pointer' }}
+                />
+              ) : (
+                <div className="live-thumb" style={{ display: 'grid', placeItems: 'center', fontSize: 11, color: 'var(--text-mute)' }}>
+                  {g.isMirror ? '页签' : '会话'}
                 </div>
-              ))}
+              )}
+              <div style={{ display: 'grid', gap: 2, alignContent: 'start', minWidth: 0 }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 600 }}>{g.name}</span>
+                  {isOpened && <span className="mcp-badge">已在页签中</span>}
+                  {g.lockedBy && (
+                    <span className="muted" style={{ fontSize: 11, color: 'var(--ok)' }}>
+                      ● {g.lockedBy} 操作中（已锁编辑）
+                    </span>
+                  )}
+                  <span className="spacer" style={{ flex: 1 }} />
+                  {g.collabKey && onOpenProject && (
+                    <button
+                      className={`chip${g.lockedBy ? ' on' : ''}`}
+                      data-live-open={g.collabKey}
+                      title={isOpened ? '切换到此项目页签' : '在当前软件的项目标签页中打开'}
+                      onClick={() => openInTab(g.collabKey)}
+                    >
+                      {isOpened ? '切换页签' : '在页签中打开'}
+                    </button>
+                  )}
+                </div>
+                {g.sessions.length === 0 && <span className="muted" style={{ fontSize: 11 }}>当前没有 agent 在操作</span>}
+                {g.sessions.map((s) => (
+                  <div
+                    key={s.id}
+                    className="live-agent"
+                    data-live-agent={s.id}
+                    title={`${s.lastTool ?? ''} ${s.lastArgs ?? ''}`}
+                    onClick={() => openInTab(g.collabKey)}
+                  >
+                    <span className={`live-dot ${s.status}`} title={STATUS_LABEL[s.status]} />
+                    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <b>{s.displayName}</b>
+                      <span className="muted"> · {s.clientName ?? '未知客户端'}{s.clientVersion ? ` ${s.clientVersion}` : ''}</span>
+                      {s.task && <span className="muted"> · {s.task}</span>}
+                      <br />
+                      <span className="muted" style={{ fontFamily: 'var(--mono)', fontSize: 11 }}>{s.lastTool ?? '—'} {s.lastArgs ?? ''}</span>
+                    </span>
+                    <span className="muted" style={{ fontSize: 11 }}>{relTime(s.lastToolAt ?? s.updatedAt)}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

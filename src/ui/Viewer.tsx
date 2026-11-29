@@ -58,7 +58,7 @@ export interface ViewerProps {
   /** 欢迎页是当前页：舞台只渲染欢迎内容，文档页签仍可切回去 */
   welcome?: boolean;
   /** P-19 选项卡管理：同时打开的文档（官方 CloseTabButton 的 关闭 / 关闭其他 / 关闭全部） */
-  documents?: Array<{ id: string; name: string; dirty?: boolean }>;
+  documents?: Array<{ id: string; name: string; dirty?: boolean; aiLockedBy?: string | null; aiTool?: string | null }>;
   activeDocId?: string | null;
   onActivateDoc?: (id: string) => void;
   onCloseDoc?: (id: string) => void;
@@ -66,8 +66,10 @@ export interface ViewerProps {
   onCloseAllDocs?: () => void;
   /** 在资源管理器中打开该页签项目所在目录 */
   onRevealDoc?: (id: string) => void;
-  /** 只读观看模式：隐藏页签关闭按钮并禁止关闭页签 */
+  /** 当前激活页签是否被 AI 锁定（只读预览） */
   readonlyMode?: boolean;
+  /** 舞台顶部的 AI 协作状态条（仅当前激活页签被 AI 锁定时显示，不遮挡菜单栏和 Tab 栏） */
+  collabBanner?: ReactNode;
   /** 舞台过滤器条（官方 StageFilterBar 的 6 个开关） */
   stageFilter?: StageFilter;
   /** 序列帧工程不显示过滤器条和变换条 */
@@ -207,7 +209,7 @@ export function Viewer(props: ViewerProps) {
   const divider = <span className="vf-divider" />;
   const gridTool = tool === 'mesh' || tool === 'meshAdd' || tool === 'meshDelete' || tool === 'meshOutline';
   const showingWelcome = Boolean(props.welcome) || !player;
-  const docTabs: Array<{ id: string; name: string; pinned?: boolean; dirty?: boolean }> = [
+  const docTabs: Array<{ id: string; name: string; pinned?: boolean; dirty?: boolean; aiLockedBy?: string | null; aiTool?: string | null }> = [
     { id: '__welcome', name: '欢迎', pinned: true },
     ...(documents ?? []),
   ];
@@ -218,12 +220,15 @@ export function Viewer(props: ViewerProps) {
         {docTabs.map((doc) => (
           <div
             key={doc.id}
-            className={`doc-tab${doc.pinned ? ' pinned' : ''}${doc.id === activeTabId ? ' active' : ''}${doc.dirty ? ' dirty' : ''}`}
+            className={`doc-tab${doc.pinned ? ' pinned' : ''}${doc.id === activeTabId ? ' active' : ''}${doc.dirty ? ' dirty' : ''}${doc.aiLockedBy ? ' ai-locked' : ''}`}
             data-doc-tab={doc.id}
             data-doc-dirty={doc.dirty ? '1' : undefined}
+            data-doc-ai-locked={doc.aiLockedBy || undefined}
             title={doc.pinned
               ? '欢迎（固定，不可关闭）'
-              : `${doc.name}${doc.dirty ? '（未保存）' : ''}（右键：关闭 / 关闭其他 / 关闭全部 / 打开所在文件夹）`}
+              : doc.aiLockedBy
+                ? `${doc.name} · ${doc.aiLockedBy} 正在操作${doc.aiTool ? `（${doc.aiTool}）` : ''}，此页签已锁定编辑（切换其它页签可正常编辑）`
+                : `${doc.name}${doc.dirty ? '（未保存）' : ''}（右键：关闭 / 关闭其他 / 关闭全部 / 打开所在文件夹）`}
             onClick={() => onActivateDoc?.(doc.id)}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -234,18 +239,25 @@ export function Viewer(props: ViewerProps) {
               }
             }}
             onAuxClick={(event) => {
-              if (event.button === 1 && !doc.pinned && !props.readonlyMode) {
+              if (event.button === 1 && !doc.pinned) {
                 event.preventDefault();
                 onCloseDoc?.(doc.id);
               }
             }}
           >
-            <Icon name={doc.pinned ? 'logo' : 'image'} size={12} />
+            {doc.aiLockedBy ? (
+              <span className="doc-tab-ai-dot" title={`${doc.aiLockedBy} 操作中`} aria-hidden="true" />
+            ) : (
+              <Icon name={doc.pinned ? 'logo' : 'image'} size={12} />
+            )}
             <span className="doc-tab-name">{doc.name}</span>
-            {doc.dirty && (
+            {doc.aiLockedBy && (
+              <span className="doc-tab-ai-badge" data-doc-ai-badge="" title={`${doc.aiLockedBy} 操作中 · 已锁定编辑`}>AI</span>
+            )}
+            {doc.dirty && !doc.aiLockedBy && (
               <span className="doc-tab-dirty" data-doc-dirty-mark="" title="有未保存的更改">*</span>
             )}
-            {!doc.pinned && !props.readonlyMode && (
+            {!doc.pinned && (
               <button
                 type="button"
                 className="x"
@@ -258,9 +270,7 @@ export function Viewer(props: ViewerProps) {
             )}
           </div>
         ))}
-        {!props.readonlyMode && (
-          <button type="button" className="add" title="新建项目" onClick={onNewProject}><Icon name="plus" size={12} /></button>
-        )}
+        <button type="button" className="add" title="新建项目" onClick={onNewProject}><Icon name="plus" size={12} /></button>
         {tabMenu && createPortal(
           <>
             <div
@@ -274,18 +284,14 @@ export function Viewer(props: ViewerProps) {
               data-tab-menu={tabMenu.id}
               style={{ left: tabMenu.x, top: tabMenu.y }}
             >
-              {!props.readonlyMode && (
-                <>
-                  <button data-tab-action="close" onClick={() => { const id = tabMenu.id; setTabMenu(null); onCloseDoc?.(id); }}>关闭</button>
-                  <button
-                    data-tab-action="closeOther"
-                    disabled={(documents?.length ?? 0) <= 1}
-                    onClick={() => { const id = tabMenu.id; setTabMenu(null); onCloseOtherDocs?.(id); }}
-                  >关闭其他</button>
-                  <button data-tab-action="closeAll" onClick={() => { setTabMenu(null); onCloseAllDocs?.(); }}>关闭全部</button>
-                  <hr />
-                </>
-              )}
+              <button data-tab-action="close" onClick={() => { const id = tabMenu.id; setTabMenu(null); onCloseDoc?.(id); }}>关闭</button>
+              <button
+                data-tab-action="closeOther"
+                disabled={(documents?.length ?? 0) <= 1}
+                onClick={() => { const id = tabMenu.id; setTabMenu(null); onCloseOtherDocs?.(id); }}
+              >关闭其他</button>
+              <button data-tab-action="closeAll" onClick={() => { setTabMenu(null); onCloseAllDocs?.(); }}>关闭全部</button>
+              <hr />
               <button data-tab-action="reveal" onClick={() => { const id = tabMenu.id; setTabMenu(null); onRevealDoc?.(id); }}>打开项目所在资源管理器</button>
             </div>
           </>,
@@ -294,6 +300,7 @@ export function Viewer(props: ViewerProps) {
       </div>
       {error && <div className="load-error" role="alert">{error}</div>}
       <div className="viewer">
+        {!showingWelcome && props.collabBanner}
         {!showingWelcome && !sheetMode && stageFilter && onStageFilterToggle && (
           <StageFilterBar filter={stageFilter} onToggle={onStageFilterToggle} />
         )}

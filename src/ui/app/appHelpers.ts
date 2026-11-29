@@ -30,8 +30,15 @@ export function decodeSurfaceBones(json: unknown): Array<{ name: string; vertice
   return out;
 }
 
-/** 只读观看：禁用会改动数据的菜单项；保留偏好设置、动画只读播放导航、视图、窗口、AI 与帮助（禁用插件管理） */
-const READONLY_FILE_ALLOW = new Set(['偏好设置…']);
+/** 当前页签被 AI 锁定时：禁用会改动当前文档的菜单项；保留新建/打开/切页签/关闭、偏好设置、播放、视图、窗口、AI 与帮助 */
+const READONLY_FILE_ALLOW = new Set([
+  '新建项目…',
+  '打开项目…',
+  '打开项目文件夹…',
+  '最近打开',
+  '关闭项目',
+  '偏好设置…',
+]);
 const READONLY_HELP_BLOCK = new Set(['插件管理…', '插件管理...']);
 export function readonlyMenus(menus: MenuDef[]): MenuDef[] {
   return menus.map((m) => {
@@ -74,11 +81,30 @@ export interface SampleDef {
 }
 
 export const AI_ROOT = '/aiprojects';
+export const COLLAB_PREFIX = '@collab:';
 export const rootOf = (sample: { root?: string }) => sample.root ?? '/dbsamples';
+
+export function isCollabKey(key: string): boolean {
+  return key.startsWith(COLLAB_PREFIX);
+}
+
+export function collabMirrorId(key: string): string | null {
+  if (!isCollabKey(key)) return null;
+  const id = key.slice(COLLAB_PREFIX.length).trim();
+  return id && /^[\w.-]+$/.test(id) && !id.startsWith('.') ? id : null;
+}
+
+/** 为每个打开的文档生成稳定的协作键：工作区项目用工程名，非工作区项目用 `@collab:<slug>_<docId>` */
+export function makeCollabKey(docId: string, name: string, workspaceName?: string): string {
+  if (workspaceName && workspaceName.trim()) return workspaceName.trim();
+  const slug = name.replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || 'tab';
+  const suffix = docId.replace(/[^\w-]+/g, '_');
+  return `${COLLAB_PREFIX}${slug}_${suffix}`;
+}
 
 export interface AiProjectState {
   thumb: string;
-  lockedBy: { sessionId: string; displayName: string } | null;
+  lockedBy: { sessionId: string; displayName: string; lastTool?: string | null; expiresAt?: string | null } | null;
 }
 
 export interface PendingLoad {
@@ -124,6 +150,8 @@ export const HOTKEY_TOOL_KEYS: Record<string, [string, ToolId]> = {
 export interface OpenDocument {
   id: string;
   name: string;
+  /** AI 协作唯一键：工作区项目为其工程名，外部/临时项目为 `@collab:<mirrorId>` */
+  collabKey: string;
   player: Player;
   atlasUrl: string | null;
   texture: DbTextureAtlasData | null;

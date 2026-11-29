@@ -174,6 +174,7 @@ export function useBoneAndIkActions({
   }, [history, playerRef, refresh, setHistoryState, setModelVersion]);
 
   const undo = useCallback(() => {
+    if (!assertWritable('undo')) return;
     const current = playerRef.current;
     const now = snapshotArmature(current);
     let { index, stack } = history.current;
@@ -188,6 +189,7 @@ export function useBoneAndIkActions({
   }, [applySnapshot, history, playerRef]);
 
   const redo = useCallback(() => {
+    if (!assertWritable('redo')) return;
     const { index, stack } = history.current;
     if (index >= stack.length - 1) return;
     applySnapshot(index + 1);

@@ -49,11 +49,13 @@ export function allowKey(e: { key: string; ctrlKey?: boolean; metaKey?: boolean;
 
 const EDIT_EVENTS = ['beforeinput', 'input', 'change', 'paste', 'cut', 'drop', 'dblclick', 'contextmenu'] as const;
 
-/** 在 root 上装捕获阶段拦截：`[data-ro-block]` 区域内的编辑事件全部吞掉，控件置 disabled。返回卸载函数。 */
+/** 在 root 上装捕获阶段拦截：`[data-ro-block]` 区域内的编辑事件全部吞掉，控件置 disabled。返回卸载函数（完整恢复被禁用的控件）。 */
 export function installDomGuard(root: HTMLElement, notify: (action: string) => void): () => void {
   const inBlock = (t: EventTarget | null) => (t instanceof Element ? t.closest('[data-ro-block]') : null);
+  const inDocTabs = (t: EventTarget | null) => (t instanceof Element ? t.closest('.doc-tabs, [data-ai-collab-bar]') : null);
   const stop = (event: Event) => {
     if (!readonly) return;
+    if (inDocTabs(event.target)) return;
     const blockAll = event.type === 'contextmenu' || event.type === 'drop';
     if (!blockAll && !inBlock(event.target)) return;
     event.preventDefault();
@@ -74,6 +76,12 @@ export function installDomGuard(root: HTMLElement, notify: (action: string) => v
       if (!(el as HTMLInputElement).disabled) { (el as HTMLInputElement).disabled = true; el.setAttribute('data-ro-disabled', ''); }
     });
   };
+  const restoreAll = () => {
+    root.querySelectorAll('[data-ro-disabled]').forEach((el) => {
+      (el as HTMLInputElement).disabled = false;
+      el.removeAttribute('data-ro-disabled');
+    });
+  };
   disableAll();
   const mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(disableAll) : null;
   mo?.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
@@ -82,5 +90,6 @@ export function installDomGuard(root: HTMLElement, notify: (action: string) => v
     root.removeEventListener('pointerdown', pointer, true);
     root.removeEventListener('click', pointer, true);
     mo?.disconnect();
+    restoreAll();
   };
 }

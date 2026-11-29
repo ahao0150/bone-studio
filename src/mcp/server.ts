@@ -21,8 +21,8 @@ aiApply, aiPlan,
   slotsList, summaryOf, type EditorState,
 } from './tools';
 import * as studio from './studio';
-import { Session } from './session';
-import { projectsDir, safeName, setWriteGuard } from './workspace';
+import { isCollabKey, lockHolder, LockedError, readEditorState, Session } from './session';
+import { projectsDir, requestEditorSync, safeTargetKey, setWriteGuard } from './workspace';
 import type { StudioState } from './studio';
 import { readFileSync as readFile, existsSync as exists } from 'node:fs';
 import { dirname as dirOf, join as joinPath } from 'node:path';
@@ -47,7 +47,7 @@ process.stdin.on('end', () => { shutdown(); process.exit(0); });
 /** 会改工程的工具：当前工程是工作区工程时，先抢写锁（被别的活会话锁住 → 报错，不改内存） */
 const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
 const RENDER_TOOLS = new Set(['render_frame', 'render_animation', 'editor_url', 'editor_screenshot']);
-const workspaceProject = (): string | null => (state.name && state.autoSync ? safeName(state.name) : null);
+const workspaceProject = (): string | null => (state.name && state.autoSync ? safeTargetKey(state.name) : null);
 
 interface ToolDef {
   name: string;
@@ -123,7 +123,11 @@ const TOOLS: ToolDef[] = [
         additionalProperties: false,
       },
     }, ['bone', 'frame']),
-    run: (args) => boneKeyframeSet(state, args as never),
+    run: (args) => {
+      const out = boneKeyframeSet(state, args as never);
+      studio.syncIfAuto(state);
+      return out;
+    },
   },
 {
     name: 'ai_plan',
@@ -141,7 +145,11 @@ const TOOLS: ToolDef[] = [
       prompt: str('自然语言指令'),
       capability: str('可选：只跑某个 capability'),
     }, ['prompt']),
-    run: (args) => aiApply(state, args as never),
+    run: (args) => {
+      const out = aiApply(state, args as never);
+      studio.syncIfAuto(state);
+      return out;
+    },
   },
   {
     name: 'skeleton_export',
@@ -214,13 +222,21 @@ const TOOLS: ToolDef[] = [
         length: num('骨骼长度（参与双骨 IK 与骨骼 overlay 绘制）'),
       },
     },
-    run: (args) => boneCreate(state, args as never),
+    run: (args) => {
+      const out = boneCreate(state, args as never);
+      studio.syncIfAuto(state);
+      return out;
+    },
   },
   {
     name: 'bone_delete',
     description: '删除骨骼：它的子骨骼与挂在它下面的槽位会上提一级，并做世界坐标补偿（位置不跳）。可撤销。',
     inputSchema: { type: 'object', properties: { bone: str('骨骼名'), name: str('骨骼名（同 bone）') } },
-    run: (args) => boneDelete(state, args as never),
+    run: (args) => {
+      const out = boneDelete(state, args as never);
+      studio.syncIfAuto(state);
+      return out;
+    },
   },
   {
     name: 'bone_update',
@@ -250,7 +266,11 @@ const TOOLS: ToolDef[] = [
         keepChildren: { type: 'boolean', description: 'true=子骨骼和挂在本骨骼上的槽位保持世界位置不变（只移动这根骨骼本身）；默认 false 子级跟着动' },
       },
     },
-    run: (args) => boneUpdate(state, args as never),
+    run: (args) => {
+      const out = boneUpdate(state, args as never);
+      studio.syncIfAuto(state);
+      return out;
+    },
   },
 ];
 
@@ -284,7 +304,26 @@ async function handle(message: Record<string, unknown>): Promise<void> {
     try {
       const current = workspaceProject();
       // project_new / project_import / project_save{name} 写的是新目标，由 saveToWorkspace 的写守卫检查
-      if (WRITE_TOOLS.has(name) && current && !['project_new', 'project_import'].includes(name) && !(name === 'project_save' && args.name)) session.acquire(current);
+      if (WRITE_TOOLS.has(name) && current && !['project_new', 'project_import'].includes(name) && !(name === 'project_save' && args.name)) {
+        const otherHolder = lockHolder(projectsDir(), current, session.id);
+        if (otherHolder) throw new LockedError(current, otherHolder);
+        // 新一轮操作开始前：若编辑器打开着该项目且有未保存编辑（或外部镜像），先让编辑器把最新内存刷盘并重载，防止覆盖用户改动
+        if (!session.holds(current)) {
+          const editor = readEditorState(projectsDir());
+          const tab = editor?.tabs.find((t) => t.collabKey === current);
+          if (tab && (tab.dirty || isCollabKey(current))) {
+            const synced = await requestEditorSync({
+              collabKey: current,
+              tabId: tab.id,
+              reason: isCollabKey(current) ? 'mirror' : 'flush',
+              sessionId: session.id,
+              agentName: session.rec.displayName,
+            });
+            if (synced.ok) studio.reloadFromWorkspace(state, current);
+          }
+        }
+        session.acquire(current);
+      }
       const payload = await tool.run(args);
       if (RENDER_TOOLS.has(name)) {
         const anim = typeof args.animation === 'string' ? args.animation : state.player?.animation?.name ?? null;
@@ -295,7 +334,7 @@ async function handle(message: Record<string, unknown>): Promise<void> {
       const message2 = error instanceof Error ? error.message : String(error);
       reply(id, { content: [{ type: 'text', text: message2 }], isError: true });
     } finally {
-      session.setProject(state.name ? safeName(state.name) : null);
+      session.setProject(state.name ? safeTargetKey(state.name) : null);
       session.flush();
     }
     return;
@@ -311,9 +350,10 @@ const loose = (properties: Record<string, unknown>, required: string[]) => ({ ty
 const STUDIO_TOOLS: ToolDef[] = [
   { name: 'project_new', description: '新建空工程（root 骨骼 + idle 动画），放进工作区并开启自动同步。', inputSchema: obj({ name: str('工程名'), frameRate: num('帧率，默认 24') }, ['name']), run: (a) => studio.projectNew(state, a as never) },
   { name: 'project_import', description: '导入 asset-canvas 流水线产物：角色目录 chars/<id>（自动挑 out/*_dragonbones → out/*_spine → layers.json）、DragonBones 目录、Spine 4.x 目录（skeleton.json+images/）或 layers.json；写入工作区，编辑器可直接打开。', inputSchema: obj({ path: str('路径'), name: str('工程名（默认目录名）'), prefer: { type: 'string', enum: ['dragonbones', 'spine', 'layers'], description: '角色目录下优先用哪种来源' }, sync: bool('写入工作区并自动同步（默认 true）') }, ['path']), run: (a) => studio.projectImport(state, a as never) },
-  { name: 'project_open', description: '打开工作区工程（name）或任意 *_ske.json(+ *_tex.json)。', inputSchema: obj({ name: str('工作区工程名'), file: str('*_ske.json'), texture: str('*_tex.json'), image: str('图集 png（默认按 imagePath 找）') }, []), run: (a) => studio.projectOpen(state, a as never) },
-  { name: 'project_save', description: '保存到工作区 projects/<name>/ 并开启自动同步（编辑器 ?live=1 页面会自动重载）。', inputSchema: obj({ name: str('另存为的名字') }, []), run: (a) => studio.projectSave(state, a as never) },
-  { name: 'project_list', description: '列出工作区里的工程。', inputSchema: obj({}, []), run: () => studio.projectList() },
+  { name: 'project_open', description: '打开项目：支持编辑器当前活动页签（activeTab:true / tabId）、工作区工程（name）或磁盘 *_ske.json（file）。若目标已在软件中打开且有未保存改动，会自动先同步编辑器内存再打开，避免覆盖。', inputSchema: obj({ name: str('工作区工程名'), activeTab: bool('true=直接打开 BoneStudio 当前激活的项目页签（支持外部 .dbproj 协作镜像）'), tabId: str('打开 editor_tabs 返回的指定页签 ID'), collabKey: str('协作键（工作区名或 @collab:<id>）'), file: str('*_ske.json'), texture: str('*_tex.json'), image: str('图集 png（默认按 imagePath 找）') }, []), run: (a) => studio.projectOpen(state, a as never, { sessionId: session.id, agentName: session.rec.displayName }) },
+  { name: 'project_save', description: '保存到工作区 projects/<name>/ 并开启自动同步（编辑器对应项目页签会实时原地更新）。', inputSchema: obj({ name: str('另存为的名字') }, []), run: (a) => studio.projectSave(state, a as never) },
+  { name: 'project_list', description: '列出工作区里的工程，并附带 BoneStudio 当前打开的项目页签列表。', inputSchema: obj({}, []), run: () => studio.projectList() },
+  { name: 'editor_tabs', description: '查询 BoneStudio 软件当前打开的所有项目页签（含 activeTabId、来源类型、dirty 状态与锁定情况）。要操作用户正在看的工程时先调它。', inputSchema: obj({}, []), run: () => studio.editorTabs() },
   { name: 'image_add', description: '把一张 PNG 加入图集（自动重排），挂到插槽上（插槽不存在就在 bone 下新建）。x/y 是相对骨骼的位置（y 向下），scale/scaleX/scaleY 写入显示变换。', inputSchema: obj({ file: str('PNG 路径'), slot: str('插槽名（默认=文件名）'), bone: str('父骨骼（默认根骨骼）'), x: num('x'), y: num('y'), rotation: num('角度（顺时针）'), region: str('区域名（默认=文件名）'), scale: num('等比缩放（写入显示变换 scX/scY，默认 1）'), scaleX: num('x 缩放（覆盖 scale）'), scaleY: num('y 缩放（覆盖 scale）') }, ['file']), run: (a) => studio.imageAdd(state, a as never) },
   { name: 'layers_add', description: '批量导入分层 PNG（layers.json 风格），原点=画布底边中点。', inputSchema: obj({ layers: arr('[{file,name,bone,left,top}]', { type: 'object' }), canvasWidth: num('画布宽'), canvasHeight: num('画布高') }, ['layers', 'canvasWidth', 'canvasHeight']), run: (a) => studio.layersAdd(state, a as never) },
   { name: 'slot_create', description: '在骨骼下新建空插槽。', inputSchema: obj({ name: str('插槽名'), bone: str('父骨骼') }, ['name', 'bone']), run: (a) => studio.slotCreate(state, a as never) },
@@ -350,19 +390,31 @@ const STUDIO_TOOLS: ToolDef[] = [
   { name: 'render_animation', description: '渲染整段动画：sheet（联系表 PNG，默认）/ frames（PNG 序列目录）/ gif / mp4（需要 ffmpeg）。', inputSchema: obj({ out: str('输出路径'), animation: str('动画'), format: { type: 'string', enum: ['sheet', 'frames', 'gif', 'mp4'], description: '格式' }, width: num('单帧宽'), height: num('单帧高'), step: num('帧步长'), columns: num('联系表列数'), background: { type: 'string', enum: ['light', 'dark', 'white', 'transparent'], description: '背景' }, fit: { type: 'string', enum: ['geometry', 'content'], description: '取景：geometry=四边形几何（默认，旧行为）；content=按不透明像素（图集重排/焊接后的透明边不改变取景，可复现）' }, bounds: { type: 'array', items: { type: 'number' }, description: '显式取景 [minX,minY,maxX,maxY]（世界坐标；返回值里有上次用的 bounds，传回即可同取景）' }, bones: { type: 'string', enum: ['off', 'on', 'only'], description: '骨骼叠加层：off=只画部件（默认）/ on=部件+骨骼 / only=只画骨骼（同取景，可配 transparent）' }, trim: num('按内容裁剪（§10.3-12）：>=0 时把输出裁到 alpha>0 包围盒外扩 trim 像素；返回 crop=[x,y,w,h]') }, ['out']), run: (a) => studio.renderAnimation(state, a as never) },
   { name: 'spine_export', description: '导出 Spine JSON + .atlas + png。version 4.2（默认）/ 4.1 / 3.6(legacy)。默认用官方 spine-core 4.2 运行时加载并逐帧对拍。', inputSchema: obj({ outDir: str('输出目录'), version: { type: 'string', enum: ['4.2', '4.1', '3.6'], description: '目标版本' }, validate: bool('用 spine-core 校验（默认 true）'), name: str('文件名'), curves: { type: 'string', enum: ['auto', 'bezier', 'bake'], description: "补间曲线：auto(默认)=能精确表达就写 bezier，否则逐帧烘焙（多段曲线/余弦缓动/陡峭曲线），与编辑器预览一致；bezier=旧行为；bake=全部烘焙" } }, ['outDir']), run: (a) => studio.spineExport(state, a as never) },
   { name: 'dragonbones_export', description: '导出 DragonBones 5.5 包（*_ske.json + *_tex.json + *_tex.png）。', inputSchema: obj({ outDir: str('输出目录'), name: str('文件名') }, ['outDir']), run: (a) => studio.dragonbonesExport(state, a as never) },
-  { name: 'editor_url', description: '返回在编辑器里打开当前 AI 工程的 URL（?aiproject=&live=1&anim=&frame=&play=1）；live 页面随 MCP 写入原地更新（SSE）。', inputSchema: obj({ animation: str('动画'), frame: num('帧'), play: bool('自动播放') }, []), run: (a) => studio.editorUrl(state, a as never) },
+  { name: 'editor_url', description: '通知正在运行的 BoneStudio 在项目标签页中打开/聚焦当前协作工程（可指定动画/帧/播放），不再要求外部浏览器单独开预览页。', inputSchema: obj({ animation: str('动画'), frame: num('帧'), play: bool('自动播放') }, []), run: (a) => studio.editorUrl(state, a as never) },
   { name: 'editor_screenshot', description: '用无头 Chrome 打开编辑器（dev server）里的当前工程并截图，验证编辑器预览。', inputSchema: obj({ out: str('PNG 路径'), animation: str('动画'), frame: num('帧'), width: num('视口宽'), height: num('视口高'), waitMs: num('等待渲染毫秒') }, ['out']), run: (a) => studio.editorScreenshot(state, a as never) },
 ];
-STUDIO_TOOLS.push({
-  name: 'session_set',
-  description: '先调用它：设置本会话在编辑器「AI → 实时预览」里显示的 agent 名字和当前任务（优先级高于 clientInfo.name / BONESTUDIO_AGENT_NAME）。返回会话 id 与持有的写锁。',
-  inputSchema: obj({ name: str('agent 显示名，如 "Cursor·吕布攻击"'), task: str('一句话任务描述') }, []),
-  run: (a) => {
-    const { name, task } = a as { name?: string; task?: string };
-    session.setAgent(name, task);
-    return { sessionId: session.id, displayName: session.rec.displayName, nameSource: session.rec.nameSource, task: session.rec.task ?? null, file: session.file, project: session.rec.project ?? null };
+STUDIO_TOOLS.push(
+  {
+    name: 'session_set',
+    description: '先调用它：设置本会话在编辑器项目页签与「AI 协作」里显示的 agent 名字和当前任务（优先级高于 clientInfo.name / BONESTUDIO_AGENT_NAME）。返回会话 id 与持有的写锁。',
+    inputSchema: obj({ name: str('agent 显示名，如 "Cursor·吕布攻击"'), task: str('一句话任务描述') }, []),
+    run: (a) => {
+      const { name, task } = a as { name?: string; task?: string };
+      session.setAgent(name, task);
+      return { sessionId: session.id, displayName: session.rec.displayName, nameSource: session.rec.nameSource, task: session.rec.task ?? null, file: session.file, project: session.rec.project ?? null, heldLocks: session.heldProjects() };
+    },
   },
-});
+  {
+    name: 'session_release',
+    description: '完成本轮修改后调用：立即释放项目编辑锁，让 BoneStudio 对应项目页签立刻恢复可编辑（若忘记调用也会在 15 秒无写入后自动释放）。',
+    inputSchema: obj({ project: str('可选：仅释放指定工程/collabKey，省略则释放本会话持有的全部锁') }, []),
+    run: (a) => {
+      const { project } = a as { project?: string };
+      const released = session.release(project ? safeTargetKey(project) : undefined);
+      return { sessionId: session.id, released, remainingLocks: session.heldProjects() };
+    },
+  },
+);
 TOOLS.push(...STUDIO_TOOLS);
 
 const lines = createInterface({ input: process.stdin, terminal: false });

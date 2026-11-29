@@ -214,6 +214,33 @@
   border-color: var(--line); margin-bottom: -1px; padding-bottom: 1px;
   box-shadow: inset 0 2px 0 var(--accent);
 }
+.doc-tabs .doc-tab.ai-locked {
+  color: var(--text-bright);
+  border-color: rgba(66, 201, 131, 0.35);
+  background: rgba(66, 201, 131, 0.08);
+}
+.doc-tabs .doc-tab.ai-locked.active {
+  background: var(--bg-doc);
+  box-shadow: inset 0 2px 0 var(--ok);
+}
+.doc-tabs .doc-tab-ai-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--ok);
+  box-shadow: 0 0 0 0 rgba(66, 201, 131, 0.55);
+  animation: bs-ai-pulse 1.6s ease-out infinite;
+}
+.doc-tabs .doc-tab-ai-badge {
+  font-size: 9.5px; font-weight: 700; line-height: 1;
+  padding: 2px 4px; border-radius: 3px;
+  color: var(--ok);
+  background: rgba(66, 201, 131, 0.16);
+  border: 1px solid rgba(66, 201, 131, 0.35);
+}
+@keyframes bs-ai-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(66, 201, 131, 0.6); }
+  70% { box-shadow: 0 0 0 5px rgba(66, 201, 131, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(66, 201, 131, 0); }
+}
 .doc-tabs .doc-tab-dirty {
   color: var(--warn);
   font-weight: 700;
