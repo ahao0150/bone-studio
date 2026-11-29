@@ -3,7 +3,7 @@
 Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能导入 Spine 4.1 / 4.2。舞台、时间轴和曲线都在一个窗口里；需要时可以把当前工程交给 AI，通过内置 MCP 接着改。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.0-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/release-v1.0.1-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.1)
 
 > 本项目是独立实现，与 DragonBones、Egret 及其维护方没有关联，也没有得到背书。
 > 仓库里没有官方源码、官方运行时、官方示例或反编译产物。
@@ -11,15 +11,15 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 ## 下载
 
-**BoneStudio 1.0.0 · Windows 64 位**
+**BoneStudio 1.0.1 · Windows 64 位**
 
-[下载 BoneStudio-Setup-1.0.0-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.0/BoneStudio-Setup-1.0.0-x64.exe)
+[下载 BoneStudio-Setup-1.0.1-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.1/BoneStudio-Setup-1.0.1-x64.exe)
 
 | | |
 |---|---|
 | 系统 | Windows 10 / 11，64 位 |
-| 安装包 | `BoneStudio-Setup-1.0.0-x64.exe`（116 MB） |
-| SHA256 | `1c827a69af56334fab43429b6b8628466cdf53003178efc73d704648880bdd19` |
+| 安装包 | `BoneStudio-Setup-1.0.1-x64.exe`（116 MB） |
+| SHA256 | `79d7cdaaf32f62ec8b892ae58dc465ae9a2dfcd65bc9912ae9c025d067b8316c` |
 
 安装时可以改目录。装完后桌面和开始菜单都会有 BoneStudio。打开软件后，用菜单 **帮助 → 关于** 核对版本，也可以在那里检查 GitHub 上有没有更新。
 
