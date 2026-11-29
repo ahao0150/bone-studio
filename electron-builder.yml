@@ -1,0 +1,35 @@
+appId: com.bonestudio.app
+productName: BoneStudio
+copyright: Copyright © 2026 ahao0150
+directories:
+  output: release
+electronDist: node_modules/electron/dist
+asar: true
+npmRebuild: false
+buildDependenciesFromSource: false
+files:
+  - "dist/**/*"
+  - "tools/desktop/main.cjs"
+  - "package.json"
+  - "!node_modules/**/*"
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  signAndEditExecutable: false
+  artifactName: "BoneStudio-Setup-${version}-${arch}.${ext}"
+nsis:
+  script: tools/desktop/installer.nsi
+  installerLanguages:
+    - zh_CN
+    - en_US
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: BoneStudio
+  uninstallDisplayName: "BoneStudio ${version}"
+  unicode: true
+  language: "2052"

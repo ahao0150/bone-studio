@@ -1,6 +1,6 @@
 {
   "name": "bone-studio",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "BoneStudio - DragonBones-compatible skeletal animation editor (clean-room reimplementation)",
   "license": "MIT",
   "author": "ahao0150",
@@ -18,6 +18,7 @@
     "react"
   ],
   "type": "module",
+  "main": "tools/desktop/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -33,6 +34,8 @@
     "verify:budget": "node tools/verify-bundle-budget.mjs",
     "desktop": "electron tools/desktop/main.cjs",
     "package:desktop": "node tools/package-desktop.mjs",
+    "package:nsis": "electron-builder --win nsis --x64",
+    "dist:win": "npm run build && npm run package:nsis",
     "report:acceptance": "node tools/report-acceptance.mjs",
     "verify": "node tools/verify-all.mjs",
     "mcp:demo": "node tools/mcp-demo-lubu.mjs",
@@ -51,6 +54,7 @@
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^44.7.0",
+    "electron-builder": "^26.18.0",
     "puppeteer-core": "^25.13.0",
     "spine-core-41": "npm:@esotericsoftware/spine-core@~4.1.0",
     "typescript": "^5.7.2",
