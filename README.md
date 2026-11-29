@@ -1,124 +1,151 @@
 # BoneStudio
 
-在浏览器里编辑 2D 骨骼动画。读写 DragonBones 5.x 工程与 `.dbbin` 二进制，导入 Spine 4.1 / 4.2。
+Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能导入 Spine 4.1 / 4.2。舞台、时间轴和曲线都在一个窗口里；需要时可以把当前工程交给 AI，通过内置 MCP 接着改。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/release-v1.0.0-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.0)
 
-> 本项目是独立实现，与 DragonBones、Egret 及其维护方无任何关联或背书关系。
-> 仓库内**不含**任何官方源码、官方运行时、官方示例工程或反编译产物；
-> 格式支持依据公开的 MIT 开源实现与公开发布的格式文档，见 [`docs/OSS-REFERENCES.md`](docs/OSS-REFERENCES.md)。
+> 本项目是独立实现，与 DragonBones、Egret 及其维护方没有关联，也没有得到背书。
+> 仓库里没有官方源码、官方运行时、官方示例或反编译产物。
+> 格式依据公开发布的文档和 MIT 开源实现，清单见 [`docs/OSS-REFERENCES.md`](docs/OSS-REFERENCES.md)。
 
-## 界面
+## 下载
 
-![BoneStudio 编辑器 —— 动画制作模式：时间轴 / 曲线编辑器 / 场景树 / 关键帧](docs/screenshot-editor.png)
+**BoneStudio 1.0.0 · Windows 64 位**
 
-### MCP 骨骼动画制作实录预览
+[下载 BoneStudio-Setup-1.0.0-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.0/BoneStudio-Setup-1.0.0-x64.exe)
 
-#### 1. 2D 非人形半透明软体史莱姆 5 套动作与融化特效（`slime-2d`）
+| | |
+|---|---|
+| 系统 | Windows 10 / 11，64 位 |
+| 安装包 | `BoneStudio-Setup-1.0.0-x64.exe`（116 MB） |
+| SHA256 | `1c827a69af56334fab43429b6b8628466cdf53003178efc73d704648880bdd19` |
 
-[![通过 BoneStudio MCP 制作 2D 非人形软体史莱姆（待机/跳跃行走/跳跃奔跑/受击/死亡融化）编辑器实录（点击查看高清 MP4 录像）](docs/demo-mcp-slime.gif)](docs/demo-mcp-slime.mp4)
+安装时可以改目录。装完后桌面和开始菜单都会有 BoneStudio。打开软件后，用菜单 **帮助 → 关于** 核对版本，也可以在那里检查 GitHub 上有没有更新。
 
-> 上方动图展示了 AI Agent 通过程序化半透明果冻折射 SVG 分层部件（Fresnel 半透明外壁 + 次表面散射 + 悬浮玫瑰金魔力晶核 + 前后景气泡 + 多表情插槽切换）、接地锚点（Bottom-Contact Pivot）体积守恒挤压拉伸与 `6×6` 多骨骼软体权重网格，从零构建 `slime-2d` 五套动作（含死亡临界膨胀化为一滩果冻液体、小皇冠与晶核掉落弹跳）并在编辑器中实时播放的完整过程。高清录像原片见 [`docs/demo-mcp-slime.mp4`](docs/demo-mcp-slime.mp4)。
+## 打开之后
 
-#### 2. 2D 近战武士全流程制作与烈斩剑气特效（`samurai-2d`）
+### 欢迎页
 
-[![通过 BoneStudio MCP 制作 2D 近战武士（待机/行走/奔跑/烈斩剑气）编辑器实录（点击查看高清 MP4 录像）](docs/demo-mcp-samurai-editor.gif)](docs/demo-mcp-samurai.mp4)
+![BoneStudio 欢迎页：本地工作区、五个内置示例，以及 AI · MCP 中心](docs/screenshot-desktop-hub.png)
 
-> 上方动图展示了 AI Agent 结合 [`docs/SKILL-bone-studio-mcp.md`](docs/SKILL-bone-studio-mcp.md) 中的「精美 2D 角色 SVG 程序化绘制与关节防穿帮 5 大法则」（独立脖颈骨骼与插槽、同心圆大袖肩甲、草摺护胯甲裙遮挡大腿根部、阵羽织 `5×4` 自动权重蒙皮网格、纯 Alpha 辉光双阶段月牙剑气与可斩断试斩青竹靶），从零构建 `samurai-2d` 四套动作并在编辑器中实时播放的完整过程。高清录像原片见 [`docs/demo-mcp-samurai.mp4`](docs/demo-mcp-samurai.mp4)。
+欢迎页分成本地工作区、AI 协作工程和内置示例。工程写在本机目录里。左下角可以打开工作区文件夹，或换到另一个目录。
 
-#### 3. 2D 精灵游侠弓箭手 6 套动作与抛物线箭矢插靶（`archer-2d`）
+五个内置示例可以直接打开：
 
-[![通过 BoneStudio MCP 制作 2D 精灵弓箭手（待机/行走/奔跑/蓄力平射/跃起散射/受击）编辑器实录（点击查看高清 MP4 录像）](docs/demo-mcp-archer.gif)](docs/demo-mcp-archer.mp4)
+| 工程 | 看什么 |
+|---|---|
+| `slime-2d` | 软体挤压、多表情切换 |
+| `pelican-bicycle` | 连杆和双骨 IK |
+| `archer-2d` | 拉弓、瞄准和多段动作 |
+| `samurai-2d` | 近战角色和武器挂点 |
+| `kunge-basketball` | 运球、行走和跳跃 |
 
-> 上方动图展示了 `archer-2d` 精灵弓箭手的弓臂动态弯曲、弓弦拉满回弹震颤、抛物线箭矢飞行插靶摇晃以及跃起三连散射效果。高清录像原片见 [`docs/demo-mcp-archer.mp4`](docs/demo-mcp-archer.mp4)。
+### 动画制作
 
-#### 4. 复杂机械联动与分析式 IK（「鹈鹕骑自行车」`pelican-bicycle`）
+![动画制作：舞台、属性、曲线、场景树、动画列表和时间轴](docs/screenshot-editor.png)
 
-[![通过 BoneStudio MCP 从零制作「鹈鹕骑自行车」骨骼动画（点击查看高清 MP4 录像）](docs/demo-mcp-pelican.gif)](docs/demo-mcp-pelican.mp4)
+顶栏在 **骨架装配** 和 **动画制作** 之间切换。
 
-> 上方动图展示了 AI Agent 通过 `bone-studio` MCP 工具从零生成 SVG/PNG 分层部件、绑定 26 根骨骼与网格权重、编写分析式 IK 骑行/冲刺/待机三套动作并在编辑器中实时播放的效果。高清原片见 [`docs/demo-mcp-pelican.mp4`](docs/demo-mcp-pelican.mp4)。
+- 左侧是属性和曲线编辑器，关键帧的缓动在这里改。
+- 中间是舞台：标尺、深色棋盘格、选中后的移动 / 旋转 / 缩放拨杆。
+- 右侧是场景树、动画列表和资源库。
+- 底部是时间轴：按骨骼分行，关键帧可以框选、拖动和复制。
 
+播放、循环和帧率在时间轴右侧。状态栏会显示缩放、对象数、帧时间和当前帧率。
 
-#### 5. 卡通「鸡哥 / 坤哥」篮球 5 套动作与远程丢球攻击（`kunge-basketball`）
+下面是 `kunge-basketball` 里一段跳跃循环拆成的联系表。球留在身体侧面，落地时身体压低，再回到站立。
 
-[![通过 BoneStudio MCP 制作卡通鸡哥/坤哥篮球角色（待机/慢运球行走/快运球行走/远程投球攻击/受击）编辑器实录（点击查看高清 MP4 录像）](docs/demo-mcp-kunge.gif)](docs/demo-mcp-kunge.mp4)
+![kunge-basketball 跳跃循环联系表](docs/screenshot-kunge-jump-sheet.png)
 
-> 上方动图展示了 AI Agent 通过程序化绘制卡通鸡哥/坤哥经典矢量分层素材（银灰中分发型、卡通腮红小鸡面部、黑色运动夹克与短裤、专属篮球与动态地面投影），装配 22 根骨骼与 23 个插槽，运用分析式 2-Bone IK 与关键帧时间轴编写 5 套动作（待机身后托球微呼吸、普通行走 16 帧慢速节奏运球与触地挤压形变、快速前倾 8 帧低空快速拍球运球、背后挑球过顶 $\rightarrow$ 前手引球蓄力 $\rightarrow$ 伴随高速残影拖尾的大力推射远程攻击、受击冲击星与 `><` 痛击表情后仰振荡），并在 BoneStudio 编辑器中实时流畅播放的效果。高清录像原片见 [`docs/demo-mcp-kunge.mp4`](docs/demo-mcp-kunge.mp4)。
+### 把工程交给 AI
 
-## 特性
+![AI · MCP 服务中心：一键接入 Cursor、Claude Code 和 Codex CLI](docs/screenshot-desktop-mcp.png)
 
-**解析与播放**
+桌面版自己带 MCP，不需要再装一套 Node。欢迎页进入 **AI · MCP 中心**，当前引擎提供 63 个工具，可以一键写入：
 
-- DragonBones 5.x `*_ske.json` / `*_tex.json`，Spine `.atlas`
-- 骨架求值：父子变换、继承语义（`inheritTranslation/Rotation/Scale/Reflection`）、动画采样（线性 / 二次缓动 / 贝塞尔曲线 / 阶梯）
-- 网格渲染：贴图四边形、三角网格、**CPU 线性混合蒙皮（LBS）**、FFD 网格变形
-- Surface 骨骼（可形变顶点网格）：运行期形变与锚定骨骼继承
-- IK 约束：单骨瞄准、双骨余弦定理求解 + `bendPositive` 膝肘方向，支持 IK 时间轴
-- 动作帧（`animation.frame`）、权重绘制、Z 序编辑
+- Cursor（`~/.cursor/mcp.json` 和对应 Skill）
+- Claude Code
+- Codex CLI
 
-**编辑器**
+接上之后，代理能新建工程、摆骨骼、打关键帧、换皮、渲染单帧或联系表，并导出 DragonBones / Spine。工具和参数见 [`docs/MCP.md`](docs/MCP.md)。
 
-- 菜单栏 + 工作区预设、工具选项栏、停靠面板、文档标签、时间轴停靠区
-- 时间轴编辑：打 / 删关键帧、摄影表缩放、关键帧多选（框选 / 拖动 / 缩放重定时 / 复制粘贴）
-- 骨骼编辑：两点画骨、删除（子骨骼与槽位自动重挂）、改父级（保持绑定姿态、拒绝成环）
-- 撤销 / 重做（快照式，最多 60 步）、自动保存与崩溃恢复
-- `.dbbin` 二进制读写：容器、稀疏 JSON、七段数组、曲线采样表、权重烘焙偏移与对齐填充
+![AI 正在协作的工程标签会被锁定，舞台上显示当前工具](docs/screenshot-ai-tab-collab.png)
 
-## 快速开始
+代理改哪个工程，哪个标签就锁定，舞台上能看到正在执行的工具。人在别的标签里继续编辑。改动走同一套撤销栈，可以退回去。
+
+## 编辑能力
+
+**文件**
+
+- 打开 DragonBones 5.x 的 `*_ske.json`、`*_tex.json` 和 `.dbbin`
+- 打开 `.dbproj`，并带上库里的贴图
+- 导入 Spine 4.1 / 4.2
+- 导出 DragonBones 与 Spine
+
+**骨架和动画**
+
+- 父子变换，以及平移、旋转、缩放、反射的继承
+- 采样：线性、二次缓动、贝塞尔、阶梯
+- 图片、网格、CPU 线性混合蒙皮、FFD 变形、Surface 骨骼
+- 单骨瞄准，双骨 IK（含膝肘弯曲方向）
+- 两点画骨；删除时子骨骼和槽位自动重挂；改父级时保持绑定姿态，并拒绝成环
+- 关键帧多选、重定时、复制粘贴
+- 撤销 / 重做，自动保存，崩溃后可以恢复
+
+**舞台**
+
+- 框选骨骼和插槽；隐藏骨骼时框选框仍然可见
+- 多选之后整体移动、旋转、缩放
+- 点选空白处默认平移视图
+- 替换图片时左右对照预览
+
+## 从源码运行
 
 ```bash
 npm install
-npm run dev        # 开发服务器
-npm run build      # 生产构建
-npm test           # 单元测试
-npm run verify     # 全量验证（构建产物 + 预算 + 验收报告）
+npm run dev            # 浏览器开发服务器，http://localhost:5178
+npm run desktop        # Electron 桌面窗口
+npm run dist:win       # 打出 Windows 安装包
 ```
 
-桌面版（Electron）：
+检查：
 
 ```bash
-npm run desktop
-npm run package:desktop
+npm test
+npm run verify
 ```
 
-MCP 服务（把编辑器能力接给 AI 客户端）：
+开发时单独起 MCP：
 
 ```bash
 npm run build:mcp
 npm run mcp
 ```
 
-MCP 修图工具可把 AI 生成的局部 PNG 作为部件内补丁，使用笔刷蒙版调整，预览动作帧后烘焙到指定皮肤；补丁和蒙版会保留在工程的 `paint_layers.json` 中。用法见 [`docs/MCP.md`](docs/MCP.md)。
-
-## 架构
+## 代码布局
 
 ```
 src/
-  core/            # 编辑器内核（纯逻辑，不碰 DOM）
-    parse/         #   DragonBones / Spine / dbbin 解析
-    export/        #   dbbin / ske.json / spine 导出
-    runtime/       #   骨架求值、动画采样、IK、Surface、数学
-    project/       #   .dbproj 工程读写（AMF3）
-    *Edit.ts       #   骨骼 / 槽位 / 网格 / 权重 / Z 序编辑操作
-  render/          # PixiJS v8 渲染层
-  ui/              # React 18 界面
-  mcp/             # MCP 工具实现
-tools/             # 构建、验证、打包脚本
-tests/             # Vitest 单元测试
+  core/        解析、导出、骨架求值、编辑命令
+  render/      PixiJS v8 渲染
+  ui/          React 界面
+  mcp/         MCP 工具
+tools/         构建、桌面端、安装包
 ```
 
-数据 / 逻辑 / 渲染三层分离：`core/` 为纯函数，`render/` 只读状态绘制，`ui/` 负责交互。
+`core/` 不碰界面。渲染层只读求值结果。交互和命令都从界面或 MCP 进同一套编辑内核。
 
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/UX-DESIGN.md`](docs/UX-DESIGN.md) | 界面设计规范 |
-| [`docs/PACKAGING.md`](docs/PACKAGING.md) | 打包形态、性能预算、产物验证 |
-| [`docs/MCP.md`](docs/MCP.md) | MCP 服务与环境变量 |
-| [`docs/SKILL-bone-studio-mcp.md`](docs/SKILL-bone-studio-mcp.md) | AI 客户端接入指引 |
-| [`docs/OSS-REFERENCES.md`](docs/OSS-REFERENCES.md) | 参考的开源实现与许可清单 |
+| [`docs/UX-DESIGN.md`](docs/UX-DESIGN.md) | 界面规范 |
+| [`docs/MCP.md`](docs/MCP.md) | MCP 工具与环境变量 |
+| [`docs/SKILL-bone-studio-mcp.md`](docs/SKILL-bone-studio-mcp.md) | 给 AI 客户端的操作说明 |
+| [`docs/PACKAGING.md`](docs/PACKAGING.md) | 构建产物与性能预算 |
+| [`docs/OSS-REFERENCES.md`](docs/OSS-REFERENCES.md) | 参考实现与许可 |
 
 ## 许可
 
-[MIT](LICENSE)。第三方组件许可见 [`docs/OSS-REFERENCES.md`](docs/OSS-REFERENCES.md)。
+[MIT](LICENSE)。第三方组件的许可见 [`docs/OSS-REFERENCES.md`](docs/OSS-REFERENCES.md)。
