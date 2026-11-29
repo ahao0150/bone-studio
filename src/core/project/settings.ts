@@ -10,6 +10,9 @@
  *
  * 存储放在 localStorage —— 这是**编辑器偏好**，不进骨架/工程数据。
  */
+/** GPU 后端偏好：`auto` = 先试 WebGPU，失败回退 WebGL（Pixi 的默认顺序） */
+export type RendererPreference = 'auto' | 'webgl' | 'webgpu';
+
 export interface StudioSettings {
   /** 图片平滑显示：true = 线性过滤（可能发糊），false = 最近邻（锐利） */
   imageSmooth: boolean;
@@ -19,6 +22,10 @@ export interface StudioSettings {
   backgroundGridSize: number;
   /** 删除骨骼/插槽前是否弹确认 */
   deleteConfirmation: boolean;
+  /** GPU 后端偏好（官方 Setting 没有这一项：这是编辑器性能选项） */
+  rendererPreference: RendererPreference;
+  /** 高性能渲染：优先帧率（关闭抗锯齿、限制像素比、高功耗 GPU 优先） */
+  highPerformance: boolean;
 }
 
 export const SETTINGS_KEY = 'bonestudio.settings';
@@ -29,6 +36,8 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   boneColor: '#6cc7ff',
   backgroundGridSize: 100,
   deleteConfirmation: true,
+  rendererPreference: 'auto',
+  highPerformance: true,
 };
 
 /** 读取设置；解析失败或字段非法时回落到默认值（逐字段校验，不整份丢弃）。 */
@@ -48,6 +57,10 @@ export function readSettings(storage: Pick<globalThis.Storage, 'getItem'> | null
     out.backgroundGridSize = Math.round(parsed.backgroundGridSize);
   }
   if (typeof parsed.deleteConfirmation === 'boolean') out.deleteConfirmation = parsed.deleteConfirmation;
+  if (parsed.rendererPreference === 'auto' || parsed.rendererPreference === 'webgl' || parsed.rendererPreference === 'webgpu') {
+    out.rendererPreference = parsed.rendererPreference;
+  }
+  if (typeof parsed.highPerformance === 'boolean') out.highPerformance = parsed.highPerformance;
   return out;
 }
 

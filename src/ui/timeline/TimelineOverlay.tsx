@@ -1,4 +1,5 @@
 import { TL, frameToX, type RulerScale } from '../timelineLayout';
+import { useStageHud } from '../app/stageHud';
 
 /**
  * 叠在表头 + 轨道区上面、不吃鼠标的一层：
@@ -14,8 +15,12 @@ export function TimelineOverlay(props: {
   loopStart: number | null;
   loopEnd: number | null;
   show: boolean;
+  /** 播放中：播放头取 stageHud 的实时帧号（不必整棵界面树重渲染） */
+  playing?: boolean;
 }) {
-  const { rs, startIndex, laneWidth, position, duration, show } = props;
+  const { rs, startIndex, laneWidth, duration, show } = props;
+  const hud = useStageHud();
+  const position = props.playing ? hud.position : props.position;
   if (!show) return null;
   const inView = (frame: number) => frame >= startIndex && frameToX(frame, rs, startIndex) <= laneWidth;
   const x = (frame: number) => frameToX(frame, rs, startIndex);

@@ -1,15 +1,16 @@
 import type { Player } from '../../core/player';
+import { useStageHud } from '../app/stageHud';
 
 export function InfoPanel({
-  player, currentAnimation, stats, atlasRegions, decode,
+  player, currentAnimation, atlasRegions, decode,
 }: {
   player: Player | null;
   currentAnimation: string;
-  stats: { items: number; fps: number; ms: number };
   atlasRegions: number;
   /** `*_ske.dbbin` reader report: recovered surface grids + families still pending */
   decode?: { surfaces: number; pending: string[] } | null;
 }) {
+  const hud = useStageHud();
   const armature = player?.skeleton.armature;
   const surfaces = player?.skeleton.surfaceInfo() ?? [];
   const rows: Array<[string, string]> = [
@@ -20,9 +21,9 @@ export function InfoPanel({
     ['帧率', player ? String(player.frameRate) : '-'],
     ['IK 约束', player ? String(player.skeleton.ik?.length ?? 0) : '-'],
     ['图集切片', atlasRegions ? String(atlasRegions) : '-'],
-    ['绘制对象', String(stats.items)],
-    ['渲染耗时', `${stats.ms.toFixed(1)} ms`],
-    ['视口 FPS', stats.fps.toFixed(0)],
+    ['绘制对象', String(hud.items)],
+    ['渲染耗时', `${hud.ms.toFixed(1)} ms`],
+    ['视口 FPS', hud.fps.toFixed(0)],
   ];
   if (surfaces.length > 0) {
     const worst = surfaces.reduce((max, entry) => Math.max(max, entry.deformMax), 0);

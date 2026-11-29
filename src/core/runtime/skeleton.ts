@@ -1,5 +1,7 @@
 import type {
-  DbAnimationData, DbArmatureData, DbColorTransform, DbDisplayData, DbIkConstraintData, DbSkinData, DbSkinSlotData, DbTransform,
+  DbAnimationData, DbArmatureData, DbBoneTimeline, DbColorTransform, DbDisplayData, DbFfdTimeline,
+  DbIkConstraintData, DbSkinData, DbSkinSlotData, DbSlotData, DbSlotTimeline, DbSurfaceTimeline,
+  DbTransform,
 } from '../types';
 import type { TextureAtlas, TextureRegion } from '../parse/texture';
 import {
@@ -87,7 +89,39 @@ interface SlotRuntime {
   parentBone: number;
   displayIndex: number;
   color?: DbColorTransform;
+  /** 骨架里的槽位数据（每次取样都要用 displayIndex / color，构造时定好引用，避免逐帧 `find`） */
+  data?: DbSlotData;
+  /** 已解析的 Pixi 混合模式（`blendModePixi` 是字符串映射，逐帧调用纯属浪费） */
+  blend: string;
 }
+
+/** 一条动画的时间轴索引：逐帧对每根骨骼 / 每个槽位做 `find` 是 O(骨骼 × 时间轴)。 */
+interface AnimationIndex {
+  bone: Map<string, DbBoneTimeline>;
+  slot: Map<string, DbSlotTimeline>;
+  surface: Map<string, DbSurfaceTimeline>;
+  ffd: Map<string, DbFfdTimeline>;
+}
+
+const animationIndexes = new WeakMap<DbAnimationData, AnimationIndex>();
+
+function animationIndexOf(animation: DbAnimationData): AnimationIndex {
+  const cached = animationIndexes.get(animation);
+  if (cached) return cached;
+  const index: AnimationIndex = { bone: new Map(), slot: new Map(), surface: new Map(), ffd: new Map() };
+  // 同名时间轴以第一条为准（与原来 `find` 的语义一致）
+  for (const timeline of animation.bone ?? []) if (!index.bone.has(timeline.name)) index.bone.set(timeline.name, timeline);
+  for (const timeline of animation.slot ?? []) if (!index.slot.has(timeline.name)) index.slot.set(timeline.name, timeline);
+  for (const timeline of animation.surface ?? []) if (!index.surface.has(timeline.name)) index.surface.set(timeline.name, timeline);
+  for (const timeline of animation.ffd ?? []) if (!index.ffd.has(timeline.slot)) index.ffd.set(timeline.slot, timeline);
+  animationIndexes.set(animation, index);
+  return index;
+}
+
+/** 网格的求解数据（权重解析）与三角索引与帧无关：按 display 缓存，别每帧重建。 */
+const weightedMeshCache = new WeakMap<object, WeightedMesh | null>();
+const triangleCache = new WeakMap<object, Uint16Array>();
+const atlasUvCache = new WeakMap<object, { region: TextureRegion; uvs: Float32Array }>();
 
 interface WeightedMesh {
   /** per vertex, pairs of (armature bone index, weight) */
@@ -206,7 +240,8 @@ export class Skeleton {
    */
   localOverrides = new Map<string, DbTransform>();
 
-  private bindInverse = new Map<number, Mat2D>();
+  /** 绑定矩阵的逆矩阵：按矩阵对象缓存（显示对象的 bonePose 与帧无关，换皮肤时自然换键） */
+  private bindInverse = new WeakMap<object, Mat2D>();
 
   constructor(armature: DbArmatureData, skinName?: string) {
     this.armature = armature;
@@ -247,6 +282,8 @@ export class Skeleton {
         parentBone: this.boneIndexByName.get(slot.parent) ?? -1,
         displayIndex: slot.displayIndex ?? 0,
         color: slot.color,
+        data: slot,
+        blend: blendModePixi(slot.blendMode),
       });
     }
     this.update(null, 0);
@@ -341,9 +378,10 @@ export class Skeleton {
   /** Apply an animation pose at `position` (in frames, may be fractional). */
   update(animation: DbAnimationData | null, position: number): void {
     for (const bone of this.bones) bone.worldOverride = undefined;
+    const index = animation ? animationIndexOf(animation) : null;
     for (let i = 0; i < this.bones.length; i++) {
       const bone = this.bones[i];
-      const timeline = animation?.bone?.find((t) => t.name === bone.name);
+      const timeline = index?.bone.get(bone.name);
       // An empty timeline means "not animated" — the official runtime falls back
       // to the bind pose, so only timelines that actually carry frames count.
       // (Official 5.5/binary exports drop these empty placeholders entirely.)
@@ -387,14 +425,13 @@ export class Skeleton {
       }
       const poseOverride = this.localOverrides.get(bone.name);
       bone.local = poseOverride ? matFromTransform(poseOverride) : local;
-      // bones are authored parent-first; fall back to a second pass if not
-      const parent = bone.parent >= 0 ? this.bones[bone.parent] : null;
-      bone.world = parent ? multiply(parent.world, bone.local) : bone.local;
+      // 世界矩阵一律由 `resolveWorlds` 从 local 复合（它还要处理 surface / IK 覆写）：
+      // 这里先算一遍纯属重复工作，300+ 骨骼时是每帧 300 次多余矩阵乘与数组分配。
     }
     // surface deform timelines feed the grids before any world matrix is resolved
     for (const bone of this.bones) {
       if (!bone.surface) continue;
-      const timeline = animation?.surface?.find((entry) => entry.name === bone.name);
+      const timeline = index?.surface.get(bone.name);
       const values = timeline ? sampleSurface(timeline, position, bone.surface.base.length) : null;
       if (values) {
         for (let i = 0; i < bone.surface.deform.length; i++) bone.surface.deform[i] = values[i] ?? 0;
@@ -417,15 +454,11 @@ export class Skeleton {
     }
 
     for (const slot of this.slots) {
-      const timeline = animation?.slot?.find((t) => t.name === slot.name);
-      const slotData = this.armature.slot.find((s) => s.name === slot.name);
-      const sample = sampleSlotTimeline(timeline, position, slotData?.displayIndex ?? 0);
+      const timeline = index?.slot.get(slot.name);
+      const sample = sampleSlotTimeline(timeline, position, slot.data?.displayIndex ?? 0);
       slot.displayIndex = sample.displayIndex ?? 0;
-      slot.color = sample.color ?? slotData?.color;
+      slot.color = sample.color ?? slot.data?.color;
     }
-
-    // bind pose inverse for weighted meshes (used on demand)
-    this.bindInverse.clear();
   }
 
   /** 皮肤列表（官方 `Armature.skin[]`；名字可能是空串，表示默认皮肤）。 */
@@ -459,10 +492,10 @@ export class Skeleton {
   getRenderItems(atlas: TextureAtlas | null, animation: DbAnimationData | null, position: number): RenderItem[] {
     const items: RenderItem[] = [];
     const itemSlot: number[] = [];
+    const index = animation ? animationIndexOf(animation) : null;
     for (let slotIndex = 0; slotIndex < this.slots.length; slotIndex++) {
       const slot = this.slots[slotIndex];
-      const slotData = this.armature.slot.find((s) => s.name === slot.name);
-      const blend = blendModePixi(slotData?.blendMode);
+      const blend = slot.blend;
       if (slot.displayIndex < 0) continue;
       const skinSlot = this.skinSlots.get(slot.name);
       const display = skinSlot?.display?.[slot.displayIndex];
@@ -474,7 +507,7 @@ export class Skeleton {
       const tint = colorToTint(slot.color);
 
       if (display.vertices && display.triangles && display.uvs && display.uvs.length > 0) {
-        const item = this.buildMesh(slot, display, region, alpha, tint, blend, animation, position);
+        const item = this.buildMesh(slot, display, region, alpha, tint, blend, index?.ffd.get(slot.name), position);
         if (item) { items.push(item); itemSlot.push(slotIndex); }
         continue;
       }
@@ -534,19 +567,30 @@ export class Skeleton {
     alpha: number,
     tint: number,
     blend: string,
-    animation: DbAnimationData | null,
+    ffdTimeline: DbFfdTimeline | undefined,
     position: number,
   ): MeshRenderItem | null {
     const uvs = display.uvs!;
     const triangles = display.triangles!;
-    const positions = this.poseMeshWorld(slot, display, animation, position);
+    const positions = this.poseMeshWorld(slot, display, ffdTimeline, position);
     // 单位显示变换不改顶点，闭包样本的网格坐标保持原值。
     this.applyRigidDisplay(slot, display, positions);
 
-    const atlasUvs = new Float32Array(uvs.length);
-    for (let i = 0; i < uvs.length; i += 2) {
-      atlasUvs[i] = region.x + uvs[i] * region.width;
-      atlasUvs[i + 1] = region.y + uvs[i + 1] * region.height;
+    // 三角索引与图集 UV 只由 display + 图集区域决定：缓存后每帧只做顶点求解
+    let cachedUv = atlasUvCache.get(display);
+    if (!cachedUv || cachedUv.region !== region) {
+      const atlasUvs = new Float32Array(uvs.length);
+      for (let i = 0; i < uvs.length; i += 2) {
+        atlasUvs[i] = region.x + uvs[i] * region.width;
+        atlasUvs[i + 1] = region.y + uvs[i + 1] * region.height;
+      }
+      cachedUv = { region, uvs: atlasUvs };
+      atlasUvCache.set(display, cachedUv);
+    }
+    let cachedTriangles = triangleCache.get(display);
+    if (!cachedTriangles || cachedTriangles.length !== triangles.length) {
+      cachedTriangles = Uint16Array.from(triangles);
+      triangleCache.set(display, cachedTriangles);
     }
 
     return {
@@ -554,8 +598,8 @@ export class Skeleton {
       slot: slot.name,
       region,
       positions,
-      uvs: atlasUvs,
-      triangles: Uint16Array.from(triangles),
+      uvs: cachedUv.uvs,
+      triangles: cachedTriangles,
       alpha,
       tint,
       blend,
@@ -577,7 +621,11 @@ export class Skeleton {
     const vertexCount = Math.floor(vertices.length / 2);
     if (vertex < 0 || vertex >= vertexCount) return null;
 
-    const weighted = parseWeightedMesh(display, vertexCount);
+    let weighted = weightedMeshCache.get(display);
+    if (weighted === undefined) {
+      weighted = parseWeightedMesh(display, vertexCount);
+      weightedMeshCache.set(display, weighted);
+    }
     if (!weighted) {
       const slotWorld = slot.parentBone >= 0 ? this.bones[slot.parentBone].world : IDENTITY;
       return this.composeDisplayJacobian(slot, display, [slotWorld[0], slotWorld[1], slotWorld[2], slotWorld[3]]);
@@ -612,17 +660,21 @@ export class Skeleton {
   private poseMeshWorld(
     slot: SlotRuntime,
     display: DbDisplayData,
-    animation: DbAnimationData | null,
+    ffdTimeline: DbFfdTimeline | undefined,
     position: number,
   ): Float32Array {
     const vertices = display.vertices!;
     const vertexCount = vertices.length / 2;
-    const ffdTimeline = animation?.ffd?.find((t) => t.slot === slot.name);
     const ffd = sampleFfd(ffdTimeline, position, ffdTimeline?.offset ?? 0, vertices.length);
     const base = new Float32Array(vertices.length);
     for (let i = 0; i < vertices.length; i++) base[i] = vertices[i] + (ffd ? ffd[i] : 0);
     const positions = new Float32Array(vertices.length);
-    const weighted = parseWeightedMesh(display, vertexCount);
+    // 权重解析（每顶点一张 (骨骼, 权重) 表）与姿态无关：首次解析后缓存
+    let weighted = weightedMeshCache.get(display);
+    if (weighted === undefined) {
+      weighted = parseWeightedMesh(display, vertexCount);
+      weightedMeshCache.set(display, weighted);
+    }
     if (weighted) {
       const slotBind = weighted.slotBind;
       const bindSpace = new Float32Array(vertices.length);
@@ -716,7 +768,7 @@ export class Skeleton {
     const display = this.skinSlots.get(slotName)?.display?.[slot?.displayIndex ?? 0];
     if (!slot || !display?.vertices || display.vertices.length < 2) return null;
     if (display.type !== 'mesh' && display.type !== 2) return null;
-    const positions = this.poseMeshWorld(slot, display, null, 0);
+    const positions = this.poseMeshWorld(slot, display, undefined, 0);
     const parent = slot.parentBone >= 0 ? this.bones[slot.parentBone].world : IDENTITY;
     const inv = invert(parent);
     let minX = Infinity;
@@ -735,10 +787,11 @@ export class Skeleton {
   }
 
   private getBindInverse(index: number, bind: Mat2D): Mat2D {
-    let inv = this.bindInverse.get(index);
+    void index;
+    let inv = this.bindInverse.get(bind as unknown as object);
     if (!inv) {
       inv = invert(bind);
-      this.bindInverse.set(index, inv);
+      this.bindInverse.set(bind as unknown as object, inv);
     }
     return inv;
   }

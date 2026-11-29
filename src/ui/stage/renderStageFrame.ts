@@ -23,8 +23,7 @@ import {
   type StageStateSnapshot,
 } from './stageTypes';
 
-export interface RenderStageFrameContext {
-  player: Player;
+export interface RenderStageFrameContext {  player: Player;
   renderer: StageRenderer;
   showBones: boolean;
   state: StageStateSnapshot;
@@ -64,6 +63,16 @@ export interface RenderStageFrameContext {
   fps: number;
   frameMs: number;
 }
+
+/**
+ * DEV 探针（`window.__boneStudio`）的重建节流。
+ * 它要把全部骨骼世界矩阵、每个对象的拾取盒、每个网格的边表都摆出来 —— 337 骨骼工程里
+ * 逐帧重建实测占 26% 主线程（`computeSelectionGizmo` + 上千个数组）。重字段按 200ms 重建，
+ * 帧率 / 耗时 / 帧号 / 对象数这几个判据常用的字段仍然每帧刷新。
+ */
+const PROBE_INTERVAL_MS = 200;
+let probeBuiltAt = 0;
+let probeSnapshot: Record<string, unknown> | null = null;
 
 export function renderStageFrame(ctx: RenderStageFrameContext): number {
   const {
@@ -489,9 +498,18 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
   renderer.setAnatomyMode(anatomyMode);
   renderer.render();
   const nextFrameMs = ctx.frameMs * 0.85 + (performance.now() - started) * 0.15;
-  state.onStats?.({ items: items.length, fps, ms: nextFrameMs });
+  // 统计数字由 StageView 的 rAF 循环节流回传（4Hz）：逐帧 setState 会连带重渲染整棵界面树
 
   if (import.meta.env.DEV) {
+    const probeNow = performance.now();
+    if (probeSnapshot && probeNow - probeBuiltAt < PROBE_INTERVAL_MS) {
+      // 走快路径：只刷新轻量字段，重字段沿用上一次（≤200ms 旧值）
+      probeSnapshot.fps = Number(fps.toFixed(1));
+      probeSnapshot.ms = Number(nextFrameMs.toFixed(2));
+      probeSnapshot.frame = Number(player.position.toFixed(3));
+      probeSnapshot.items = items.length;
+    } else {
+    probeBuiltAt = probeNow;
     const first = items[0];
     const gizmoInfo = computeSelectionGizmo({
       player,
@@ -503,7 +521,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       anatomyMode,
       scale,
     });
-    (window as unknown as Record<string, unknown>).__boneStudio = {
+    const snapshot: Record<string, unknown> = {
       items: items.length,
       gizmoPos: gizmoInfo
         ? {
@@ -723,6 +741,9 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
           };
         }),
     };
+    probeSnapshot = snapshot;
+    (window as unknown as Record<string, unknown>).__boneStudio = snapshot;
+    }
   }
   return nextFrameMs;
 }

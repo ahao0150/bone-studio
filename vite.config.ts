@@ -115,6 +115,15 @@ export default defineConfig({
       ignored: ['**/.*.tmpdir/**', '**/*.tmp', '**/.build-tmp/**', '**/.verify-projects/**'],
     },
   },
+  /**
+   * Spine 导入器是动态 `import('@esotericsoftware/spine-core')`：不预打包时 Vite 会在
+   * 第一次打开 Spine 工程时才优化依赖，随后把已发出的旧 chunk URL 判成过期，报
+   * `Failed to fetch dynamically imported module: /node_modules/.vite/deps/...spine-core.js`。
+   * 提前声明成预打包依赖，dev server 启动即完成优化，这个报错就不会再出现。
+   */
+  optimizeDeps: {
+    include: ['@esotericsoftware/spine-core', 'spine-core-41'],
+  },
   // build:mcp 把 spine-core 打进 dist-mcp/server.js：只拉代码没 npm install 新依赖时 server 也能启动
   ssr: { noExternal: ['@esotericsoftware/spine-core'] },
   build: {

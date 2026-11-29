@@ -7,6 +7,7 @@ import { FOLDER_INPUT_ATTRS, collectDroppedFiles, hasFileTransfer } from './fold
 import { addBoneBetween } from '../core/boneEdit';
 import { HeadButton, MenuBar, Panel, StatusBar, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
 import { InfoPanel, ProjectBrowser, PropertiesPanel } from './panels';
+import { StageFrameCounter, StageStatsMetrics } from './app/StageHudViews';
 import { TimelineDock } from './TimelineDock';
 import { addEventFrame, eventsAt, removeEventFrame, updateEventParams } from '../core/eventEdit';
 import { allTrackRefs } from '../core/trackKeyEdit';
@@ -101,8 +102,7 @@ export function App() {
   const coverTargetRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** what the `*_ske.dbbin` reader recovered (surface grids + families still pending) */
-  const [decodeStats, setDecodeStats] = useState<{ surfaces: number; pending: string[] } | null>(null);
-  const [tool, setTool] = useState<ToolId>('select');
+  const [decodeStats, setDecodeStats] = useState<{ surfaces: number; pending: string[] } | null>(null);  const [tool, setTool] = useState<ToolId>('select');
 
   /** 舞台过滤器条（官方 StageFilterBar 的 6 个开关），落在 localStorage */
   const [stageFilter, setStageFilter] = useState<StageFilter>(() => readStageFilter(window.localStorage));
@@ -210,7 +210,6 @@ export function App() {
   const [rightWidth, setRightWidth] = useStoredSize('rightWidth', 300);
   const [leftTop, setLeftTop] = useStoredSize('leftTop', 330);
   const [rightTop, setRightTop] = useStoredSize('rightTop', 360);
-  const [stats, setStats] = useState({ items: 0, fps: 0, ms: 0 });
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeAction, setNoticeAction] = useState<NoticeAction | null>(null);
   /** non-blocking status toast: DragonBones never blocks the stage after a completed action */
@@ -653,7 +652,11 @@ export function App() {
 
   useEffect(() => {
     if (!player?.playing) return;
-    const timer = window.setInterval(() => setVersion((value) => value + 1), 60);
+    // 播放中不逐帧重渲染整棵界面树：320 骨骼工程里一次完整重渲染约 50ms（场景树 + 时间轴），
+    // 原来 60ms 一次（≈16Hz）直接把主线程占满（实测 320 骨骼播放只有 17fps）。
+    // 播放头 / 帧号 / fps / 渲染耗时走 stageHud 外部订阅（只有几行文字重渲染）；
+    // 依赖「当前帧」的派生数据（属性取样、轨道重算）按 1Hz 兜底同步一次，暂停时立即回到精确值。
+    const timer = window.setInterval(() => setVersion((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
   }, [player, player?.playing]);
 
@@ -1101,7 +1104,6 @@ export function App() {
                 <InfoPanel
                   player={player}
                   currentAnimation={currentAnimation}
-                  stats={stats}
                   atlasRegions={player?.atlas?.regions.length ?? 0}
                   decode={decodeStats}
                 />
@@ -1304,8 +1306,6 @@ export function App() {
             refresh();
           }}
           onFocusArea={setFocusArea}
-          onStats={setStats}
-          stats={stats}
           externalHover={sceneHover}
           duration={duration}
           position={position}
@@ -1646,10 +1646,8 @@ export function App() {
           </span>
         )}
         <span className="metric">缩放 {(scale * 100).toFixed(0)}%</span>
-        <span className="metric">{stats.items} 对象</span>
-        <span className="metric">{stats.ms.toFixed(1)} ms</span>
-        <span className="metric">{stats.fps.toFixed(0)} fps</span>
-        <span className="metric">{Math.round(position)} / {duration} 帧</span>
+        <StageStatsMetrics />
+        <StageFrameCounter duration={duration} />
       </StatusBar>
       )}
       <AppDialogs

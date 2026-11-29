@@ -114,6 +114,26 @@ export function TimelineDock(props: TimelineDockProps) {
   }, [player, loopStart, loopEnd, duration]);
 
   const view = useTimelineView({ duration, position, playing, follow, animKey: animName, onSeek: props.onSeek });
+  // 轨道区滚动位置：行列表按它做虚拟滚动（337 骨骼 = 339 行，全量渲染是 1.6 万个 DOM 节点）
+  const [rowsScroll, setRowsScroll] = useState({ top: 0, height: 0 });
+  const lanesCount = rows.length;
+  useEffect(() => {
+    const body = view.bodyRef.current;
+    if (!body) return;
+    const sync = () => {
+      const top = body.scrollTop;
+      const height = body.clientHeight;
+      setRowsScroll((prev) => (prev.top === top && prev.height === height ? prev : { top, height }));
+    };
+    sync();
+    body.addEventListener('scroll', sync, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+    observer?.observe(body);
+    return () => {
+      body.removeEventListener('scroll', sync);
+      observer?.disconnect();
+    };
+  }, [view.bodyRef, lanesCount]);
   const drags = useKeyDrags({
     enabled: !!player,
     pxPerFrame: view.rs.pxPerFrame,
@@ -333,6 +353,8 @@ export function TimelineDock(props: TimelineDockProps) {
             scaleFactor={drags.scaleFactor}
             onScaleHandleDown={drags.startScaleDrag}
             empty={rows.length === 0 ? <div className="dbtl-empty">载入 DragonBones 工程后在此编辑关键帧</div> : null}
+            scrollTop={rowsScroll.top}
+            viewportHeight={rowsScroll.height}
           />
         </div>
         <TimelineOverlay
@@ -344,6 +366,7 @@ export function TimelineDock(props: TimelineDockProps) {
           loopStart={loopStart}
           loopEnd={loopEnd}
           show={!!player}
+          playing={playing}
         />
               </div>
       <TimelineStatusBar

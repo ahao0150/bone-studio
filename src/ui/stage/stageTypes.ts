@@ -95,6 +95,10 @@ export interface StageViewProps {
   onFocusArea?: (area: 'stage' | 'timeline') => void;
   onStats?: (stats: StageStats) => void;
   externalHover?: { kind: 'bone' | 'slot'; name: string } | null;
+  /** GPU 后端偏好（偏好设置 → 渲染） */
+  rendererPreference?: 'auto' | 'webgl' | 'webgpu';
+  /** 高性能渲染（关抗锯齿 / 限制像素比 / 高功耗 GPU 优先） */
+  highPerformance?: boolean;
 }
 
 export type StageDragMode =

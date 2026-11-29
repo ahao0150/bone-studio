@@ -169,6 +169,40 @@ export function SettingsDialog({
                 <hr className="settings-divider" />
 
                 <section className="settings-sec">
+                  <div className="settings-sec-title">{t('渲染')}</div>
+                  <div className="settings-item">
+                    <div className="settings-item-text">
+                      <span className="settings-item-title">{t('GPU 加速')}</span>
+                      <span className="settings-item-desc">自动优先 WebGPU，不支持时回退 WebGL；改后舞台重建</span>
+                    </div>
+                    <select
+                      className="dialog-input"
+                      data-renderer-select=""
+                      value={settings.rendererPreference}
+                      onChange={(event) => onChange({ rendererPreference: event.target.value as StudioSettings['rendererPreference'] })}
+                      style={{ width: 130 }}
+                    >
+                      <option value="auto">自动</option>
+                      <option value="webgpu">WebGPU</option>
+                      <option value="webgl">WebGL</option>
+                    </select>
+                  </div>
+                  <div className="settings-item">
+                    <div className="settings-item-text">
+                      <span className="settings-item-title">{t('高性能渲染')}</span>
+                      <span className="settings-item-desc">关闭抗锯齿、像素比封顶 1.5、独显优先：大骨架动画优先帧率</span>
+                    </div>
+                    <ToggleSwitch
+                      ariaLabel={t('高性能渲染')}
+                      checked={settings.highPerformance}
+                      onChange={(next) => onChange({ highPerformance: next })}
+                    />
+                  </div>
+                </section>
+
+                <hr className="settings-divider" />
+
+                <section className="settings-sec">
                   <div className="settings-sec-title">{t('界面')}</div>
                   <div className="settings-item">
                     <div className="settings-item-text">

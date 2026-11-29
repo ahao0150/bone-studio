@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './icons';
 import { StageView, type StageStats } from './StageView';
+import { StagePlayheadMetrics } from './app/StageHudViews';
 import type { Player } from '../core/player';
 import type { ToolId } from './chrome';
 import type { BoneTransformValues } from '../core/editing';
@@ -45,8 +46,13 @@ export interface ViewerProps {
   hiddenSlots: Set<string>;
   /** 锁定的骨骼在舞台上不可选（官方右键菜单的「锁定」） */
   lockedBones?: Set<string>;
-  /** 偏好设置（骨骼颜色 / 图片平滑）—— 见 core/project/settings.ts */
-  settings?: { boneColor: string; imageSmooth: boolean };
+  /** 偏好设置（骨骼颜色 / 图片平滑 / 渲染）—— 见 core/project/settings.ts */
+  settings?: {
+    boneColor: string;
+    imageSmooth: boolean;
+    rendererPreference?: 'auto' | 'webgl' | 'webgpu';
+    highPerformance?: boolean;
+  };
   /** 舞台辅助线（官方「辅助标尺」） */
   guides?: Array<{ axis: 'x' | 'y'; value: number }>;
   onGuidesChange?: (guides: Array<{ axis: 'x' | 'y'; value: number }>) => void;
@@ -170,8 +176,8 @@ export interface ViewerProps {
   onFfdVertexMove?: (slot: string, vertex: number, dx: number, dy: number) => void;
   onCreateBone?: (from: { x: number; y: number }, to: { x: number; y: number }) => void;
   onFocusArea?: (area: 'stage' | 'timeline') => void;
-  onStats: (stats: StageStats) => void;
-  stats: StageStats;
+  /** 舞台 HUD 数据（帧率 / 耗时 / 对象数）；显示层默认走 stageHud 订阅，不需要也可以不传 */
+  onStats?: (stats: StageStats) => void;
   /** 外部注入的悬停高亮（场景树行 hover → 舞台，§113）：直接透传给 StageView */
   externalHover?: { kind: 'bone' | 'slot'; name: string } | null;
   duration: number;
@@ -194,7 +200,7 @@ export function Viewer(props: ViewerProps) {
     player, atlasUrl, showBones, background, backgroundId, backgrounds, onBackground, hiddenSlots, lockedBones, settings, onion, onionPrev, onionNext, onionBefore, onionAfter, showFrameBorder, guides, onGuidesChange, showGuides, transformSpace, stageFilter, onStageFilterToggle, sheetMode,
     documents, activeDocId, onActivateDoc, onCloseDoc, onCloseOtherDocs, onCloseAllDocs, onRevealDoc, transformBar, meshEditorBar,
     samples, recents, onNewProject, onLoadRecent, selectedBone, onSelectBone, onSelectSlot, scale, onScaleChange,
-    fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, onImageFileDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats, stats, duration, position,
+    fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, onImageFileDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats, duration, position,
     frameRate, error, onOpenFiles, onLoadSample, onFit,
   } = props;
   const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -382,6 +388,8 @@ export function Viewer(props: ViewerProps) {
             onFocusArea={onFocusArea}
             onStats={onStats}
             externalHover={props.externalHover}
+            rendererPreference={settings?.rendererPreference}
+            highPerformance={settings?.highPerformance}
           />
         ) : (
           <WelcomeScreen
@@ -455,9 +463,7 @@ export function Viewer(props: ViewerProps) {
         {divider}
         <span>{player ? `${duration} 帧 @ ${frameRate} fps` : '—'}</span>
         <span className="spacer" />
-        <span className="metric">{position.toFixed(1)}f / {(position / Math.max(1, frameRate)).toFixed(2)}s</span>
-        <span className="metric">渲染 {stats.ms.toFixed(1)} ms</span>
-        <span className="metric">{stats.items} 对象</span>
+        <StagePlayheadMetrics frameRate={frameRate} />
       </div>}
     </div>
   );

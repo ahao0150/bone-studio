@@ -10,6 +10,7 @@ import { loadAlphaMask } from './atlasAlpha';
 import { isImageFile } from './fileTypes';
 import { REGION_DRAG_MIME } from './SymbolLibraryTree';
 import { renderStageFrame } from './stage/renderStageFrame';
+import { publishStageHud } from './app/stageHud';
 import { StageOverlays } from './stage/StageOverlays';
 import {
   loadTexture,
@@ -38,6 +39,7 @@ export function StageView(props: StageViewProps) {
     onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onToggleSlot, onSelectBonesRect, onSelectRect,
     onEditGroup, readonlyMode, onStageContextMenu, sheetDrag, sheetSlot, onSheetDrag, ffdMode, onFfdModeChange,
     onFfdVertexMove, onRegionDrop, onImageFileDrop, externalHover,
+    rendererPreference = 'auto', highPerformance = true,
   } = props;
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -188,7 +190,7 @@ export function StageView(props: StageViewProps) {
     if (import.meta.env.DEV) (window as unknown as { __bonestudioRenderer?: StageRenderer }).__bonestudioRenderer = renderer;
     rendererRef.current = renderer;
     let disposed = false;
-    void renderer.init(host, 0x000000, 0).then(() => {
+    void renderer.init(host, 0x000000, 0, { preference: rendererPreference, highPerformance }).then(() => {
       if (disposed) return;
       const texture = textureRef.current;
       renderer.setTexture(texture, texture?.width ?? 1, texture?.height ?? 1);
@@ -204,7 +206,8 @@ export function StageView(props: StageViewProps) {
       rendererRef.current = null;
       renderer.destroy();
     };
-  }, []);
+    // 后端偏好 / 高性能渲染只在 init 时生效：改设置就重建渲染器（纹理在 then 里重新绑定）
+  }, [rendererPreference, highPerformance]);
 
   useEffect(() => {
     let cancelled = false;
@@ -322,7 +325,12 @@ export function StageView(props: StageViewProps) {
     let last = performance.now();
     let fps = 0;
     let frameMs = 0;
+    // 统计数字只以 4Hz 回流到 React：每帧 setState 会让整棵界面树（面板/场景树/时间轴）
+    // 跟着 60Hz 重渲染，320 骨骼时这项比渲染本身还贵（实测 196ms/帧 → 约 26ms/帧）。
+    let statsAt = -Infinity;
     const tick = () => {
+      // 渲染器可能在重建（切 GPU 后端 / 高性能开关）期间被销毁：这一帧直接让位，由新实例接管
+      if (!renderer.isAlive()) return;
       const now = performance.now();
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
@@ -369,6 +377,18 @@ export function StageView(props: StageViewProps) {
         fps,
         frameMs,
       });
+      if (now - statsAt >= 150) {
+        statsAt = now;
+        const hud = {
+          items: itemsRef.current.length,
+          fps: Math.round(fps * 10) / 10,
+          ms: Math.round(frameMs * 10) / 10,
+          position: Math.round(player.position * 100) / 100,
+        };
+        // HUD 走外部订阅（只有显示数字的小组件重渲染），不回流到 App 的 state
+        publishStageHud(hud);
+        stateRef.current.onStats?.(hud);
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

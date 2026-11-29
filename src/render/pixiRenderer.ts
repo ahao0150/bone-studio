@@ -2,7 +2,8 @@ import { syncChildOrder } from './childOrder';
 import { Application, Container, Graphics, Mesh, MeshGeometry, Texture, type Buffer } from 'pixi.js';
 import type { Quad2D } from '../core/slotOutline';
 import type { RenderItem } from '../core/runtime/skeleton';
-import { BONE_SHAPE, type BoneShapeCommand, type BoneShapePath } from './boneShape.generated';
+import { boneOverlaySignature, drawBoneOverlayLayer } from './boneOverlay';
+import { handJitter, STAGE_HAND } from './stagePalette';
 
 /** 一根骨骼在舞台上的绘制参数（骨片：关节 + 方向 + 长度） */
 export interface BoneSegment {
@@ -24,36 +25,9 @@ export interface BoneSegment {
 /**
  * 骨片造型直接取自 `主体.svg`：环 + 连接杆 + 肩部帽 + 可伸缩锥形下段。
  * 几何数字由 `work/jioz-gen-bone-shape.mjs` 从源文件生成到 `boneShape.generated.ts`（不手抄、不推导）。
- * 这里只放渲染口径的常量。
+ * 绘制在 `./boneOverlay.ts`（批处理 + 视口剔除 + LOD）；配色与骨钉口径在 `./stagePalette.ts`。
  */
-const BONE_RING_R = BONE_SHAPE.ring.r;
-/** 设计轴（环心 → 锥尖）弧度，由生成脚本从源文件算出 */
-const BONE_AXIS = (BONE_SHAPE.axisDeg * Math.PI) / 180;
-/** body 组 rotate 弧度 */
-const BONE_BODY_RAD = (BONE_SHAPE.body.deg * Math.PI) / 180;
-/** 骨钉在屏幕上的目标半径（像素）：沿用改造前 7.2px 的骨钉口径 */
-const BONE_PIN_PX = 7.2;
 
-/**
- * 舞台叠加层的手绘配色（与 UI 主题 `06-handdrawn-theme.css` 同源）：
- * 选中主橙、悬停浅橙、多选琥珀、父子链朱红、网格湖青 / 草绿 / 紫。
- * `ink` 是描边墨色：所有手绘描边先铺一层更宽的墨线再叠彩线，像彩笔压着墨稿上色。
- */
-const STAGE_HAND = {
-  ink: 0x3b2312,
-  select: 0xef6c1f,
-  selectSoft: 0xff9440,
-  multi: 0xf5a623,
-  link: 0xe0492f,
-  frame: 0xd99411,
-  autoEdge: 0xb08355,
-  meshEdge: 0x1d8ba0,
-  meshOutline: 0x7fa63f,
-  userEdge: 0xa06fc4,
-  cream: 0xfff8ea,
-  paper: 0xffe6c2,
-  leaf: 0x6b9c3c,
-} as const;
 
 export interface MeshOverlayOptions {
   /** posed triangle edges as [x0, y0, x1, y1] */
@@ -104,12 +78,35 @@ interface SlotMesh {
   vertexCount: number;
 }
 
+/** 渲染器初始化选项（偏好设置 → 渲染） */
+export interface StageRenderOptions {
+  /** GPU 后端偏好：`auto` 先试 WebGPU 再回退 WebGL */
+  preference?: 'auto' | 'webgl' | 'webgpu';
+  /** 高性能渲染：关抗锯齿、限制像素比、高功耗 GPU 优先 */
+  highPerformance?: boolean;
+}
+
+/** 骨片批处理的绘制层：同一层用同一批路径指令，最后一次性 fill / stroke */
+interface BoneBucket {
+  /** 扁平指令流：0=M(x,y) 1=L(x,y) 2=Q(cx,cy,x,y) 3=Z */
+  cmds: number[];
+  fillColor?: number;
+  fillAlpha?: number;
+  strokeColor?: number;
+  strokeWidth?: number;
+  strokeAlpha?: number;
+}
+
 /**
  * WebGL stage renderer. Every drawable (image quad or deformed mesh) is emitted as a
  * triangle mesh, so bone skew/scale and weighted skinning are represented exactly.
  */
 export class StageRenderer {
-  readonly app = new Application();
+  app = new Application();
+  /** WebGPU 起不来时是否已回退到 WebGL（设置面板 / 自检读它） */
+  backendFallback = false;
+  /** 初始化彻底失败时的错误文本（canvas 不存在时给上层显示） */
+  initError: string | null = null;
   readonly world = new Container();
   readonly overlay = new Graphics();
   /** Grid-tool edges for the current mesh; kept on its own layer so the bone wireframe
@@ -145,6 +142,13 @@ export class StageRenderer {
   private atlasHeight = 1;
   private initialized = false;
   private destroyed = false;
+  private highPerformance = true;
+  /** 骨片叠加层的分桶指令（每帧重建，键 = 层 + 样式） */
+  private boneBuckets = new Map<string, BoneBucket>();
+  private boneBucketOrder: string[] = [];
+  /** 上一帧骨片叠加层的签名：没变化就整层跳过重建（暂停 / 只动相机时） */
+  private boneOverlaySig = 0;
+  private boneOverlayVisible = false;
   /** 偏好设置：骨骼线框颜色（官方 Setting.BOColor） */
   private boneColor = 0x6cc7ff;
   /** 偏好设置：图片平滑（官方 Setting.ImageSmooth）—— 记住偏好，换纹理时沿用 */
@@ -154,22 +158,57 @@ export class StageRenderer {
 
   /** Stage backdrop is painted by CSS (`.stage`), never by Pixi: the canvas
    *  stays transparent so nothing can revert to a dark fill that swallows
-   *  dark artwork. See docs/UX-DESIGN.md "画布背景". */
-  async init(host: HTMLElement, background = 0x000000, backgroundAlpha = 0): Promise<void> {
+   *  dark artwork. See docs/UX-DESIGN.md "画布背景".
+   *
+   *  `options`（偏好设置 → 渲染）：GPU 后端偏好 + 高性能渲染。两者只在 init 生效，
+   *  改设置时由调用方重建渲染器（StageView 的 init effect 依赖它们）。 */
+  async init(
+    host: HTMLElement,
+    background = 0x000000,
+    backgroundAlpha = 0,
+    options: StageRenderOptions = {},
+  ): Promise<void> {
     if (this.initialized || this.destroyed) return;
-    await this.app.init({
+    const highPerformance = options.highPerformance ?? true;
+    const preference = options.preference ?? 'auto';
+    const dpr = window.devicePixelRatio || 1;
+    const baseOptions = {
       resizeTo: host,
       background,
       backgroundAlpha,
-      antialias: true,
+      // 高性能模式关掉 MSAA：舞台主体是贴图 + 手绘线框，抗锯齿的带宽成本高于收益
+      antialias: !highPerformance,
       autoDensity: true,
-      resolution: window.devicePixelRatio || 1,
-      preference: 'webgl',
-    } as never);
+      // 像素比封顶 1.5：高 DPI / 4K 屏上 2×~3× 的填充率是白送的帧开销
+      resolution: highPerformance ? Math.min(dpr, 1.5) : dpr,
+      powerPreference: 'high-performance',
+      failIfMajorPerformanceCaveat: false,
+    };
+    try {
+      await this.app.init({
+        ...baseOptions,
+        preference: preference === 'auto' ? ['webgpu', 'webgl'] : preference,
+      } as never);
+    } catch (error) {
+      // 某些 Edge / 驱动组合下 WebGPU 起不来（requestAdapter 成功但 init 失败）：
+      // 清掉半初始化的 Application，退回 WebGL 再试一次，别让舞台整块空白。
+      console.warn('[BoneStudio] WebGPU 初始化失败，改走 WebGL：', error);
+      try { this.app.destroy(true); } catch { /* ignore */ }
+      this.app = new Application();
+      this.backendFallback = true;
+      try {
+        await this.app.init({ ...baseOptions, preference: 'webgl' } as never);
+      } catch (retryError) {
+        console.error('[BoneStudio] 渲染器初始化失败（WebGPU 与 WebGL 都不可用）：', retryError);
+        this.initError = retryError instanceof Error ? retryError.message : String(retryError);
+        return;
+      }
+    }
     if (this.destroyed) {
       try { this.app.destroy(false, { children: true }); } catch { /* ignore */ }
       return;
     }
+    this.highPerformance = highPerformance;
     host.appendChild(this.app.canvas as HTMLCanvasElement);
     this.app.stage.addChild(this.world);
     this.app.stage.addChild(this.ghostWorld);
@@ -185,15 +224,21 @@ export class StageRenderer {
     this.initialized = true;
   }
 
-  /* ---------- 手绘描边原语（舞台线框统一走这里） ---------- */
-
-  /** 抖动偏移（世界单位）：坐标哈希，帧间稳定，不会闪。 */
-  private handJitter(x: number, y: number, px: number, seed: number): number {
-    return (
-      Math.sin(x * 0.045 + y * 0.031 + seed * 2.7) * 0.6
-      + Math.sin(y * 0.07 - x * 0.052 + seed) * 0.4
-    ) * 0.7 * px;
+  /** 实际使用的渲染后端（`webgl` / `webgpu` / 其它），给设置面板与自检用。 */
+  backend(): string {
+    if (!this.initialized) return 'none';
+    const type = (this.app.renderer as unknown as { type?: number | string }).type;
+    if (type === 1) return 'webgl';
+    if (type === 2) return 'webgpu';
+    return String(type ?? 'unknown');
   }
+
+  /** 是否处于高性能渲染模式（只影响绘制细节取舍，不影响编辑数据）。 */
+  performanceMode(): boolean {
+    return this.highPerformance;
+  }
+
+  /* ---------- 手绘描边原语（舞台线框统一走这里） ---------- */
 
   /** 手绘直线：按约 12 屏幕像素细分并加稳定抖动；短线自动退化成直线。 */
   private handLine(g: Graphics, x0: number, y0: number, x1: number, y1: number, px: number, seed = 0): void {
@@ -212,7 +257,7 @@ export class StageRenderer {
       const t = i / steps;
       const x = x0 + dx * t;
       const y = y0 + dy * t;
-      const w = this.handJitter(x, y, px, seed) * fade;
+      const w = handJitter(x, y, px, seed) * fade;
       g.lineTo(x + w, y + w * 0.5);
     }
   }
@@ -333,7 +378,7 @@ export class StageRenderer {
 
   /** 舞台盒子变了（装配模式收起时间轴之后）把画布缓冲撑到同样大。ticker 是停着的，不会自己跟上。 */
   resizeToHost(): void {
-    if (!this.initialized) return;
+    if (!this.initialized || this.destroyed) return;
     const canvas = this.app.canvas as HTMLCanvasElement | undefined;
     const host = canvas?.parentElement;
     if (!host) return;
@@ -368,7 +413,13 @@ export class StageRenderer {
     if (texture) this.setTextureSmoothing(this.smoothTexture);
   }
 
+  /** 渲染器是否还能画（重建 / 卸载期间为 false，避免碰到已销毁的显示对象） */
+  isAlive(): boolean {
+    return this.initialized && !this.destroyed;
+  }
+
   setCamera(scale: number, x: number, y: number): void {
+    if (this.destroyed) return;
     this.ghostWorld.scale.set(scale);
     this.ghostWorld.position.set(x, y);
     this.world.scale.set(scale);
@@ -388,18 +439,8 @@ export class StageRenderer {
 
   clearOverlay(): void {
     this.overlay.clear();
-  }
-
-  /**
-   * 世界原点参考：棋盘上穿过 (0, 0) 的十字线，线宽保持 1 屏幕像素。
-   */
-  private drawOriginCross(): void {
-    const px = 1 / (Math.abs(this.overlay.scale.x) || 1);
-    const span = 1e6;
-    this.overlay.setStrokeStyle({ width: px, color: 0x8a5a2e, alpha: 0.55 });
-    this.overlay.moveTo(-span, 0).lineTo(span, 0);
-    this.overlay.moveTo(0, -span).lineTo(0, span);
-    this.overlay.stroke();
+    // 有人手动清掉了叠加层：下一帧必须重建，否则签名会误判「画面没变」
+    this.boneOverlaySig = 0;
   }
 
   marqueeVisible(): boolean {
@@ -409,6 +450,9 @@ export class StageRenderer {
   /**
    * Bone wireframe overlay. highlight marks the selected bone so the editor
    * can show selection even while the wireframe is hidden.
+   *
+   * 实际绘制在 `./boneOverlay.ts`：按「层 + 样式」批处理（300+ 骨骼时指令数从上千降到 ~20），
+   * 再做视口剔除与 LOD。这里只负责：签名不变就跳过重建（暂停 / 只动悬停时几乎零开销）。
    */
   drawBoneOverlay(
     /** 每根骨骼的骨片：关节（骨钉）位置 + 世界方向角 + 长度（官方画面是"由粗到细的锥形"） */
@@ -421,158 +465,29 @@ export class StageRenderer {
     /** 框选矩形（世界坐标 x0,y0,x1,y1），拖拽时实时画出来 */
     marquee?: [number, number, number, number],
   ): void {
-    this.overlay.clear();
     this.hasMarquee = Boolean(marquee);
-    if (this.showOriginCross) this.drawOriginCross();
-    const px = 1 / (Math.abs(this.overlay.scale.x) || 1);
-    if (marquee) {
-      const [x0, y0, x1, y1] = marquee;
-      const rx = Math.min(x0, x1);
-      const ry = Math.min(y0, y1);
-      const rw = Math.abs(x1 - x0);
-      const rh = Math.abs(y1 - y0);
-      this.overlay.rect(rx, ry, rw, rh).fill({ color: STAGE_HAND.select, alpha: 0.10 });
-      this.strokeHand(this.overlay, (g) => this.handRect(g, rx, ry, rx + rw, ry + rh, px, 23), px, STAGE_HAND.select, 1.3);
-    }
-    if (selected && selected.length > 0) {
-      for (const index of selected) {
-        const point = joints[index];
-        if (!point) continue;
-        this.overlay.circle(point[0], point[1], 3.4).stroke({ width: 2.6, color: STAGE_HAND.ink, alpha: 0.75 });
-        this.overlay.circle(point[0], point[1], 3.4).stroke({ width: 1.5, color: STAGE_HAND.multi, alpha: 0.98 });
-      }
-    }
-    // 父子连线先画（在骨片下层）：从父骨片末端连到子关节。离得近时箭头钉在中点，避免贴着关节被甩动。
-    for (const link of links ?? []) {
-      const child = segments[link.joint];
-      const parent = link.parent >= 0 ? segments[link.parent] : undefined;
-      if (!child || child.hidden || !parent || parent.hidden || !joints[link.joint]) continue;
-      const fromX = parent.x + Math.cos(parent.angle) * parent.length;
-      const fromY = parent.y + Math.sin(parent.angle) * parent.length;
-      const dx = child.x - fromX;
-      const dy = child.y - fromY;
-      const dist = Math.hypot(dx, dy);
-      const size = 7 * px;
-      const near = dist < 36 * px;
-      let angle = Math.atan2(dy, dx);
-      if (dist >= 10 * px) this.linkHeading.set(link.joint, angle);
-      else angle = this.linkHeading.get(link.joint) ?? parent.angle;
-      const tipX = near ? fromX + dx * 0.5 : child.x - Math.cos(angle) * Math.min(size, dist);
-      const tipY = near ? fromY + dy * 0.5 : child.y - Math.sin(angle) * Math.min(size, dist);
-      const head = near ? Math.min(size, Math.max(4 * px, dist * 0.4)) : size;
-      this.overlay.moveTo(fromX, fromY).lineTo(child.x, child.y).stroke({ width: 3.0 * px, color: STAGE_HAND.ink, alpha: 0.8, cap: 'round' });
-      this.overlay.moveTo(fromX, fromY).lineTo(child.x, child.y).stroke({ width: 1.4 * px, color: STAGE_HAND.link, alpha: 0.95, cap: 'round' });
-      this.overlay.poly([
-        tipX, tipY,
-        tipX - Math.cos(angle - 0.45) * head, tipY - Math.sin(angle - 0.45) * head,
-        tipX - Math.cos(angle + 0.45) * head, tipY - Math.sin(angle + 0.45) * head,
-      ]).fill({ color: STAGE_HAND.link, alpha: 0.95 });
-    }
-
-    // 骨钉 + 骨片：造型直接来自 主体.svg（几何见 boneShape.generated.ts，由脚本从源文件生成，非手抄）。
-    // 绘制顺序照抄 SVG 文档顺序：环 → 连接杆 → 肩部帽 → 锥形下段 —— 连接杆上端插进环内，
-    // 肩部被下段压住只露出一顶小帽，锥面顶边线可见（这就是源文件的观感）。
-    // 环/连接杆/肩部固定屏幕尺寸（系数 s）；只有锥形下段按 ratio 沿自身轴伸缩（即示例的 scale(1 ratio)）。
-    for (const bone of segments) {
-      if (bone.hidden) continue;
-      const hovered = !!bone.hovered;
-      const lit = bone.selected;
-      // 悬停（官方 ROLLOVER_BONE 的白色高亮）与选中都提亮；工具强调色（红/青）仍然盖在最上面
-      const bright = hovered || lit;
-      const s = (BONE_PIN_PX / BONE_RING_R) * px * (this.anatomy ? 1.25 : 1) * (hovered ? 1.25 : 1);
-      const cosR = Math.cos(bone.angle - BONE_AXIS);
-      const sinR = Math.sin(bone.angle - BONE_AXIS);
-      const cos26 = Math.cos(BONE_BODY_RAD);
-      const sin26 = Math.sin(BONE_BODY_RAD);
-      // SVG 根坐标 → 世界坐标：环心为枢轴，先转到骨骼方向再各向同性缩放
-      const place = (ox: number, oy: number): [number, number] => {
-        const dx = ox - BONE_SHAPE.ring.cx;
-        const dy = oy - BONE_SHAPE.ring.cy;
-        return [bone.x + (dx * cosR - dy * sinR) * s, bone.y + (dx * sinR + dy * cosR) * s];
-      };
-      // body 组（translate + rotate）局部坐标 → SVG 根坐标
-      const bodyRoot = (bx: number, by: number): [number, number] => [
-        BONE_SHAPE.body.tx + bx * cos26 - by * sin26,
-        BONE_SHAPE.body.ty + bx * sin26 + by * cos26,
-      ];
-      const xfBody = (x: number, y: number): [number, number] => { const r = bodyRoot(x, y); return place(r[0], r[1]); };
-      const style = {
-        fill: bone.accent === 'red' ? 0xe0492f : bright ? STAGE_HAND.cream : STAGE_HAND.paper,
-        fillAlpha: bone.accent === 'red' || bright ? 1 : 0.85,
-        dark: bone.accent === 'cyan' ? 0x1d8ba0 : lit ? 0xb4511a : STAGE_HAND.ink,
-        light: bright ? STAGE_HAND.cream : 0xfff2dc,
-        lightAlpha: bright ? 1 : 0.9,
-      };
-
-      // 环（SVG #ring）：外深内浅两圈描边，画在最下层 —— 连接杆上端会插进环里
-      const ringR = BONE_RING_R * s;
-      this.overlay.circle(bone.x, bone.y, ringR).stroke({ width: BONE_SHAPE.ring.outerWidth * s, color: style.dark, alpha: 0.9 });
-      this.overlay.circle(bone.x, bone.y, ringR).stroke({ width: BONE_SHAPE.ring.innerWidth * s, color: style.light, alpha: style.lightAlpha });
-
-      if (bone.length > 0) {
-        // 连接杆（SVG #connector）：上端插进环内，下端由肩部压住
-        this.paintShape(BONE_SHAPE.connector, place, s, style);
-        // 肩部帽（SVG #shoulder）：固定尺寸，不随长度伸缩
-        this.paintShape(BONE_SHAPE.shoulder, xfBody, s, style);
-        // 锥形下段（SVG #lower-length）：沿自身轴伸缩，锥尖够到骨骼末端（线性映射误差 < 0.1 单位）
-        const ratio = (bone.length / s - BONE_SHAPE.anchorDistance) / BONE_SHAPE.lowerLength;
-        if (ratio > 0) {
-          const xfLower = (x: number, y: number): [number, number] => xfBody(
-            x * BONE_SHAPE.lowerScale.x + BONE_SHAPE.anchor.tx,
-            y * BONE_SHAPE.lowerScale.y * ratio + BONE_SHAPE.anchor.ty,
-          );
-          this.paintShape(BONE_SHAPE.lower, xfLower, s, style);
-        }
-      }
-    }
-  }
-
-  /** 把 SVG 命令数组描到叠加层上（xf：SVG 根坐标 → 世界坐标） */
-  private traceShape(commands: readonly BoneShapeCommand[], xf: (x: number, y: number) => [number, number]): void {
-    for (const c of commands) {
-      if (c[0] === 'M') {
-        const p = xf(c[1], c[2]);
-        this.overlay.moveTo(p[0], p[1]);
-      } else if (c[0] === 'L') {
-        const p = xf(c[1], c[2]);
-        this.overlay.lineTo(p[0], p[1]);
-      } else if (c[0] === 'Q') {
-        const q = xf(c[1], c[2]);
-        const p = xf(c[3], c[4]);
-        this.overlay.quadraticCurveTo(q[0], q[1], p[0], p[1]);
-      } else {
-        this.overlay.closePath();
-      }
-    }
-  }
-
-  /**
-   * 画一段 SVG 造型：源文件里的 `#aeaeae` 换成状态色（fill/浅描边），`#383838` 换成深描边色，
-   * 线宽按 s 缩放；源文件的圆角线帽/线接照抄。
-   */
-  private paintShape(
-    paths: readonly BoneShapePath[],
-    xf: (x: number, y: number) => [number, number],
-    s: number,
-    style: { fill: number; fillAlpha: number; dark: number; light: number; lightAlpha: number },
-  ): void {
-    for (const path of paths) {
-      if (!path.fill && !path.stroke) continue;
-      this.traceShape(path.commands, xf);
-      if (path.fill) {
-        this.overlay.fill({ color: path.fill === '#aeaeae' ? style.fill : hexToNum(path.fill), alpha: style.fillAlpha });
-      }
-      if (path.stroke) {
-        const light = path.stroke === '#aeaeae';
-        this.overlay.stroke({
-          width: (path.strokeWidth ?? 2.5) * s,
-          color: light ? style.light : style.dark,
-          alpha: light ? style.lightAlpha : 0.9,
-          cap: 'round',
-          join: 'round',
-        });
-      }
-    }
+    if (this.destroyed) return;
+    const input = {
+      screenWidth: this.app.screen.width,
+      screenHeight: this.app.screen.height,
+      scale: this.overlay.scale.x,
+      panX: this.overlay.position.x,
+      panY: this.overlay.position.y,
+      segments,
+      joints,
+      links: links ?? [],
+      selected: selected ?? [],
+      marquee,
+      showOriginCross: this.showOriginCross,
+      anatomy: this.anatomy,
+      linkHeading: this.linkHeading,
+    };
+    const sig = boneOverlaySignature(input);
+    if (sig === this.boneOverlaySig && this.boneOverlayVisible === this.initialized) return;
+    this.boneOverlaySig = sig;
+    this.boneOverlayVisible = this.initialized;
+    this.overlay.clear();
+    drawBoneOverlayLayer(this.overlay, input);
   }
 
   /**
@@ -807,6 +722,7 @@ export class StageRenderer {
   }
 
   draw(items: RenderItem[]): void {
+    if (this.destroyed) return;
     const order: Mesh[] = [];
     this.paint(items, this.meshes, this.world, '', undefined, true, order);
     syncChildOrder(this.world, order);
@@ -937,7 +853,7 @@ export class StageRenderer {
   }
 
   render(): void {
-    if (!this.initialized) return;
+    if (!this.initialized || this.destroyed) return;
     this.app.renderer.render(this.app.stage);
   }
 

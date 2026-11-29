@@ -63,6 +63,34 @@ describe('atlas packing', () => {
     expect(spine[0].regions.map((r) => r.name).sort()).toEqual(['a', 'b', 'c', 'd']);
   });
 
+  it('parses a Spine atlas whose region attributes are not indented', () => {
+    // 实测样本（爱给网导出的 char000204.atlas，Spine 4.x）：区域属性行顶格写，
+    // 旧解析器靠缩进判定，会把 `bounds:...` 当成区域名，区域全变 0 尺寸（贴图整张丢失）。
+    const text = [
+      'page.png',
+      'size:1937,1159',
+      'filter:Linear,Linear',
+      'pma:true',
+      'Body1_touchB',
+      'bounds:1666,855,241,302',
+      'Clothes_1',
+      'bounds:646,847,287,310',
+      'Eye1_normal',
+      'bounds:1757,14,61,32',
+      'rotate:90',
+    ].join('\n');
+    const pages = parseSpineAtlas(text);
+    expect(pages).toHaveLength(1);
+    expect([pages[0].width, pages[0].height]).toEqual([1937, 1159]);
+    expect(pages[0].regions.map((r) => r.name)).toEqual(['Body1_touchB', 'Clothes_1', 'Eye1_normal']);
+    const [body, clothes, eye] = pages[0].regions;
+    expect([body.x, body.y, body.width, body.height]).toEqual([1666, 855, 241, 302]);
+    expect([clothes.x, clothes.y, clothes.width, clothes.height]).toEqual([646, 847, 287, 310]);
+    expect([eye.x, eye.y, eye.width, eye.height]).toEqual([1757, 14, 61, 32]);
+    expect(eye.rotate).toBe(90);
+    expect(body.rotate ?? 0).toBe(0);
+  });
+
   describe.skipIf(!hasFixture)('re-packing a shipped project', () => {
     it('preserves every sub-texture pixel and size', () => {
       const source = decodePng(readFileSync(TEX_PNG));

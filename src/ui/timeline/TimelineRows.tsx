@@ -41,16 +41,29 @@ export interface TimelineRowsProps {
   scaleFactor: number;
   onScaleHandleDown: (event: ReactPointerEvent<HTMLSpanElement>) => void;
   empty?: ReactNode;
+  /** 轨道区滚动位置（px）：只渲染可见区间内的行（337 骨骼 = 339 行、1.6 万个 DOM 节点） */
+  scrollTop?: number;
+  /** 轨道区可视高度（px） */
+  viewportHeight?: number;
 }
 
 interface Band { x0: number; y0: number; x1: number; y1: number }
 const DRAG_PX = 4;
+/** 视口外多渲染几行，滚动时不露白 */
+const OVERSCAN_ROWS = 6;
 
 export function TimelineRows(props: TimelineRowsProps) {
   const { lanes, rs, startIndex, laneWidth } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const [band, setBand] = useState<Band | null>(null);
   const grid = gridBackground(rs, startIndex);
+  // 虚拟滚动：只把可见行（+ 少量 overscan）交给自己渲染，行高固定 TL.ROW_H
+  const rowH = TL.ROW_H;
+  const total = lanes.length;
+  const viewportH = props.viewportHeight && props.viewportHeight > 0 ? props.viewportHeight : total * rowH;
+  const firstRow = Math.max(0, Math.min(total, Math.floor((props.scrollTop ?? 0) / rowH) - OVERSCAN_ROWS));
+  const lastRow = Math.max(firstRow, Math.min(total, Math.ceil(((props.scrollTop ?? 0) + viewportH) / rowH) + OVERSCAN_ROWS));
+  const visibleLanes = firstRow === 0 && lastRow === total ? lanes : lanes.slice(firstRow, lastRow);
   const trackKeys = new Set(props.trackSelection.map((ref) => `${ref.channel}@${Math.round(ref.frame)}`));
   const tracks = new Map(lanes.flatMap((lane) => (lane.kind === 'track' || lane.kind === 'trackChan') ? [[lane.track.id, lane.track] as const] : []));
   const selectLane = (lane: Lane) => {
@@ -66,14 +79,17 @@ export function TimelineRows(props: TimelineRowsProps) {
   const lanePicked = (lane: Lane) => lane.keys.some((key) => (lane.kind === 'bone' || lane.kind === 'chan'
     ? props.isPicked(lane.row.name, key.frame, lane.kind === 'chan' ? lane.channel : undefined)
     : false));
-  const pickedRows = lanes.map((lane, index) => (lanePicked(lane) ? index : -1)).filter((index) => index >= 0);
+  // 只对已渲染的行算「是否被选中」：337 骨骼时全量遍历是每次重渲染 4 万次比较
+  const pickedRows: number[] = [];
+  visibleLanes.forEach((lane, index) => { if (lanePicked(lane)) pickedRows.push(firstRow + index); });
   const sel = props.selection;
+  // 选中框只在跨越已渲染行时画；行坐标仍按绝对下标（.dbtl-rows 的绝对定位原点是 padding 之前）
   const box = sel.count > 1 && sel.max > sel.min && pickedRows.length > 0
     ? {
       left: TL.NAME_W + frameToX(sel.min, rs, startIndex) - TL.KEY_W / 2 - 2 + props.shiftPx,
       width: (sel.max - sel.min) * rs.pxPerFrame * props.scaleFactor + TL.KEY_W + 4,
-      top: pickedRows[0] * TL.ROW_H,
-      height: (pickedRows[pickedRows.length - 1] - pickedRows[0] + 1) * TL.ROW_H - 1,
+      top: pickedRows[0] * rowH,
+      height: (pickedRows[pickedRows.length - 1] - pickedRows[0] + 1) * rowH - 1,
     }
     : null;
 
@@ -142,8 +158,13 @@ export function TimelineRows(props: TimelineRowsProps) {
   };
 
   return (
-    <div className="dbtl-rows" ref={hostRef} onPointerDown={startBand}>
-      {lanes.map((lane) => {
+    <div
+      className="dbtl-rows"
+      ref={hostRef}
+      onPointerDown={startBand}
+      style={{ paddingTop: firstRow * rowH, paddingBottom: Math.max(0, (total - lastRow) * rowH) }}
+    >
+      {visibleLanes.map((lane) => {
         const isBone = lane.kind === 'bone' || lane.kind === 'chan';
         const selected = rowSelected(lane);
         const open = lane.kind === 'bone' ? props.openBones.has(lane.row.name)

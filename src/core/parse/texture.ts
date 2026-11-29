@@ -75,6 +75,12 @@ export interface SpineAtlasPage {
  */
 export function parseSpineAtlas(text: string): SpineAtlasPage[] {
   const PAGE_KEYS = new Set(['size', 'format', 'filter', 'repeat', 'pma', 'scale']);
+  /**
+   * 区域级键。有些导出器（本仓实测的 `char000204.atlas`，爱给网 / Spine 4.x 导出）
+   * **不缩进**区域属性行，只靠 `key: value` 的键名区分 —— 所以不能只看缩进，
+   * 已知键一律当作上一条区域名的属性。
+   */
+  const REGION_KEYS = new Set(['xy', 'bounds', 'size', 'orig', 'offsets', 'offset', 'rotate', 'index', 'degrees']);
   const lines = text.split(/\r?\n/);
   const pages: SpineAtlasPage[] = [];
   let page: SpineAtlasPage | null = null;
@@ -128,6 +134,11 @@ export function parseSpineAtlas(text: string): SpineAtlasPage[] {
       const key = colon > 0 ? trimmed.slice(0, colon).trim().toLowerCase() : '';
       // page-level attribute (size/format/filter/repeat) before any region
       if (page && !region && colon > 0 && PAGE_KEYS.has(key)) {
+        applyValue(key, trimmed.slice(colon + 1).trim());
+        continue;
+      }
+      // 不缩进的区域属性行（见 REGION_KEYS 注释）
+      if (page && region && colon > 0 && REGION_KEYS.has(key)) {
         applyValue(key, trimmed.slice(colon + 1).trim());
         continue;
       }
