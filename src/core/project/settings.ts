@@ -13,6 +13,16 @@
 /** GPU 后端偏好：`auto` = 先试 WebGPU，失败回退 WebGL（Pixi 的默认顺序） */
 export type RendererPreference = 'auto' | 'webgl' | 'webgpu';
 
+/**
+ * 界面主题偏好：
+ *   - `system` 跟随系统亮暗（`prefers-color-scheme`）
+ *   - `dark`   固定深色（专业深色工具风）
+ *   - `light`  固定浅色（浅色扁平效率风）
+ */
+export type ThemePreference = 'system' | 'dark' | 'light';
+
+export const THEME_PREFERENCES: readonly ThemePreference[] = ['system', 'dark', 'light'];
+
 export interface StudioSettings {
   /** 图片平滑显示：true = 线性过滤（可能发糊），false = 最近邻（锐利） */
   imageSmooth: boolean;
@@ -26,6 +36,8 @@ export interface StudioSettings {
   rendererPreference: RendererPreference;
   /** 高性能渲染：优先帧率（关闭抗锯齿、限制像素比、高功耗 GPU 优先） */
   highPerformance: boolean;
+  /** 界面主题：跟随系统 / 固定深色 / 固定浅色 */
+  theme: ThemePreference;
 }
 
 export const SETTINGS_KEY = 'bonestudio.settings';
@@ -38,6 +50,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   deleteConfirmation: true,
   rendererPreference: 'auto',
   highPerformance: true,
+  theme: 'system',
 };
 
 /** 读取设置；解析失败或字段非法时回落到默认值（逐字段校验，不整份丢弃）。 */
@@ -61,6 +74,7 @@ export function readSettings(storage: Pick<globalThis.Storage, 'getItem'> | null
     out.rendererPreference = parsed.rendererPreference;
   }
   if (typeof parsed.highPerformance === 'boolean') out.highPerformance = parsed.highPerformance;
+  if (parsed.theme === 'system' || parsed.theme === 'dark' || parsed.theme === 'light') out.theme = parsed.theme;
   return out;
 }
 

@@ -7,24 +7,24 @@
 import { BONE_SHAPE } from './boneShape.generated';
 
 /**
- * 舞台叠加层的手绘配色（与 UI 主题 `06-handdrawn-theme.css` 同源）：
- * 选中主橙、悬停浅橙、多选琥珀、父子链朱红、网格湖青 / 草绿 / 紫。
- * `ink` 是描边墨色：所有手绘描边先铺一层更宽的墨线再叠彩线，像彩笔压着墨稿上色。
+ * 舞台叠加层配色（与 UI 主题 token 同源：`01-tokens-base.css` 的 accent / ok / warn / rec）：
+ * 选中主蓝、悬停浅蓝、多选琥珀、父子链红、网格青 / 绿 / 紫。
+ * `ink` 是描边墨色：所有描边先铺一层更宽的墨线再叠彩线，保证浅底深底都读得清。
  */
 export const STAGE_HAND = {
-  ink: 0x3b2312,
-  select: 0xef6c1f,
-  selectSoft: 0xff9440,
-  multi: 0xf5a623,
-  link: 0xe0492f,
-  frame: 0xd99411,
-  autoEdge: 0xb08355,
-  meshEdge: 0x1d8ba0,
-  meshOutline: 0x7fa63f,
-  userEdge: 0xa06fc4,
-  cream: 0xfff8ea,
-  paper: 0xffe6c2,
-  leaf: 0x6b9c3c,
+  ink: 0x1b2029,
+  select: 0x3b82f6,
+  selectSoft: 0x60a5fa,
+  multi: 0xf59e0b,
+  link: 0xef4444,
+  frame: 0xf59e0b,
+  autoEdge: 0x8b93a1,
+  meshEdge: 0x22d3ee,
+  meshOutline: 0x4ade80,
+  userEdge: 0xc084fc,
+  cream: 0xffffff,
+  paper: 0xe9edf4,
+  leaf: 0x22c55e,
 } as const;
 
 /** 骨片环半径（SVG 设计单位） */

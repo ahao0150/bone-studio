@@ -65,6 +65,7 @@ import { useStageMenuActions } from './app/useStageMenuActions';
 import { useTimelineActions } from './app/useTimelineActions';
 import { armatureHasMesh, resolveFallbackTool } from './app/toolPolicy';
 import { useToolSelection } from './app/useToolSelection';
+import { useThemePreference, resolveTheme } from './app/useTheme';
 import {
   setBoneTransform, snapshotArmature, type BoneTransformValues,
 } from '../core/editing';
@@ -251,12 +252,13 @@ export function App() {
   const [focusArea, setFocusArea] = useState<'stage' | 'timeline'>('stage');
   const [backgroundId, setBackgroundId] = useState<string>(() => {
     const saved = window.localStorage.getItem('bonestudio.background');
-    const migrated = window.localStorage.getItem('bonestudio.background.dark');
-    if (!migrated) {
+    if (!window.localStorage.getItem('bonestudio.background.dark')) {
       window.localStorage.setItem('bonestudio.background.dark', '1');
     }
-    // 手绘主题：首次进入 / 旧默认棋盘 → 暖纸底；用户显式选过的其它背景优先
-    if (!saved || saved === 'checker') return 'paper';
+    // 专业工具主题：旧的手绘暖纸底（paper）与棋盘底都归位到「随主题的棋盘」
+    if (!saved || saved === 'paper' || saved === 'checker' || saved === 'checkerDark') {
+      return resolveTheme(readSettings(window.localStorage).theme) === 'dark' ? 'checkerDark' : 'checker';
+    }
     return saved;
   });
   const [bboxMode, setBboxMode] = useState<'add' | 'delete' | null>(null);
@@ -270,6 +272,8 @@ export function App() {
     setReveal((prev) => ({ name, token: (prev?.token ?? 0) + 1 }));
   }, []);
   const [settings, setSettings] = useState<StudioSettings>(() => readSettings(window.localStorage));
+  // 主题：跟随系统 / 固定深色 / 固定浅色 —— 写 html[data-theme]，CSS token 层跟随
+  const resolvedTheme = useThemePreference(settings.theme);
   const [hotkeys, setHotkeys] = useState<Record<string, string>>(() => readHotkeys(window.localStorage));
   const [locale, setLocaleState] = useState<Locale>(() => readLocale(window.localStorage));
   setLocale(locale);
@@ -618,6 +622,14 @@ export function App() {
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [hasDirtyDocuments, requestCloseWindow]);
+
+  // 舞台默认棋盘底跟随亮暗（用户选了其它背景则不动）
+  useEffect(() => {
+    setBackgroundId((current) => {
+      if (current !== 'checker' && current !== 'checkerDark') return current;
+      return resolvedTheme === 'dark' ? 'checkerDark' : 'checker';
+    });
+  }, [resolvedTheme]);
 
   useEffect(() => { writeSettings(window.localStorage, settings); }, [settings]);
   useEffect(() => { writeHotkeys(window.localStorage, hotkeys); }, [hotkeys]);

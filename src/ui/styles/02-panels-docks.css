@@ -146,7 +146,7 @@
   background: transparent; border: 0; border-radius: var(--radius-sm);
   padding: 0 10px; color: var(--text-dim); font-size: 11.5px; font-weight: 500; cursor: pointer;
 }
-.tabs > button:hover { color: var(--text-bright); background: rgba(255, 255, 255, 0.05); }
+.tabs > button:hover { color: var(--text-bright); background: var(--bg-hover); }
 .tabs > button.active {
   color: var(--text-bright); background: var(--bg-panel);
   box-shadow: inset 0 0 0 1px var(--line-soft), var(--inner-highlight);
@@ -287,8 +287,8 @@
 .order-row[data-order-dir="1"] .order-mark { color: var(--warn); }
 /* 旗杆三档：白（无键）/ 红（当前帧有键）/ 黄（顺序改过没落帧）—— 官方 `_10740` */
 .order-key { color: var(--text-dim); }
-.order-key.state-1 { color: var(--rec); border-color: rgba(240, 93, 102, 0.45); background: var(--danger-bg); }
-.order-key.state-2 { color: var(--warn); border-color: rgba(245, 183, 79, 0.45); background: rgba(245, 183, 79, 0.14); }
+.order-key.state-1 { color: var(--rec); border-color: var(--rec); background: var(--danger-bg); }
+.order-key.state-2 { color: var(--warn); border-color: var(--warn); background: var(--warn-bg); }
 
 /* ---------- tab strip menu (P-19) ---------- */
 .tab-menu {

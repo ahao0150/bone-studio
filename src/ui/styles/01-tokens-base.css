@@ -1,111 +1,200 @@
 /* ==========================================================================
-   BoneStudio "Paper Workshop" Design System — Tokens & Base Primitives
-   2D 手绘游戏风：暖橙纸面、墨线描边、硬投影、手写字体。
+   BoneStudio "Professional Tool" Design System — Tokens & Base Primitives
+   双主题语义 token：浅色 = 浅色扁平效率风，深色 = 专业深色工具风。
+   颜色全部走变量，切换只改 html[data-theme]；尺寸/行高契约两套一致。
    ========================================================================== */
 :root {
   color-scheme: light;
 
-  /* 纸面层次：桌面（最外）→ 纸板 → 纸页，由暖到亮 */
-  --bg-app: #f7c68d;
-  --bg-sunken: #ffe7ca;
-  --bg-input: #fffdf5;
-  --bg-panel-alt: #fff0d8;
-  --bg-panel: #fff8ea;
-  --bg-header: #ffd39c;
-  --bg-elevated: #ffe6c2;
-  --bg-hover: #ffd9ae;
-  --bg-doc: #fff2dc;
-  --bg-row: #fff8ea;
-  --bg-row-alt: #fff0d9;
+  /* 表面层次：桌面（最外）→ 面板 → 输入 */
+  --bg-app: #e9ebef;
+  --bg-sunken: #e2e5ea;
+  --bg-input: #ffffff;
+  --bg-panel-alt: #f6f7f9;
+  --bg-panel: #ffffff;
+  --bg-header: #f1f3f6;
+  --bg-elevated: #ffffff;
+  --bg-hover: #eef1f5;
+  --bg-doc: #ffffff;
+  --bg-row: #ffffff;
+  --bg-row-alt: #f7f8fa;
 
-  /* 橙系主色 + 朱红 AI 色 */
-  --accent: #ef6c1f;
-  --accent-soft: #ff9440;
-  --accent-bg: rgba(239, 108, 31, 0.15);
-  --accent-border: rgba(190, 88, 26, 0.48);
-  --ai-accent: #e0492f;
-  --ai-soft: #ff7a4d;
-  --ai-bg: rgba(224, 73, 47, 0.13);
-  --ai-border: rgba(224, 73, 47, 0.40);
-  --ai-grad: linear-gradient(135deg, #ffa63d 0%, #f2542d 100%);
-  --bg-active: rgba(239, 108, 31, 0.20);
-  --ok: #5c9a34;
-  --warn: #d99411;
-  --rec: #dd3d2c;
-  --danger-bg: rgba(221, 61, 44, 0.13);
+  /* 蓝系主色 + 紫 AI 色 */
+  --accent: #2563eb;
+  --accent-soft: #3b82f6;
+  --accent-bg: rgba(37, 99, 235, 0.10);
+  --accent-border: rgba(37, 99, 235, 0.32);
+  --on-accent: #ffffff;
+  --ai-accent: #7c3aed;
+  --ai-soft: #8b5cf6;
+  --ai-bg: rgba(124, 58, 237, 0.09);
+  --ai-border: rgba(124, 58, 237, 0.28);
+  --ai-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  --ai-grad-soft: linear-gradient(135deg, rgba(99, 102, 241, 0.14), rgba(139, 92, 246, 0.12));
+  --bg-active: rgba(37, 99, 235, 0.12);
+  --ok: #16a34a;
+  --ok-bg: rgba(22, 163, 74, 0.10);
+  --ok-border: rgba(22, 163, 74, 0.34);
+  --warn: #d97706;
+  --warn-bg: rgba(217, 119, 6, 0.12);
+  --rec: #dc2626;
+  --danger-bg: rgba(220, 38, 38, 0.09);
+  --danger-text: #b91c1c;
 
-  /* 文字与墨线层级 */
-  --text: #4b2a14;
-  --text-dim: #7d5230;
-  --text-mute: #a87a52;
-  --text-bright: #2b1608;
-  --line: rgba(120, 72, 34, 0.20);
-  --line-soft: rgba(120, 72, 34, 0.28);
-  --line-strong: rgba(120, 72, 34, 0.46);
+  /* 文字与分隔线层级 */
+  --text: #23282f;
+  --text-dim: #565f6b;
+  --text-mute: #858e9b;
+  --text-bright: #0d1117;
+  --line: rgba(15, 23, 42, 0.09);
+  --line-soft: rgba(15, 23, 42, 0.13);
+  --line-strong: rgba(15, 23, 42, 0.20);
 
   /* 时间轴语义色（被 04-timeline-sheet.css 消费） */
-  --tl-playhead: #e2462b;
-  --tl-endline: #b3391f;
-  --tl-loop: #1d8ba0;
-  --tl-key: #8a5325;
-  --tl-key-sel: #f5a623;
+  --tl-playhead: #dc2626;
+  --tl-endline: #991b1b;
+  --tl-loop: #0e7490;
+  --tl-key: #64748b;
+  --tl-key-sel: #f59e0b;
   --key: var(--tl-key);
   --key-sel: var(--tl-key-sel);
-  --track-a: #e98a3c;
-  --track-b: #dd6b46;
-  --track-c: #7fa63f;
-  --track-d: #a06fc4;
+  --track-a: #3b82f6;
+  --track-b: #06b6d4;
+  --track-c: #22c55e;
+  --track-d: #a855f7;
 
   /* 圆角、玻璃与层次 */
-  --radius-xs: 4px;
-  --radius-sm: 7px;
-  --radius: 9px;
-  --radius-md: 12px;
-  --radius-lg: 15px;
-  --inner-highlight: inset 0 -2px 0 rgba(150, 88, 36, 0.10);
-  --glass-bg: rgba(255, 246, 230, 0.94);
-  --glass-border: rgba(120, 72, 34, 0.34);
-  --shadow-float: 4px 5px 0 rgba(88, 50, 20, 0.20), 0 14px 26px rgba(88, 50, 20, 0.16);
-  --shadow-dialog: 7px 8px 0 rgba(88, 50, 20, 0.22), 0 24px 48px rgba(88, 50, 20, 0.24);
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --inner-highlight: inset 0 -1px 0 rgba(15, 23, 42, 0.04);
+  --glass-bg: rgba(255, 255, 255, 0.94);
+  --glass-border: rgba(15, 23, 42, 0.14);
+  --shadow-float: 0 2px 8px rgba(15, 23, 42, 0.10);
+  --shadow-dialog: 0 12px 32px rgba(15, 23, 42, 0.16);
+  --shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+  --scrim: rgba(15, 23, 42, 0.38);
+  --scroll-thumb: rgba(15, 23, 42, 0.24);
+  --scroll-thumb-hover: rgba(15, 23, 42, 0.40);
+  --workspace-image: none;
+  /* 透明背景棋盘（缩略预览 / 取色器） */
+  --checker-a: #e6e8ec;
+  --checker-b: #ffffff;
 
-  /* ---- 手绘主题扩展 token ---- */
-  --ink: #3b2312;
-  --ink-2: #6a4425;
-  --ink-25: rgba(59, 35, 18, 0.25);
-  --ink-35: rgba(59, 35, 18, 0.35);
-  --hd-radius: 13px;
-  --hd-radius-squiggle: 14px 9px 15px 8px / 9px 14px 8px 15px;
-  --hd-shadow: 3px 3px 0 rgba(59, 35, 18, 0.22);
-  --hd-shadow-sm: 2px 2px 0 rgba(59, 35, 18, 0.20);
-  --hd-shadow-lg: 7px 8px 0 rgba(59, 35, 18, 0.22);
-  --hd-mark: #ffd85e;
-  --hd-teal: #1d8ba0;
-  --hd-leaf: #6b9c3c;
-  --hd-violet: #a06fc4;
-  --hd-coral: #ef5b3c;
-  /* 再生纸斑点：两层错位点阵 */
-  --hd-paper-tex:
-    radial-gradient(rgba(168, 110, 52, 0.13) 1px, transparent 1.4px) 0 0 / 7px 7px,
-    radial-gradient(rgba(168, 110, 52, 0.08) 1px, transparent 1.4px) 3px 4px / 11px 11px;
-  /* 斜排线（像彩铅笔触） */
-  --hd-hatch: repeating-linear-gradient(45deg, rgba(168, 110, 52, 0.07) 0 2px, transparent 2px 7px);
-  --hd-font: "Segoe Print", "LXGW WenKai", "Xingkai SC", "STXingkai", "Kaiti SC", "STKaiti", KaiTi, "楷体", "Microsoft YaHei", system-ui, sans-serif;
-  --hd-font-title: "Segoe Print", "STKaiti", "Kaiti SC", KaiTi, "楷体", "Microsoft YaHei", system-ui, sans-serif;
+  /* ---- 兼容槽位：06 主题层消费（值已改为专业工具风，不再手绘） ---- */
+  --ink: #14181f;
+  --ink-2: #3d4652;
+  --ink-25: rgba(15, 23, 42, 0.10);
+  --ink-35: rgba(15, 23, 42, 0.16);
+  --hd-radius: 8px;
+  --hd-radius-squiggle: 8px;
+  --hd-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --hd-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --hd-shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.16);
+  --hd-mark: #dbeafe;
+  --hd-teal: #0e7490;
+  --hd-leaf: #15803d;
+  --hd-violet: #7c3aed;
+  --hd-coral: #dc2626;
+  /* 背景纹理两套主题都关闭：扁平面板 */
+  --hd-paper-tex: none;
+  --hd-hatch: none;
+  --hd-font: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --hd-font-title: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
 
   --row-h: 25px;
   --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
 }
 
+/* ---- 深色：专业深色工具风（低饱和中性面 + 冷蓝强调） ---- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-app: #14161a;
+  --bg-sunken: #0f1114;
+  --bg-input: #171a1f;
+  --bg-panel-alt: #1f2329;
+  --bg-panel: #1b1e24;
+  --bg-header: #23272e;
+  --bg-elevated: #272c34;
+  --bg-hover: #2c323b;
+  --bg-doc: #1a1d22;
+  --bg-row: #1b1e24;
+  --bg-row-alt: #212429;
+
+  --accent: #3b82f6;
+  --accent-soft: #60a5fa;
+  --accent-bg: rgba(96, 165, 250, 0.16);
+  --accent-border: rgba(96, 165, 250, 0.42);
+  --on-accent: #ffffff;
+  --ai-accent: #a78bfa;
+  --ai-soft: #c4b5fd;
+  --ai-bg: rgba(167, 139, 250, 0.14);
+  --ai-border: rgba(167, 139, 250, 0.38);
+  --ai-grad: linear-gradient(135deg, #7c3aed 0%, #a78bfa 100%);
+  --ai-grad-soft: linear-gradient(135deg, rgba(124, 58, 237, 0.24), rgba(167, 139, 250, 0.18));
+  --bg-active: rgba(96, 165, 250, 0.20);
+  --ok: #22c55e;
+  --ok-bg: rgba(34, 197, 94, 0.16);
+  --ok-border: rgba(34, 197, 94, 0.40);
+  --warn: #f59e0b;
+  --warn-bg: rgba(245, 158, 11, 0.16);
+  --rec: #ef4444;
+  --danger-bg: rgba(239, 68, 68, 0.14);
+  --danger-text: #fca5a5;
+
+  --text: #d3d8e0;
+  --text-dim: #9aa4b2;
+  --text-mute: #6b7482;
+  --text-bright: #f3f6fa;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-soft: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.16);
+
+  --tl-playhead: #f87171;
+  --tl-endline: #fca5a5;
+  --tl-loop: #22d3ee;
+  --tl-key: #94a3b8;
+  --tl-key-sel: #fbbf24;
+  --track-a: #60a5fa;
+  --track-b: #22d3ee;
+  --track-c: #4ade80;
+  --track-d: #c084fc;
+
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --glass-bg: rgba(27, 30, 36, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --shadow-float: 0 6px 18px rgba(0, 0, 0, 0.50);
+  --shadow-dialog: 0 20px 48px rgba(0, 0, 0, 0.62);
+  --shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.40);
+  --scrim: rgba(0, 0, 0, 0.58);
+  --scroll-thumb: rgba(255, 255, 255, 0.18);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.30);
+  --checker-a: #22262c;
+  --checker-b: #171a1f;
+
+  --ink: #e8edf4;
+  --ink-2: #aeb8c4;
+  --ink-25: rgba(0, 0, 0, 0.32);
+  --ink-35: rgba(0, 0, 0, 0.46);
+  --hd-shadow: 0 2px 6px rgba(0, 0, 0, 0.40);
+  --hd-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --hd-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --hd-mark: rgba(96, 165, 250, 0.28);
+  --hd-teal: #22d3ee;
+  --hd-leaf: #4ade80;
+  --hd-violet: #c084fc;
+  --hd-coral: #f87171;
+}
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
-  /* 木桌：暖橙底 + 斜向木纹 + 角落光斑 */
+  /* 工作台底色：扁平纯色（不再有木纹 / 纸斑） */
   background-color: var(--bg-app);
-  background-image:
-    radial-gradient(circle at 18% 12%, rgba(255, 245, 220, 0.80), transparent 52%),
-    radial-gradient(circle at 84% 80%, rgba(226, 138, 58, 0.26), transparent 58%),
-    repeating-linear-gradient(0deg, rgba(146, 84, 32, 0.055) 0 2px, transparent 2px 7px),
-    repeating-linear-gradient(90deg, rgba(146, 84, 32, 0.045) 0 2px, transparent 2px 11px);
+  background-image: var(--workspace-image);
   color: var(--text);
   font: 12.5px/1.5 var(--hd-font);
   letter-spacing: 0.01em;
@@ -118,7 +207,7 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 select {
   background: var(--bg-input); color: var(--text);
-  border: 1.5px solid var(--line-strong); border-radius: 8px 6px 9px 7px;
+  border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
   padding: 2px 6px; outline: none;
   transition: border-color .12s ease, box-shadow .12s ease;
 }
@@ -147,11 +236,11 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 .btn:disabled { opacity: 0.4; cursor: default; }
 
 .btn-primary {
-  background: var(--accent); border-color: var(--ink-2); color: #fffaf0;
-  box-shadow: inset 0 -2px 0 rgba(120, 52, 12, 0.35), 2px 2px 0 var(--ink-25);
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+  box-shadow: var(--inner-highlight);
 }
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-soft); border-color: var(--ink); color: #fffaf0;
+  background: var(--accent-soft); border-color: var(--accent-soft); color: var(--on-accent);
 }
 
 .btn-ghost {
@@ -161,10 +250,10 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 .btn-ghost:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line); color: var(--text-bright); }
 
 .btn-danger {
-  background: var(--danger-bg); border-color: rgba(221, 61, 44, 0.48); color: #a8301f;
+  background: var(--danger-bg); border-color: var(--rec); color: var(--danger-text);
   box-shadow: var(--inner-highlight);
 }
-.btn-danger:hover:not(:disabled) { background: var(--rec); border-color: #ff7a5e; color: #fffaf0; }
+.btn-danger:hover:not(:disabled) { background: var(--rec); border-color: var(--rec); color: var(--on-accent); }
 
 .seg-control {
   display: inline-flex; align-items: center; gap: 2px; padding: 2px;
@@ -177,7 +266,7 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
   color: var(--text-dim); font-size: 11px; font-weight: 500; cursor: pointer;
   white-space: nowrap;
 }
-.seg-btn:hover:not(:disabled) { color: var(--text-bright); background: rgba(239, 108, 31, 0.12); }
+.seg-btn:hover:not(:disabled) { color: var(--text-bright); background: var(--accent-bg); }
 .seg-btn:disabled { opacity: 0.38; cursor: default; }
 .seg-btn.on {
   background: var(--accent-bg); border-color: var(--accent-border);
@@ -193,7 +282,7 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 .dialog-backdrop {
   position: fixed; inset: 0; z-index: 95;
   display: grid; place-items: center; padding: 16px;
-  background: rgba(7, 8, 12, 0.62);
+  background: var(--scrim);
   backdrop-filter: blur(6px);
   animation: bs-backdrop-in .14s ease-out;
 }
@@ -267,13 +356,13 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 ::-webkit-scrollbar { width: 11px; height: 11px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: rgba(138, 83, 37, 0.42);
+  background: var(--scroll-thumb);
   border: 3px solid transparent;
   background-clip: content-box;
   border-radius: 8px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(138, 83, 37, 0.66);
+  background: var(--scroll-thumb-hover);
   border: 3px solid transparent;
   background-clip: content-box;
 }
@@ -284,9 +373,9 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 /* ---------- menu bar ---------- */
 .menubar {
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 40px; padding: 0 10px;
-  background: linear-gradient(180deg, #ffcf92, #ffb063);
-  border-bottom: 2px solid var(--ink);
-  box-shadow: 0 2px 0 rgba(255, 244, 224, 0.55), var(--inner-highlight);
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--line-strong);
+  box-shadow: var(--inner-highlight);
 }
 .menubar.is-desktop {
   padding-right: 0;
@@ -315,23 +404,22 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
   padding: 0 10px 0 2px; color: var(--text-bright); letter-spacing: .25px;
 }
 .menubar .brand-mark {
-  display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--hd-radius-squiggle);
-  background: var(--ai-grad); border: 2px solid var(--ink); color: #fffaf0;
-  box-shadow: 2px 2px 0 var(--ink-25);
-  transform: rotate(-4deg);
+  display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm);
+  background: var(--ai-grad); border: 1px solid var(--line-strong); color: var(--on-accent);
+  box-shadow: var(--hd-shadow-sm);
 }
-.menubar .brand svg { color: #ffffff; }
+.menubar .brand svg { color: var(--on-accent); }
 
 .ai-pill {
   display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px;
-  border-radius: 999px; border: 1.5px solid var(--ink-2);
-  background: linear-gradient(135deg, rgba(255, 166, 61, 0.30), rgba(242, 84, 45, 0.26));
+  border-radius: 999px; border: 1px solid var(--ai-border);
+  background: var(--ai-grad-soft);
   color: var(--text-bright); font-size: 11.5px; font-weight: 500; cursor: pointer;
-  box-shadow: 2px 2px 0 var(--ink-25);
+  box-shadow: var(--inner-highlight);
 }
 .ai-pill:hover {
-  border-color: var(--ink);
-  background: linear-gradient(135deg, rgba(255, 166, 61, 0.46), rgba(242, 84, 45, 0.40));
+  border-color: var(--ai-accent);
+  background: var(--ai-bg);
 }
 .ai-pill svg { color: var(--ai-soft); }
 .ai-pill-dot {
@@ -340,11 +428,11 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 }
 .ai-pill.ready .ai-pill-dot {
   background: var(--ok);
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+  box-shadow: 0 0 0 3px var(--bg-active);
 }
 .ai-pill-count {
   min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
-  background: var(--ai-accent); color: #ffffff; font-family: var(--mono);
+  background: var(--ai-accent); color: var(--on-accent); font-family: var(--mono);
   font-size: 10px; line-height: 15px; text-align: center;
 }
 
@@ -355,8 +443,8 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
   width: 44px; height: 40px; display: grid; place-items: center;
   border-radius: 0; border: 0; background: transparent; color: var(--ink-2); cursor: pointer;
 }
-.win-btn:hover { background: rgba(59, 35, 18, 0.12); color: var(--text-bright); }
-.win-btn.close:hover { background: #d9432c; color: #fffaf0; }
+.win-btn:hover { background: var(--bg-hover); color: var(--text-bright); }
+.win-btn.close:hover { background: var(--rec); color: var(--on-accent); }
 .menu-item { position: relative; }
 .menu-item > button {
   background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm);
@@ -382,7 +470,7 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 .menu-pop button.checked { color: var(--text-bright); }
 .menu-pop button kbd {
   color: var(--text-mute); font-family: var(--mono); font-size: 10.5px;
-  padding: 0 4px; border-radius: var(--radius-xs); background: rgba(120, 72, 34, 0.10);
+  padding: 0 4px; border-radius: var(--radius-xs); background: var(--bg-sunken);
 }
 .menu-pop hr { border: 0; border-top: 1px solid var(--line-soft); margin: 4px 6px; }
 .menu-sub-wrap { position: relative; }
@@ -402,11 +490,11 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
   background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm);
   padding: 3px 12px; color: var(--text-dim); cursor: pointer; font-size: 11px; font-weight: 500;
 }
-.worklink:hover { color: var(--text-bright); background: rgba(239, 108, 31, 0.14); }
+.worklink:hover { color: var(--text-bright); background: var(--accent-bg); }
 .worklink.active {
   color: var(--text-bright); background: var(--bg-elevated);
   border-color: var(--accent-border);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .35), var(--inner-highlight);
+  box-shadow: var(--shadow-inset);
 }
 
 .chip {

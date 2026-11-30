@@ -187,10 +187,10 @@ export const STAGE_BACKGROUNDS = [
   // official stage grid: black/white checker, one cell = 100 px at 100% zoom
   { id: 'checker', name: '棋盘（100px 格）', css: 'repeating-conic-gradient(#ffffff 0% 25%, #cccccc 0% 50%) 50% / 100px 100px' },
   { id: 'checkerDark', name: '深色棋盘', css: 'repeating-conic-gradient(#2c2d33 0% 25%, #24252b 0% 50%) 50% / 100px 100px' },
-  // 手绘主题默认舞台：暖纸底 + 纸纹斑点 + 可调网格（100px 会被 backgroundGridSize 替换）
+  // 暖纸底 + 纸纹斑点 + 可调网格（100px 会被 backgroundGridSize 替换）
   {
     id: 'paper',
-    name: '手绘纸面',
+    name: '暖纸面',
     css: 'radial-gradient(rgba(168, 110, 52, 0.13) 1px, transparent 1.4px) 0 0 / 9px 9px, '
       + 'repeating-linear-gradient(90deg, rgba(168, 110, 52, 0.10) 0 1px, transparent 1px 100px) 0 0 / 100px 100px, '
       + 'repeating-linear-gradient(0deg, rgba(168, 110, 52, 0.10) 0 1px, transparent 1px 100px) 0 0 / 100px 100px, '

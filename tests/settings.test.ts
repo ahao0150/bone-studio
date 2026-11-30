@@ -35,6 +35,15 @@ describe('偏好设置', () => {
     });
   });
 
+  it('主题偏好：system / dark / light 三值合法，其它回落 system', () => {
+    expect(DEFAULT_SETTINGS.theme).toBe('system');
+    expect(readSettings(memory(JSON.stringify({ theme: 'dark' }))).theme).toBe('dark');
+    expect(readSettings(memory(JSON.stringify({ theme: 'light' }))).theme).toBe('light');
+    expect(readSettings(memory(JSON.stringify({ theme: 'system' }))).theme).toBe('system');
+    expect(readSettings(memory(JSON.stringify({ theme: 'blue' }))).theme).toBe('system');
+    expect(readSettings(memory(JSON.stringify({ theme: 1 }))).theme).toBe('system');
+  });
+
   it('颜色转换与边界', () => {
     expect(colorToNumber('#6cc7ff')).toBe(0x6cc7ff);
     expect(colorToNumber('#000000')).toBe(0);

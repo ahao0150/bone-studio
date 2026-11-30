@@ -268,7 +268,7 @@ export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
               className="dialog-note"
               style={{
                 borderColor: checkResult.ok ? 'rgba(52, 211, 153, 0.35)' : 'rgba(240, 93, 102, 0.4)',
-                color: checkResult.ok ? 'var(--ok)' : '#fca5ab',
+                color: checkResult.ok ? 'var(--ok)' : 'var(--danger-text)',
               }}
             >
               {checkResult.ok
@@ -313,7 +313,7 @@ export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
                       </div>
                       <div className="muted" style={{ fontFamily: 'var(--mono)', fontSize: 10.5 }}>{card.targetDesc}</div>
                       {res && (
-                        <div className="mcp-install-result" style={{ color: res.ok ? 'var(--ok)' : '#fca5ab' }}>
+                        <div className="mcp-install-result" style={{ color: res.ok ? 'var(--ok)' : 'var(--danger-text)' }}>
                           {res.ok
                             ? `✓ 已写入 ${res.configFile} 与 ${res.skillFile}，自检通过（${res.selfCheck.toolCount} 工具 / ${res.selfCheck.latencyMs}ms）。重启客户端后生效。`
                             : `✗ 接入失败：${res.error}`}

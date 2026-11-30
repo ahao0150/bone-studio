@@ -2,12 +2,19 @@
  * 偏好设置弹窗（常规与界面 / 快捷键 / 语言与离线）。
  */
 import { useEffect, useMemo, useState } from 'react';
-import type { StudioSettings } from '../core/project/settings';
+import type { StudioSettings, ThemePreference } from '../core/project/settings';
 import { DEFAULT_HOTKEYS, bindingOf, findConflict, labelOf, normalizeKey } from '../core/hotkeys';
 import { LOCALES, t, type Locale } from '../i18n';
 import { Icon } from './icons';
 
 type SettingsTab = 'general' | 'hotkeys' | 'locale';
+
+/** 主题三选项：跟随系统 / 固定深色 / 固定浅色（顺序即界面顺序） */
+const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string; hint: string }> = [
+  { value: 'system', label: '跟随系统', hint: '随系统亮暗自动切换主题' },
+  { value: 'dark', label: '深色', hint: '固定使用专业深色工具风' },
+  { value: 'light', label: '浅色', hint: '固定使用浅色扁平效率风' },
+];
 
 function formatKeyLabel(keys: string): string {
   if (!keys) return '未设置';
@@ -204,6 +211,35 @@ export function SettingsDialog({
 
                 <section className="settings-sec">
                   <div className="settings-sec-title">{t('界面')}</div>
+                  <div className="settings-item">
+                    <div className="settings-item-text">
+                      <span className="settings-item-title">{t('界面主题')}</span>
+                      <span className="settings-item-desc">跟随系统亮暗，或固定深色 / 浅色主题</span>
+                    </div>
+                    <div
+                      className="seg-control"
+                      data-theme-select=""
+                      role="group"
+                      aria-label={t('界面主题')}
+                    >
+                      {THEME_OPTIONS.map((option) => {
+                        const active = settings.theme === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            className={`seg-btn${active ? ' on' : ''}`}
+                            data-theme-option={option.value}
+                            aria-pressed={active}
+                            title={t(option.hint)}
+                            onClick={() => onChange({ theme: option.value })}
+                          >
+                            {t(option.label)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <div className="settings-item">
                     <div className="settings-item-text">
                       <span className="settings-item-title">{t('骨骼颜色')}</span>

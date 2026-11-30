@@ -115,10 +115,10 @@ interface BoneStyle {
 function styleOf(bone: BoneSegment): BoneStyle {
   const bright = !!bone.hovered || bone.selected;
   return {
-    fill: bone.accent === 'red' ? 0xe0492f : bright ? STAGE_HAND.cream : STAGE_HAND.paper,
+    fill: bone.accent === 'red' ? 0xef4444 : bright ? STAGE_HAND.cream : STAGE_HAND.paper,
     fillAlpha: bone.accent === 'red' || bright ? 1 : 0.85,
-    dark: bone.accent === 'cyan' ? 0x1d8ba0 : bone.selected ? 0xb4511a : STAGE_HAND.ink,
-    light: bright ? STAGE_HAND.cream : 0xfff2dc,
+    dark: bone.accent === 'cyan' ? 0x22d3ee : bone.selected ? 0x1d4ed8 : STAGE_HAND.ink,
+    light: bright ? STAGE_HAND.cream : 0xf2f5f9,
     lightAlpha: bright ? 1 : 0.9,
   };
 }
