@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import {
-  findMesh, isBakedMesh, isDefaultRectMesh, meshVertexCount, readMesh, readUserEdges, resetMeshGeometry,
+  convertImageToMesh, convertMeshToImage, findMesh, isBakedMesh, isDefaultRectMesh, meshVertexCount, readMesh, readUserEdges, resetMeshGeometry,
 } from '../src/core/meshEdit';
 import type { DbArmatureData, DbDisplayData } from '../src/core/types';
 
@@ -44,7 +44,7 @@ describe('mesh 重置（官方 _2092）', () => {
     // 官方 outline 闭环 [0,1, 1,3, 3,2, 2,0]
     expect(out.edges).toEqual([0, 1, 1, 3, 3, 2, 2, 0]);
     // uv 取区域四角，顶点序一致
-    expect(out.uvs).toEqual([100, 50, 140, 50, 100, 70, 140, 70]);
+    expect(out.uvs).toEqual([0, 0, 1, 0, 0, 1, 1, 1]);
     // 手绘边清空（官方 `_2092` 里 userEdges.length = 0）
     expect(readUserEdges(out)).toEqual([]);
   });
@@ -111,5 +111,25 @@ describe.skipIf(!hasFixture)('mesh 重置 · 真实样例', () => {
     expect(after.triangles).toEqual([0, 1, 2, 1, 3, 2]);
     expect(after.weights).toBeUndefined();
     expect(isDefaultRectMesh(after, REGION)).toBe(true);
+  });
+});
+
+describe('网格复选框（图片 ↔ 4 角点网格）', () => {
+  it('开启：图片转 4 角点网格，uv 为区域内归一化；关闭恢复图片', () => {
+    const display = { type: 'image', name: 'a' } as DbDisplayData;
+    expect(convertImageToMesh(display, REGION)).toBe(true);
+    expect(display.type).toBe('mesh');
+    expect(display.vertices).toEqual([-20, -10, 20, -10, -20, 10, 20, 10]);
+    expect(display.triangles).toEqual([0, 1, 2, 1, 3, 2]);
+    expect(display.uvs).toEqual([0, 0, 1, 0, 0, 1, 1, 1]);
+    expect(convertImageToMesh(display, REGION)).toBe(false);
+    expect(convertMeshToImage(display)).toBe(true);
+    expect(display.type).toBe('image');
+    expect(display.vertices).toBeUndefined();
+    expect(display.uvs).toBeUndefined();
+  });
+
+  it('非图片（包围盒）不转换', () => {
+    expect(convertImageToMesh({ type: 'boundingBox', name: 'b' } as DbDisplayData, REGION)).toBe(false);
   });
 });

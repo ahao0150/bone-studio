@@ -6,7 +6,8 @@ import {
 } from '../../core/editing';
 import { setFfdVertex } from '../../core/ffdEdit';
 import {
-  addMeshVertexInsideTriangle, addMeshVertexOnEdge, constrainMeshEdge, deleteMeshVerticesSmart,
+  addMeshVertexInsideTriangle, addMeshVertexOnEdge, constrainMeshEdge, convertImageToMesh, convertMeshToImage,
+  deleteMeshVerticesSmart,
   findMesh, findUserEdgeIndex, isBakedMesh, isDefaultRectMesh, isMeshDisplay, meshVertexCount,
   removeUserEdge, resetMeshGeometry, setMeshVertex,
 } from '../../core/meshEdit';
@@ -294,6 +295,58 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       },
     });
   }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion]);
+
+  /** 属性面板「网格」复选框：开启 = 图片转 4 角点网格；关闭 = 恢复普通插槽图片。 */
+  const setMeshEnabled = useCallback((enabled: boolean) => {
+    if (!assertWritable('setMeshEnabled')) return;
+    if (!requireArmatureMode(enabled ? '开启网格' : '关闭网格')) return;
+    const current = playerRef.current;
+    const target = selectedSlot;
+    if (!current || !target) { flash('网格：先选中一个插槽'); return; }
+    const slot = current.skeleton.slots.find((entry) => entry.name === target);
+    const display = current.skeleton.skinSlots.get(target)?.display?.[slot?.displayIndex ?? 0];
+    if (!display) { flash('网格：这个插槽没有显示对象'); return; }
+    const isMesh = isMeshDisplay(display);
+    if (enabled === isMesh) return;
+    const regionName = display.path ?? display.name;
+    const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
+    if (enabled) {
+      if (!region) { flash('开启网格：这个显示对象没有可用的图片区域'); return; }
+      pushHistory();
+      if (!convertImageToMesh(display, region)) { flash('开启网格：只有图片可以转为网格'); return; }
+      current.rebuildSkeleton();
+      setModelVersion((value) => value + 1);
+      refresh();
+      flash('已开启网格：' + target + '（4 个顶点，可点「编辑网格」编辑）');
+      return;
+    }
+    const hasFfd = (current.skeleton.armature.animation ?? []).some((anim) => (anim.ffd ?? []).some((t) => t.slot === target));
+    const commit = () => {
+      if (playerRef.current !== current) return;
+      if (meshEditMode) closeMeshEditor();
+      pushHistory();
+      convertMeshToImage(display);
+      for (const animation of current.skeleton.armature.animation ?? []) {
+        animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== target);
+      }
+      setSelectedMeshVertices(new Set());
+      current.rebuildSkeleton();
+      setModelVersion((value) => value + 1);
+      refresh();
+      flash('已关闭网格：' + target + ' → 普通图片');
+    };
+    if ((region && !isDefaultRectMesh(display, region)) || (display.weights?.length ?? 0) > 0 || hasFfd) {
+      setConfirmAsk({
+        title: '关闭网格',
+        message: '关闭网格会删除当前图片上所有网格点、绑定的骨骼权重与 FFD 关键帧，恢复为普通插槽图片（支持 Ctrl+Z 撤销），确定关闭吗？',
+        confirmLabel: '关闭',
+        tone: 'warn',
+        onConfirm: commit,
+      });
+      return;
+    }
+    commit();
+  }, [closeMeshEditor, flash, meshEditMode, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion]);
 
   const meshEditModeRef = useRef(meshEditMode);
   meshEditModeRef.current = meshEditMode;
@@ -632,6 +685,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     closeMeshEditor,
     toggleMeshEditor,
     resetMeshSelection,
+    setMeshEnabled,
     stageHiddenSlots,
     stageShowBones,
     meshEditStats,

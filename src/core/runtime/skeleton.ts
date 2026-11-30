@@ -120,8 +120,8 @@ function animationIndexOf(animation: DbAnimationData): AnimationIndex {
 
 /** 网格的求解数据（权重解析）与三角索引与帧无关：按 display 缓存，别每帧重建。 */
 const weightedMeshCache = new WeakMap<object, WeightedMesh | null>();
-const triangleCache = new WeakMap<object, Uint16Array>();
-const atlasUvCache = new WeakMap<object, { region: TextureRegion; uvs: Float32Array }>();
+const triangleCache = new WeakMap<object, { src: number[]; data: Uint16Array }>();
+const atlasUvCache = new WeakMap<object, { region: TextureRegion; src: number[]; uvs: Float32Array }>();
 
 interface WeightedMesh {
   /** per vertex, pairs of (armature bone index, weight) */
@@ -578,20 +578,21 @@ export class Skeleton {
 
     // 三角索引与图集 UV 只由 display + 图集区域决定：缓存后每帧只做顶点求解
     let cachedUv = atlasUvCache.get(display);
-    if (!cachedUv || cachedUv.region !== region) {
+    if (!cachedUv || cachedUv.region !== region || cachedUv.src !== uvs || cachedUv.uvs.length !== uvs.length) {
       const atlasUvs = new Float32Array(uvs.length);
       for (let i = 0; i < uvs.length; i += 2) {
         atlasUvs[i] = region.x + uvs[i] * region.width;
         atlasUvs[i + 1] = region.y + uvs[i + 1] * region.height;
       }
-      cachedUv = { region, uvs: atlasUvs };
+      cachedUv = { region, src: uvs, uvs: atlasUvs };
       atlasUvCache.set(display, cachedUv);
     }
-    let cachedTriangles = triangleCache.get(display);
-    if (!cachedTriangles || cachedTriangles.length !== triangles.length) {
-      cachedTriangles = Uint16Array.from(triangles);
-      triangleCache.set(display, cachedTriangles);
+    let triCache = triangleCache.get(display);
+    if (!triCache || triCache.src !== triangles || triCache.data.length !== triangles.length) {
+      triCache = { src: triangles, data: Uint16Array.from(triangles) };
+      triangleCache.set(display, triCache);
     }
+    const cachedTriangles = triCache.data;
 
     return {
       kind: 'mesh',

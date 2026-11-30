@@ -76,6 +76,14 @@ interface SlotMesh {
   positionBuffer: Buffer | null;
   uvBuffer: Buffer | null;
   vertexCount: number;
+  /** 建几何时的三角索引：顶点数不变但三角拓扑变了（图片↔4 角点网格）也要重建 */
+  indices: Uint32Array;
+}
+
+function sameIndices(a: Uint32Array, b: ArrayLike<number>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 /** 渲染器初始化选项（偏好设置 → 渲染） */
@@ -691,7 +699,7 @@ export class StageRenderer {
     layer: Container = this.world,
   ): SlotMesh {
     let entry = target.get(key);
-    if (!entry || entry.vertexCount !== vertexCount) {
+    if (!entry || entry.vertexCount !== vertexCount || !sameIndices(entry.indices, indices)) {
       if (entry) {
         entry.mesh.destroy();
         target.delete(key);
@@ -709,6 +717,7 @@ export class StageRenderer {
         positionBuffer: geometry.getBuffer('aPosition') as Buffer | null,
         uvBuffer: geometry.getBuffer('aUV') as Buffer | null,
         vertexCount,
+        indices: Uint32Array.from(indices),
       };
       layer.addChild(mesh);
       target.set(key, entry);

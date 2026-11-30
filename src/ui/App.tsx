@@ -427,7 +427,7 @@ export function App() {
     meshInteriorPoints, setMeshInteriorPoints, weightBonePick, setWeightBonePick,
     paintWeight, clearWeightVertex, setWeightShare, dragMeshVertex, dropMeshVertex,
     deleteSelectedMeshVertices, addMeshVertexAt, addMeshVertexInside, toggleMeshLine,
-    openMeshEditor, closeMeshEditor, toggleMeshEditor, resetMeshSelection,
+    openMeshEditor, closeMeshEditor, toggleMeshEditor, resetMeshSelection, setMeshEnabled,
     stageHiddenSlots, stageShowBones, meshEditStats, meshEditVertexCount,
     addWeightBone, removeWeightBone, weldAllJoints, autoWeightSelection,
     autoOutlineSelection, completeOutline, moveFfdVertex,
@@ -1020,7 +1020,7 @@ export function App() {
                    onAutoWeight={autoWeightSelection}
                    onWeldJoints={weldAllJoints}
                    onMeshEdit={toggleMeshEditor}
-                   onConvertAndEditMesh={() => { void autoOutlineSelection(meshDensity, { openEditor: true }); }}
+                   onMeshToggle={setMeshEnabled}
                    onMeshReset={resetMeshSelection}
                    meshEditing={meshEditMode && meshEditSlot === selectedSlot}
                    onBBoxRedraw={redrawBoundingBox}

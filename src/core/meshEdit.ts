@@ -70,6 +70,16 @@ export function resetMeshGeometry(
 ): boolean {
   const display = findMesh(armature, slotName);
   if (!display || isBakedMesh(display)) return false;
+  writeRectMesh(display, region);
+  return true;
+}
+
+/**
+ * 写入覆盖整张图片的 4 角点矩形网格。uv 是**区域内归一化 0..1**（与 `buildMeshFromOutline`、
+ * `Skeleton.buildMesh` 的 `region.x + uv * region.width` 一致）—— 早期写成图集像素会让 uv 放大几百倍，
+ * 贴图被拉成条纹像素块。
+ */
+function writeRectMesh(display: DbDisplayData, region: MeshRegionRect): void {
   const halfW = region.width / 2;
   const halfH = region.height / 2;
   display.type = 'mesh';
@@ -79,12 +89,7 @@ export function resetMeshGeometry(
     -halfW, halfH,
     halfW, halfH,
   ].map((value) => Math.round(value * ROUND) / ROUND);
-  display.uvs = [
-    region.x, region.y,
-    region.x + region.width, region.y,
-    region.x, region.y + region.height,
-    region.x + region.width, region.y + region.height,
-  ].map((value) => Math.round(value * ROUND) / ROUND);
+  display.uvs = [0, 0, 1, 0, 0, 1, 1, 1];
   display.triangles = [0, 1, 2, 1, 3, 2];
   // 官方 `_2092` 的 outline 闭环：[3,4, 4,6, 6,5, 5,3]（下标 0..3）
   display.edges = [0, 1, 1, 3, 3, 2, 2, 0];
@@ -96,6 +101,16 @@ export function resetMeshGeometry(
   delete display.weightBones;
   delete display.slotPose;
   delete display.offset;
+}
+
+/**
+ * 图片 → 网格（属性面板「网格」复选框开启）：写成覆盖整张图片的 4 角点矩形网格。
+ * 只接受图片显示对象（`type` 为 `'image'` / `0` / 未设）。
+ */
+export function convertImageToMesh(display: DbDisplayData | null | undefined, region: MeshRegionRect): boolean {
+  if (!display || isMeshDisplay(display)) return false;
+  if (display.type !== undefined && display.type !== 'image' && display.type !== 0) return false;
+  writeRectMesh(display, region);
   return true;
 }
 
@@ -214,6 +229,8 @@ export function setMeshVertex(
       }
       uvs[vertex * 2] = Math.round(u * ROUND) / ROUND;
       uvs[vertex * 2 + 1] = Math.round(v * ROUND) / ROUND;
+      // 换新数组：运行时 uv 缓存按引用失效
+      display.uvs = [...uvs];
     }
   }
   vertices[vertex * 2] = nx;
