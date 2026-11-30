@@ -25,6 +25,9 @@ projects/**/.lock*
 .verify-projects/
 .build-tmp/
 
+# 项目内技能：只在本机生效，不入库
+.dsh/skills/
+
 # 分析期日志（npm 命令输出重定向）
 tmp/
 
