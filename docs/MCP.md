@@ -1,8 +1,17 @@
-# BoneStudio MCP 接口（给 agent 用）
+# BoneStudio MCP 2.0 接口（给 agent 用）
 
-BoneStudio 把自己暴露成一个 **MCP server**：agent 用标准 MCP 工具调用驱动编辑内核 ——
+BoneStudio 把自己暴露成一个 **MCP 2.0 server**（支持协议 `2025-11-25` / `2025-06-18` / `2025-03-26` / `2024-11-05`）：agent 用标准 MCP 工具调用驱动编辑内核 ——
 打开工程、读结构、打关键帧、增删改骨骼、撤销回去、导出。走的都是**和 UI 完全相同**的命令路径
 （同一个 `Player` + `core/editing` / `core/boneEdit` / `core/meshEdit`），所以结果可对拍、可撤销。
+
+### 内置技能（无需另装外部 Skill）
+
+MCP 2.0 已把骨骼动画工作指南直接内置进服务端，接入 MCP 后即开箱即用：
+- **`initialize.instructions`**：握手时自动返回精简硬事实与入口指引。
+- **`skill_guide` 工具**：任何只支持 `tools` 的客户端都能按主题取章节（`overview` / `coordinates` / `rigging` / `mesh` / `animation` / `art` / `reskin` / `verify` / `examples` / `all`）或读取参考脚本（`example: "<demo>/<file>"`）。
+- **MCP Resources & Templates**：`bonestudio://skill`、`bonestudio://skill/{topic}`、`bonestudio://examples/{demo}/{file}`、`bonestudio://workspace/projects`、`bonestudio://project/summary`。
+- **MCP Prompts**：`create-character`、`animate-character`、`reskin-character`、`review-animation`（自动嵌入相关指南章节）。
+- **MCP Completions & Tool Annotations & 内联图片**：支持 `completion/complete`、工具 `annotations`（`readOnlyHint` / `destructiveHint` 等），以及 `render_frame` / `render_animation` / `editor_screenshot` / `paint_preview` 的 `inline: true` 直接返回 PNG 图片块。
 
 ## 启动
 

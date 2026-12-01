@@ -12,7 +12,7 @@ function walk(dir, out) {
   for (const name of readdirSync(dir).sort()) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) walk(p, out);
-    else if (/\.(ts|tsx|js|mjs|json)$/.test(name)) out.push(p);
+    else if (/\.(ts|tsx|js|mjs|json|md)$/.test(name)) out.push(p);
   }
 }
 

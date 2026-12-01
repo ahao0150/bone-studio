@@ -27,11 +27,15 @@ import type { StudioState } from './studio';
 import { readFileSync as readFile, existsSync as exists } from 'node:fs';
 import { dirname as dirOf, join as joinPath } from 'node:path';
 import { decodePng as decode } from '../tools/png';
+import { SERVER_INSTRUCTIONS } from './skill';
+import {
+  completeRef, getPrompt, listPrompts, listResources, listResourceTemplates, readResource, runSkillGuide,
+} from './guide';
 
-const PROTOCOL_VERSION = '2024-11-05';
+const PROTOCOL_VERSION = '2025-11-25';
 /** 客户端声明的版本若在此列表里就照回（MCP 版本协商），否则回我们的默认版本 */
-const SUPPORTED_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18'];
-const SERVER_INFO = { name: 'bone-studio', version: '0.2.0' };
+const SUPPORTED_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
+const SERVER_INFO = { name: 'bone-studio', title: 'BoneStudio 2D Skeletal Animation', version: '2.0.0' };
 
 const state: StudioState = { player: null, path: '' };
 
@@ -47,13 +51,35 @@ process.stdin.on('end', () => { shutdown(); process.exit(0); });
 /** 会改工程的工具：当前工程是工作区工程时，先抢写锁（被别的活会话锁住 → 报错，不改内存） */
 const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
 const RENDER_TOOLS = new Set(['render_frame', 'render_animation', 'editor_url', 'editor_screenshot']);
+const READ_ONLY_TOOLS = new Set(['skill_guide', 'skeleton_summary', 'bones_list', 'bones_tree', 'slots_list', 'animations_list', 'animation_detail', 'mesh_detail', 'bone_transform_get', 'history_status', 'ai_plan', 'project_list', 'editor_tabs', 'ik_list', 'skin_list', 'paint_inspect']);
+const DESTRUCTIVE_TOOLS = new Set(['bone_delete', 'region_erase', 'paint_layer_remove']);
+const INLINE_IMAGE_TOOLS = new Set(['render_frame', 'render_animation', 'editor_screenshot', 'paint_preview']);
 const workspaceProject = (): string | null => (state.name && state.autoSync ? safeTargetKey(state.name) : null);
+
+interface ToolAnnotations {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+}
 
 interface ToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  annotations?: Partial<ToolAnnotations>;
   run(args: Record<string, unknown>): unknown | Promise<unknown>;
+}
+
+function annotationsOf(tool: ToolDef): ToolAnnotations {
+  const readOnly = READ_ONLY_TOOLS.has(tool.name);
+  return {
+    readOnlyHint: readOnly,
+    destructiveHint: DESTRUCTIVE_TOOLS.has(tool.name),
+    idempotentHint: readOnly,
+    openWorldHint: false,
+    ...tool.annotations,
+  };
 }
 
 const str = (description: string) => ({ type: 'string', description });
@@ -286,13 +312,71 @@ async function handle(message: Record<string, unknown>): Promise<void> {
   if (method === 'initialize') {
     const wanted = String((params as { protocolVersion?: string } | undefined)?.protocolVersion ?? '');
     session.setClient((params as { clientInfo?: { name?: string; version?: string } } | undefined)?.clientInfo);
-    reply(id, { protocolVersion: SUPPORTED_PROTOCOLS.includes(wanted) ? wanted : PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: SERVER_INFO });
+    reply(id, {
+      protocolVersion: SUPPORTED_PROTOCOLS.includes(wanted) ? wanted : PROTOCOL_VERSION,
+      capabilities: {
+        tools: { listChanged: false },
+        resources: { subscribe: false, listChanged: false },
+        prompts: { listChanged: false },
+        completions: {},
+      },
+      serverInfo: SERVER_INFO,
+      instructions: SERVER_INSTRUCTIONS,
+    });
     return;
   }
-  if (method === 'notifications/initialized' || method === 'initialized') return;      // notifications carry no id
+  if (method === 'notifications/initialized' || method === 'initialized' || method === 'notifications/cancelled') return;      // notifications carry no id
   if (method === 'ping') { reply(id, {}); return; }
   if (method === 'tools/list') {
-    reply(id, { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+    reply(id, {
+      tools: TOOLS.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        annotations: annotationsOf(tool),
+      })),
+    });
+    return;
+  }
+  if (method === 'resources/list') {
+    reply(id, { resources: listResources() });
+    return;
+  }
+  if (method === 'resources/templates/list') {
+    reply(id, { resourceTemplates: listResourceTemplates() });
+    return;
+  }
+  if (method === 'resources/read') {
+    const uri = String(params?.uri ?? '');
+    try {
+      reply(id, readResource(uri, state));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      replyError(id, -32002, msg);
+    }
+    return;
+  }
+  if (method === 'prompts/list') {
+    reply(id, { prompts: listPrompts() });
+    return;
+  }
+  if (method === 'prompts/get') {
+    const name = String(params?.name ?? '');
+    const args = (params?.arguments ?? {}) as Record<string, string>;
+    try {
+      reply(id, getPrompt(name, args));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      replyError(id, -32602, msg);
+    }
+    return;
+  }
+  if (method === 'completion/complete') {
+    reply(id, completeRef(
+      params?.ref as { type?: string; uri?: string; name?: string } | undefined,
+      params?.argument as { name?: string; value?: string } | undefined,
+      state,
+    ));
     return;
   }
   if (method === 'tools/call') {
@@ -329,7 +413,15 @@ async function handle(message: Record<string, unknown>): Promise<void> {
         const anim = typeof args.animation === 'string' ? args.animation : state.player?.animation?.name ?? null;
         session.noteRender(anim, typeof args.frame === 'number' ? args.frame : null);
       }
-      reply(id, { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] });
+      const content: Array<Record<string, unknown>> = [{ type: 'text', text: JSON.stringify(payload, null, 2) }];
+      if (args.inline === true && INLINE_IMAGE_TOOLS.has(name) && payload && typeof payload === 'object') {
+        const rec = payload as Record<string, unknown>;
+        const imgPath = typeof rec.out === 'string' ? rec.out : typeof rec.partOut === 'string' ? rec.partOut : '';
+        if (imgPath && /\.png$/i.test(imgPath) && exists(imgPath)) {
+          content.push({ type: 'image', data: readFile(imgPath).toString('base64'), mimeType: 'image/png' });
+        }
+      }
+      reply(id, { content });
     } catch (error) {
       const message2 = error instanceof Error ? error.message : String(error);
       reply(id, { content: [{ type: 'text', text: message2 }], isError: true });
@@ -374,7 +466,7 @@ const STUDIO_TOOLS: ToolDef[] = [
   { name: 'paint_mask_stroke', description: '在修图图层的蒙版上刷一笔；points 为贴图像素折线，reveal 显露补丁，erase 隐藏补丁。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), layer: str('图层 id'), points: arr('[[x,y],...]', { type: 'array', items: { type: 'number' } }), radius: num('笔刷半径 px'), feather: num('边缘羽化比例 0..1'), mode: { type: 'string', enum: ['reveal', 'erase'] } }, ['slot', 'layer', 'points', 'radius', 'mode']), run: (a) => studio.paintMaskStroke(state, a as never) },
   { name: 'paint_layer_update', description: '调整补丁位置、缩放、旋转、不透明度、显隐或图层顺序；fillTransparent 可把补丁颜色外推到透明区域，避免旧残影透出，最终轮廓仍由原 alpha 控制。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), layer: str('图层 id'), name: str('名称'), x: num('左上角 x'), y: num('左上角 y'), scaleX: num('水平倍率'), scaleY: num('垂直倍率'), rotation: num('顺时针角度'), opacity: num('0..1'), visible: bool('是否显示'), fillTransparent: bool('将补丁颜色外推到透明像素后再按原 alpha 合成'), index: num('目标顺序，0 为底层') }, ['slot', 'layer']), run: (a) => studio.paintLayerUpdate(state, a as never) },
   { name: 'paint_layer_remove', description: '移除一张修图图层，可用 history_undo 恢复。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), layer: str('图层 id') }, ['slot', 'layer']), run: (a) => studio.paintLayerRemove(state, a as never) },
-  { name: 'paint_preview', description: '输出未烘焙的部件合成 PNG；可同时输出指定动作帧的整角色预览，不修改工程。默认锁定原贴图 alpha。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), partOut: str('部件 PNG 输出路径'), frameOut: str('整角色 PNG 输出路径'), animation: str('动作'), frame: num('帧'), setup: bool('绑定姿态'), width: num('预览宽'), height: num('预览高'), preserveAlpha: bool('保留原透明度，默认 true') }, ['slot', 'partOut']), run: (a) => studio.paintPreview(state, a as never) },
+  { name: 'paint_preview', description: '输出未烘焙的部件合成 PNG；可同时输出指定动作帧的整角色预览，不修改工程。默认锁定原贴图 alpha。inline:true 可在结果中附带图片块。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), partOut: str('部件 PNG 输出路径'), frameOut: str('整角色 PNG 输出路径'), animation: str('动作'), frame: num('帧'), setup: bool('绑定姿态'), width: num('预览宽'), height: num('预览高'), preserveAlpha: bool('保留原透明度，默认 true'), inline: bool('true=在 MCP 响应中直接附带 base64 PNG 图片') }, ['slot', 'partOut']), run: (a) => studio.paintPreview(state, a as never) },
   { name: 'paint_bake', description: '将指定部件的补丁与蒙版烘焙到当前皮肤独立图集区域；paint_layers.json 保留原图和全部图层，可重做/撤销。', inputSchema: loose({ slot: str('插槽名'), skin: str('皮肤名'), display: any('显示对象'), preserveAlpha: bool('保留原透明度，默认 true') }, ['slot']), run: (a) => studio.paintBake(state, a as never) },
   { name: 'weld_joints', description: '关节缝隙闭合：自动找出父子骨骼关节两侧的部件。mode texture=把图片部件在关节附近的切口向外延伸 overlap 像素（最近色填充，做出重叠，要在 mesh_create 之前做）；weights=加权网格在关节带(±band px)内统一用父→子平滑权重，两侧网格同步变形像焊在一起；both(默认)两者都做。radius 关节影响半径、lateral 横向范围、exclude 排除配件插槽。', inputSchema: loose({ mode: str('texture|weights|both'), overlap: num('延伸像素'), radius: num('关节半径'), band: num('权重过渡带'), lateral: num('横向范围'), slots: { type: 'array', items: { type: 'string' } }, exclude: { type: 'array', items: { type: 'string' } } }, []), run: (a) => studio.weldJoints(state, a as never) },
   { name: 'ik_list', description: '列出 IK 约束。', inputSchema: obj({}, []), run: () => studio.ikList(state) },
@@ -386,14 +478,23 @@ const STUDIO_TOOLS: ToolDef[] = [
   { name: 'slot_key', description: '插槽关键帧：颜色 {rM,gM,bM,aM 0-100}（受击闪红、淡出）或附件切换（眨眼换图，attachment 空串=隐藏）。', inputSchema: loose({ slot: str('插槽'), frame: num('帧'), animation: str('动画'), color: { type: 'object' }, attachment: str('附件名'), displayIndex: num('显示索引') }, ['slot', 'frame']), run: (a) => studio.slotKey(state, a as never) },
   { name: 'draw_order_key', description: '绘制顺序关键帧（§10.3-10）：在某帧把插槽顺序设为 order（插槽名，底→顶，可只给需要改的子集：其余插槽保持相对顺序并排在原位置）；remove:true 删除该帧的绘制顺序键。', inputSchema: loose({ frame: num('帧'), animation: str('动画（默认当前）'), order: arr('插槽名，底→顶'), remove: bool('删除该帧') }, ['frame']), run: (a) => studio.drawOrderKey(state, a as never) },
   { name: 'event_key', description: '在某帧加事件（导出到 Spine events）。', inputSchema: obj({ frame: num('帧'), name: str('事件名'), animation: str('动画'), kind: { type: 'string', enum: ['event', 'sound', 'action'], description: '类型' } }, ['frame', 'name']), run: (a) => studio.eventKey(state, a as never) },
-  { name: 'render_frame', description: '无头渲染一帧为 PNG（软件光栅，和编辑器同一套姿态计算）。setup:true 渲染绑定姿态；bones:on/only 输出骨骼叠加层；fit:content 或 bounds 固定取景（返回 bounds）。', inputSchema: obj({ out: str('PNG 路径'), animation: str('动画'), frame: num('帧'), width: num('宽'), height: num('高'), background: { type: 'string', enum: ['light', 'dark', 'white', 'transparent'], description: '背景' }, setup: bool('绑定姿态'), fit: { type: 'string', enum: ['geometry', 'content'], description: '取景：geometry=四边形几何（默认，旧行为）；content=按不透明像素（图集重排/焊接后的透明边不改变取景，可复现）' }, bounds: { type: 'array', items: { type: 'number' }, description: '显式取景 [minX,minY,maxX,maxY]（世界坐标；返回值里有上次用的 bounds，传回即可同取景）' }, bones: { type: 'string', enum: ['off', 'on', 'only'], description: '骨骼叠加层：off=只画部件（默认）/ on=部件+骨骼 / only=只画骨骼（同取景，可配 transparent）' }, trim: num('按内容裁剪（§10.3-12）：>=0 时把输出裁到 alpha>0 包围盒外扩 trim 像素；返回 crop=[x,y,w,h]') }, ['out']), run: (a) => studio.renderFrame(state, a as never) },
-  { name: 'render_animation', description: '渲染整段动画：sheet（联系表 PNG，默认）/ frames（PNG 序列目录）/ gif / mp4（需要 ffmpeg）。', inputSchema: obj({ out: str('输出路径'), animation: str('动画'), format: { type: 'string', enum: ['sheet', 'frames', 'gif', 'mp4'], description: '格式' }, width: num('单帧宽'), height: num('单帧高'), step: num('帧步长'), columns: num('联系表列数'), background: { type: 'string', enum: ['light', 'dark', 'white', 'transparent'], description: '背景' }, fit: { type: 'string', enum: ['geometry', 'content'], description: '取景：geometry=四边形几何（默认，旧行为）；content=按不透明像素（图集重排/焊接后的透明边不改变取景，可复现）' }, bounds: { type: 'array', items: { type: 'number' }, description: '显式取景 [minX,minY,maxX,maxY]（世界坐标；返回值里有上次用的 bounds，传回即可同取景）' }, bones: { type: 'string', enum: ['off', 'on', 'only'], description: '骨骼叠加层：off=只画部件（默认）/ on=部件+骨骼 / only=只画骨骼（同取景，可配 transparent）' }, trim: num('按内容裁剪（§10.3-12）：>=0 时把输出裁到 alpha>0 包围盒外扩 trim 像素；返回 crop=[x,y,w,h]') }, ['out']), run: (a) => studio.renderAnimation(state, a as never) },
+  { name: 'render_frame', description: '无头渲染一帧为 PNG（软件光栅，和编辑器同一套姿态计算）。setup:true 渲染绑定姿态；bones:on/only 输出骨骼叠加层；fit:content 或 bounds 固定取景（返回 bounds）；inline:true 直接在 MCP 响应中附带图片块。', inputSchema: obj({ out: str('PNG 路径'), animation: str('动画'), frame: num('帧'), width: num('宽'), height: num('高'), background: { type: 'string', enum: ['light', 'dark', 'white', 'transparent'], description: '背景' }, setup: bool('绑定姿态'), fit: { type: 'string', enum: ['geometry', 'content'], description: '取景：geometry=四边形几何（默认，旧行为）；content=按不透明像素（图集重排/焊接后的透明边不改变取景，可复现）' }, bounds: { type: 'array', items: { type: 'number' }, description: '显式取景 [minX,minY,maxX,maxY]（世界坐标；返回值里有上次用的 bounds，传回即可同取景）' }, bones: { type: 'string', enum: ['off', 'on', 'only'], description: '骨骼叠加层：off=只画部件（默认）/ on=部件+骨骼 / only=只画骨骼（同取景，可配 transparent）' }, trim: num('按内容裁剪（§10.3-12）：>=0 时把输出裁到 alpha>0 包围盒外扩 trim 像素；返回 crop=[x,y,w,h]'), inline: bool('true=在 MCP 响应中直接附带 base64 PNG 图片') }, ['out']), run: (a) => studio.renderFrame(state, a as never) },
+  { name: 'render_animation', description: '渲染整段动画：sheet（联系表 PNG，默认）/ frames（PNG 序列目录）/ gif / mp4（需要 ffmpeg）。sheet 格式支持 inline:true 直接返回图片块。', inputSchema: obj({ out: str('输出路径'), animation: str('动画'), format: { type: 'string', enum: ['sheet', 'frames', 'gif', 'mp4'], description: '格式' }, width: num('单帧宽'), height: num('单帧高'), step: num('帧步长'), columns: num('联系表列数'), background: { type: 'string', enum: ['light', 'dark', 'white', 'transparent'], description: '背景' }, fit: { type: 'string', enum: ['geometry', 'content'], description: '取景：geometry=四边形几何（默认，旧行为）；content=按不透明像素（图集重排/焊接后的透明边不改变取景，可复现）' }, bounds: { type: 'array', items: { type: 'number' }, description: '显式取景 [minX,minY,maxX,maxY]（世界坐标；返回值里有上次用的 bounds，传回即可同取景）' }, bones: { type: 'string', enum: ['off', 'on', 'only'], description: '骨骼叠加层：off=只画部件（默认）/ on=部件+骨骼 / only=只画骨骼（同取景，可配 transparent）' }, trim: num('按内容裁剪（§10.3-12）：>=0 时把输出裁到 alpha>0 包围盒外扩 trim 像素；返回 crop=[x,y,w,h]'), inline: bool('true=当输出为 PNG 联系表时在 MCP 响应中直接附带 base64 图片') }, ['out']), run: (a) => studio.renderAnimation(state, a as never) },
   { name: 'spine_export', description: '导出 Spine JSON + .atlas + png。version 4.2（默认）/ 4.1 / 3.6(legacy)。默认用官方 spine-core 4.2 运行时加载并逐帧对拍。', inputSchema: obj({ outDir: str('输出目录'), version: { type: 'string', enum: ['4.2', '4.1', '3.6'], description: '目标版本' }, validate: bool('用 spine-core 校验（默认 true）'), name: str('文件名'), curves: { type: 'string', enum: ['auto', 'bezier', 'bake'], description: "补间曲线：auto(默认)=能精确表达就写 bezier，否则逐帧烘焙（多段曲线/余弦缓动/陡峭曲线），与编辑器预览一致；bezier=旧行为；bake=全部烘焙" } }, ['outDir']), run: (a) => studio.spineExport(state, a as never) },
   { name: 'dragonbones_export', description: '导出 DragonBones 5.5 包（*_ske.json + *_tex.json + *_tex.png）。', inputSchema: obj({ outDir: str('输出目录'), name: str('文件名') }, ['outDir']), run: (a) => studio.dragonbonesExport(state, a as never) },
   { name: 'editor_url', description: '通知正在运行的 BoneStudio 在项目标签页中打开/聚焦当前协作工程（可指定动画/帧/播放），不再要求外部浏览器单独开预览页。', inputSchema: obj({ animation: str('动画'), frame: num('帧'), play: bool('自动播放') }, []), run: (a) => studio.editorUrl(state, a as never) },
-  { name: 'editor_screenshot', description: '用无头 Chrome 打开编辑器（dev server）里的当前工程并截图，验证编辑器预览。', inputSchema: obj({ out: str('PNG 路径'), animation: str('动画'), frame: num('帧'), width: num('视口宽'), height: num('视口高'), waitMs: num('等待渲染毫秒') }, ['out']), run: (a) => studio.editorScreenshot(state, a as never) },
+  { name: 'editor_screenshot', description: '用无头 Chrome 打开编辑器（dev server）里的当前工程并截图，验证编辑器预览。inline:true 可在结果中附带图片块。', inputSchema: obj({ out: str('PNG 路径'), animation: str('动画'), frame: num('帧'), width: num('视口宽'), height: num('视口高'), waitMs: num('等待渲染毫秒'), inline: bool('true=在 MCP 响应中直接附带 base64 PNG 图片') }, ['out']), run: (a) => studio.editorScreenshot(state, a as never) },
 ];
 STUDIO_TOOLS.push(
+  {
+    name: 'skill_guide',
+    description: '读取内置的 BoneStudio 骨骼动画工作指南（MCP 2.0 已内置，无需另装外部 Skill）：不传参返回章节目录与参考工程列表；传 topic 返回对应章节；传 example（如 "samurai-2d/build_samurai_mcp.mjs"）读取参考脚本。',
+    inputSchema: obj({
+      topic: str('主题：overview | coordinates | rigging | mesh | animation | art | reskin | verify | examples | all'),
+      example: str('读取内置参考脚本，格式 "<demo>/<file>"，例如 "samurai-2d/build_samurai_mcp.mjs"'),
+    }, []),
+    run: (a) => runSkillGuide(a as { topic?: string; example?: string }),
+  },
   {
     name: 'session_set',
     description: '先调用它：设置本会话在编辑器项目页签与「AI 协作」里显示的 agent 名字和当前任务（优先级高于 clientInfo.name / BONESTUDIO_AGENT_NAME）。返回会话 id 与持有的写锁。',

@@ -34,4 +34,69 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
       expect(undo.undone).toBe(true);
     } finally { mcp.close(); }
   }, 30000);
+
+  it('supports MCP 2.0 capabilities: instructions, annotations, built-in skill, resources, prompts, completions and inline PNG', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bs-stdio-v2-'));
+    const mcp = startMcp({ BONESTUDIO_PROJECTS: dir });
+    try {
+      const init = await mcp.request('initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+      expect(init.protocolVersion).toBe('2025-11-25');
+      expect(init.serverInfo.version).toBe('2.0.0');
+      expect(init.capabilities.resources).toBeTruthy();
+      expect(init.capabilities.prompts).toBeTruthy();
+      expect(init.capabilities.completions).toBeTruthy();
+      expect(typeof init.instructions).toBe('string');
+      expect(init.instructions).toContain('skill_guide');
+
+      // tools/list: annotations + skill_guide
+      const list = await mcp.request('tools/list', {});
+      const guideTool = list.tools.find((t: { name: string }) => t.name === 'skill_guide');
+      expect(guideTool).toBeTruthy();
+      expect(guideTool.annotations.readOnlyHint).toBe(true);
+      expect(guideTool.annotations.destructiveHint).toBe(false);
+      const delTool = list.tools.find((t: { name: string }) => t.name === 'bone_delete');
+      expect(delTool.annotations.destructiveHint).toBe(true);
+
+      // skill_guide tool (no external skill installation required)
+      const idx = await mcp.call('skill_guide', {});
+      expect(idx.topics.map((t: { id: string }) => t.id)).toContain('coordinates');
+      const coords = await mcp.call('skill_guide', { topic: 'coordinates' });
+      expect(coords.content).toContain('layers_add');
+      const all = await mcp.call('skill_guide', { topic: 'all' });
+      expect(all.content.length).toBeGreaterThan(3000);
+
+      // resources/list, resources/templates/list, resources/read
+      const resList = await mcp.request('resources/list', {});
+      expect(resList.resources.some((r: { uri: string }) => r.uri === 'bonestudio://skill/rigging')).toBe(true);
+      const tmplList = await mcp.request('resources/templates/list', {});
+      expect(tmplList.resourceTemplates.some((t: { uriTemplate: string }) => t.uriTemplate === 'bonestudio://skill/{topic}')).toBe(true);
+      const riggingRes = await mcp.request('resources/read', { uri: 'bonestudio://skill/rigging' });
+      expect(riggingRes.contents[0].text).toContain('zIndex');
+      const wsRes = await mcp.request('resources/read', { uri: 'bonestudio://workspace/projects' });
+      expect(JSON.parse(wsRes.contents[0].text).projects).toEqual([]);
+
+      // prompts/list, prompts/get
+      const promptList = await mcp.request('prompts/list', {});
+      expect(promptList.prompts.some((p: { name: string }) => p.name === 'create-character')).toBe(true);
+      const prompt = await mcp.request('prompts/get', { name: 'create-character', arguments: { concept: '机械猫' } });
+      expect(prompt.messages[0].content.text).toContain('机械猫');
+      expect(prompt.messages[0].content.text).toContain('layers_add');
+
+      // completion/complete
+      const comp = await mcp.request('completion/complete', {
+        ref: { type: 'ref/resource', uri: 'bonestudio://skill/{topic}' },
+        argument: { name: 'topic', value: 'co' },
+      });
+      expect(comp.completion.values).toContain('coordinates');
+
+      // inline PNG image block in render_frame
+      await mcp.call('project_new', { name: 'v2-inline' });
+      const out = join(dir, 'inline.png');
+      const rawRender = await mcp.request('tools/call', { name: 'render_frame', arguments: { out, setup: true, inline: true } });
+      expect(rawRender.content.length).toBe(2);
+      expect(rawRender.content[1].type).toBe('image');
+      expect(rawRender.content[1].mimeType).toBe('image/png');
+      expect(Buffer.from(rawRender.content[1].data, 'base64').subarray(1, 4).toString()).toBe('PNG');
+    } finally { mcp.close(); }
+  }, 30000);
 });

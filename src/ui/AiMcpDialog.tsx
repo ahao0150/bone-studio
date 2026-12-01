@@ -103,9 +103,9 @@ function CopyBlock({ id, title, text, file, note }: { id: string; title: string;
 }
 
 const CLIENT_CARDS: Array<{ id: ClientId; name: string; subtitle: string; targetDesc: string }> = [
-  { id: 'cursor', name: 'Cursor', subtitle: '自动写入全局 ~/.cursor/mcp.json 与 Skill', targetDesc: '~/.cursor/mcp.json + skills/bonestudio-mcp' },
-  { id: 'claude', name: 'Claude Code', subtitle: '自动注册 user 级 MCP 并安装 Skill', targetDesc: 'claude mcp add / ~/.claude.json + skills' },
-  { id: 'codex', name: 'Codex CLI', subtitle: '自动写入 ~/.codex/config.toml 与 Skill', targetDesc: '~/.codex/config.toml + skills/bonestudio-mcp' },
+  { id: 'cursor', name: 'Cursor', subtitle: '自动写入全局 ~/.cursor/mcp.json（技能已内置于 MCP 2.0）', targetDesc: '~/.cursor/mcp.json' },
+  { id: 'claude', name: 'Claude Code', subtitle: '自动注册 user 级 MCP（技能已内置于 MCP 2.0）', targetDesc: 'claude mcp add / ~/.claude.json' },
+  { id: 'codex', name: 'Codex CLI', subtitle: '自动写入 ~/.codex/config.toml（技能已内置于 MCP 2.0）', targetDesc: '~/.codex/config.toml' },
 ];
 
 export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
@@ -289,7 +289,7 @@ export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
           {tab === 'connect' && isDesktopMode && (
             <div style={{ display: 'grid', gap: 10 }} data-mcp-connect="">
               <div className="dialog-note">
-                点击下方任意 AI 客户端的「一键接入」，BoneStudio 会自动将内置 MCP 服务（优先复用本机独立 Node.js 与软件本体进程解耦；未装 Node.js 时自动回退自带运行时）与 Skill 写入对应全局配置并立刻做一次握手自检。
+                点击下方任意 AI 客户端的「一键接入」，BoneStudio 会自动将内置 MCP 2.0 服务（优先复用本机独立 Node.js 与软件本体进程解耦；未装 Node.js 时自动回退自带运行时）写入对应全局配置并立刻做一次握手自检。骨骼动画技能已直接内置在 MCP 中，无需再单独安装外部 Skill。
               </div>
               <div className="mcp-client-grid">
                 {CLIENT_CARDS.map((card) => {
@@ -315,7 +315,7 @@ export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
                       {res && (
                         <div className="mcp-install-result" style={{ color: res.ok ? 'var(--ok)' : 'var(--danger-text)' }}>
                           {res.ok
-                            ? `✓ 已写入 ${res.configFile} 与 ${res.skillFile}，自检通过（${res.selfCheck.toolCount} 工具 / ${res.selfCheck.latencyMs}ms）。重启客户端后生效。`
+                            ? `✓ 已写入 ${res.configFile}${res.skillFile ? ` 与 ${res.skillFile}` : ''}，自检通过（${res.selfCheck.toolCount} 工具 / ${res.selfCheck.latencyMs}ms，技能已内置）。重启客户端后生效。`
                             : `✗ 接入失败：${res.error}`}
                         </div>
                       )}
@@ -414,7 +414,7 @@ export function AiMcpDialog({ onClose, onOpenProject, openCollabKeys }: {
           {tab === 'skill' && (
             <>
               <div className="dialog-note">
-                Skill 教 agent 怎么用这些 MCP 工具做骨骼动画（坐标约定、绑定/动画/预览/导出流程、自检方法）。下载后放到对应客户端的 skills 目录，文件夹名 <code>bonestudio-mcp</code>，文件名 <code>SKILL.md</code>。
+                <strong>MCP 2.0 已内置完整技能指南</strong>（通过 <code>instructions</code>、<code>skill_guide</code> 工具、<code>bonestudio://skill/*</code> 资源与内置 Prompts 自动提供），接入 MCP 后即可直接使用，<strong>无需单独安装 Skill</strong>。下方下载仅保留给离线阅读或旧客户端参考。
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <a className="btn" data-download="md" href="/api/mcp/skill.md" download="SKILL.md"><Icon name="export" size={12} /> 下载 SKILL.md</a>

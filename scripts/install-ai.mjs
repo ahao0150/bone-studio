@@ -45,12 +45,16 @@ if (!flag('skip-build')) {
   if (!dry) execFileSync(process.execPath, [join(repo, 'tools', 'build-mcp.mjs'), '--if-stale'], { cwd: repo, stdio: 'inherit' });
 }
 
-// 2. Skill
-const skillDir = client === 'cursor'
-  ? join(global ? join(home, '.cursor') : join(repo, '.cursor'), 'skills', 'bonestudio-mcp')
-  : join(home, client === 'claude' ? '.claude' : '.codex', 'skills', 'bonestudio-mcp');
-log(dry ? '(dry-run) 将复制 skill →' : '复制 skill →', join(skillDir, 'SKILL.md'));
-if (!dry) { mkdirSync(skillDir, { recursive: true }); copyFileSync(skillSrc, join(skillDir, 'SKILL.md')); }
+// 2. 可选外部 Skill（MCP 2.0 已内置技能指南，默认不再复制；传 --with-skill 可额外写入旧版 SKILL.md）
+if (flag('with-skill') && existsSync(skillSrc)) {
+  const skillDir = client === 'cursor'
+    ? join(global ? join(home, '.cursor') : join(repo, '.cursor'), 'skills', 'bonestudio-mcp')
+    : join(home, client === 'claude' ? '.claude' : '.codex', 'skills', 'bonestudio-mcp');
+  log(dry ? '(dry-run) 将复制外部 skill →' : '复制外部 skill →', join(skillDir, 'SKILL.md'));
+  if (!dry) { mkdirSync(skillDir, { recursive: true }); copyFileSync(skillSrc, join(skillDir, 'SKILL.md')); }
+} else {
+  log('MCP 2.0 已内置技能（instructions + skill_guide + resources + prompts），跳过外部 Skill 安装（如需副本可加 --with-skill）');
+}
 
 // 3. 注册 MCP
 const entry = { command: 'node', args: [server], env: { BONESTUDIO_PROJECTS: projects } };
@@ -100,15 +104,15 @@ child.stdout.on('data', (c) => {
     if (results[2] && results[3] && results[4]) {
       clearTimeout(timer); child.kill();
       const list = JSON.parse(results[3].content[0].text);
-      log(`自检通过：${results[2].tools.length} 个工具；project_list → ${list.projects.length} 个工程（${list.dir}）`);
+      log(`自检通过：${results[2].tools.length} 个工具（含内置 skill_guide / resources / prompts）；project_list → ${list.projects.length} 个工程（${list.dir}）`);
       log(`skeleton_summary（未打开工程时应报错）：${results[4].isError ? results[4].content[0].text : 'ok'}`);
-      log('完成。重启 / 刷新你的 agent 让它加载 bone-studio MCP 与 bonestudio-mcp skill。');
+      log('完成。重启 / 刷新你的 agent 让它加载 bone-studio MCP 2.0（技能已内置，无需另装 Skill）。');
       process.exit(0);
     }
   }
 });
 const send = (id, method, params) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-send(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'install-ai', version: '1' } });
+send(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'install-ai', version: '2' } });
 send(2, 'tools/list', {});
 send(3, 'tools/call', { name: 'project_list', arguments: {} });
 send(4, 'tools/call', { name: 'skeleton_summary', arguments: {} });

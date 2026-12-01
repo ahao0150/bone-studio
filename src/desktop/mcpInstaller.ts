@@ -27,7 +27,9 @@ export interface McpRuntimeOptions {
   isPackaged: boolean;
   execPath: string;
   mcpServerPath: string;
-  skillPath: string;
+  skillPath?: string;
+  /** 可选：是否额外写入旧版外部 SKILL.md（MCP 2.0 已内置技能，默认 false 无需安装） */
+  installExternalSkill?: boolean;
   projectsDir: string;
   cwd: string;
   /** 可选覆盖：测试或调用方显式指定本机独立 Node（null 表示强制模拟无 Node 环境） */
@@ -397,17 +399,19 @@ export async function installMcpForClient(client: McpClientId, opts: McpRuntimeO
   const home = homedir();
   const spec = resolveMcpRuntime(opts);
   const skillRelDir = client === 'cursor' ? '.cursor' : client === 'claude' ? '.claude' : '.codex';
-  const skillFile = join(home, skillRelDir, 'skills', 'bonestudio-mcp', 'SKILL.md');
+  let skillFile = '';
 
   let configFile = '';
   let method = 'json';
 
   try {
-    if (!existsSync(opts.skillPath)) {
-      throw new Error(`找不到内置 Skill 文档：${opts.skillPath}`);
+    // MCP 2.0 已内置完整技能（instructions + skill_guide + resources + prompts），仅在显式要求时写入外部 SKILL.md
+    if (opts.installExternalSkill && opts.skillPath && existsSync(opts.skillPath)) {
+      const target = join(home, skillRelDir, 'skills', 'bonestudio-mcp', 'SKILL.md');
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(opts.skillPath, target);
+      skillFile = normalizeForward(target);
     }
-    mkdirSync(dirname(skillFile), { recursive: true });
-    copyFileSync(opts.skillPath, skillFile);
 
     if (client === 'cursor') {
       configFile = join(home, '.cursor', 'mcp.json');
