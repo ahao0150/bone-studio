@@ -101,19 +101,62 @@ interface AnimationIndex {
   slot: Map<string, DbSlotTimeline>;
   surface: Map<string, DbSurfaceTimeline>;
   ffd: Map<string, DbFfdTimeline>;
+  /** 建索引时四组 timeline 数组的「身份 + 长度 + 每项身份」快照，见 `structureMatches` */
+  stamp: unknown[];
 }
 
 const animationIndexes = new WeakMap<DbAnimationData, AnimationIndex>();
 
+/** 索引快照：structure 变化（新增 / 删除 / 替换 timeline）才需要重建；timeline 内部的帧数组是每次采样现读的。 */
+function structureStamp(animation: DbAnimationData): unknown[] {
+  const stamp: unknown[] = [];
+  const push = (list: readonly unknown[] | undefined) => {
+    stamp.push(list ?? null);
+    if (!list) return;
+    stamp.push(list.length);
+    for (const entry of list) stamp.push(entry);
+  };
+  push(animation.bone);
+  push(animation.slot);
+  push(animation.surface);
+  push(animation.ffd);
+  return stamp;
+}
+
+function structureMatches(animation: DbAnimationData, stamp: readonly unknown[]): boolean {
+  let at = 0;
+  const lists: Array<readonly unknown[] | undefined> = [
+    animation.bone, animation.slot, animation.surface, animation.ffd,
+  ];
+  for (const list of lists) {
+    const current = list ?? null;
+    if (stamp[at++] !== current) return false;
+    if (!current) continue;
+    if (stamp[at++] !== current.length) return false;
+    for (let i = 0; i < current.length; i++) if (stamp[at++] !== current[i]) return false;
+  }
+  return at === stamp.length;
+}
+
+/**
+ * 时间轴索引缓存。
+ *
+ * **失效条件写在这里，而不是交给每个写入方**：MCP 的 `bone_key` / 编辑器的单通道 K 帧都可能在
+ * 同一个 `DbAnimationData` 实例上 `push` 一条新 timeline（`Player.rebuildSkeleton()` 重建的是
+ * `Skeleton`，animation 对象身份不变，WeakMap 仍命中旧索引 → 新 timeline 永远不被采样，
+ * 只有 `project_open` 从磁盘反序列化出新对象才「治好」）。快照比对让任何来源的写入 ——
+ * 包括直接改 `animation.bone` 的导入与撤销 —— 都被下一次采样发现。
+ */
 function animationIndexOf(animation: DbAnimationData): AnimationIndex {
   const cached = animationIndexes.get(animation);
-  if (cached) return cached;
-  const index: AnimationIndex = { bone: new Map(), slot: new Map(), surface: new Map(), ffd: new Map() };
+  if (cached && structureMatches(animation, cached.stamp)) return cached;
+  const index: AnimationIndex = { bone: new Map(), slot: new Map(), surface: new Map(), ffd: new Map(), stamp: [] };
   // 同名时间轴以第一条为准（与原来 `find` 的语义一致）
   for (const timeline of animation.bone ?? []) if (!index.bone.has(timeline.name)) index.bone.set(timeline.name, timeline);
   for (const timeline of animation.slot ?? []) if (!index.slot.has(timeline.name)) index.slot.set(timeline.name, timeline);
   for (const timeline of animation.surface ?? []) if (!index.surface.has(timeline.name)) index.surface.set(timeline.name, timeline);
   for (const timeline of animation.ffd ?? []) if (!index.ffd.has(timeline.slot)) index.ffd.set(timeline.slot, timeline);
+  index.stamp = structureStamp(animation);
   animationIndexes.set(animation, index);
   return index;
 }

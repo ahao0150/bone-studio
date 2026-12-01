@@ -117,22 +117,61 @@ export function curveEasingValue(progress: number, samples: readonly number[], c
 }
 
 /** Pre-sampled tables are cached per frame object (built once, read every tick). */
-const curveTables = new WeakMap<object, { samples: number[]; count: number }>();
+const curveTables = new WeakMap<object, CurveTable>();
 
-function curveTable(frame: { duration: number; curve?: number[]; curveSamples?: number[] }): { samples: number[]; count: number } | null {
+interface CurveTable {
+  samples: number[];
+  count: number;
+  /** 建表时的来源快照（见 `curveTableMatches`） */
+  duration: number;
+  raw: number;
+  curve: number[] | null;
+  curveValues: number[];
+  samplesRef: number[] | null;
+}
+
+/**
+ * 表只依赖这四项；帧对象被**原地**改（曲线面板 `entry.curve = …`、`tweenEasing`、`duration`）时
+ * 对象身份不变，所以必须比内容 —— 否则改完曲线渲染还是旧表。
+ */
+function curveTableMatches(table: CurveTable, frame: { duration: number; curve?: number[]; curveSamples?: number[] }): boolean {
+  const raw = (frame as { tweenRaw?: number }).tweenRaw;
+  if (table.duration !== frame.duration) return false;
+  if (table.raw !== (typeof raw === 'number' ? raw : 0)) return false;
+  if (table.curve !== (frame.curve ?? null)) return false;
+  if (table.samplesRef !== (frame.curveSamples ?? null)) return false;
+  const curve = frame.curve ?? [];
+  if (table.curveValues.length !== curve.length) return false;
+  for (let i = 0; i < curve.length; i++) if (table.curveValues[i] !== curve[i]) return false;
+  return true;
+}
+
+function curveTable(frame: { duration: number; curve?: number[]; curveSamples?: number[] }): CurveTable | null {
   if (frame.curveSamples && frame.curveSamples.length > 0) {
     // binary form: the signed sample count is the vendor's `isOmited` flag
     const raw = (frame as { tweenRaw?: number }).tweenRaw;
     const count = typeof raw === 'number' && raw !== 0 ? raw : frame.curveSamples.length;
-    return { samples: frame.curveSamples, count };
+    return {
+      samples: frame.curveSamples, count, duration: frame.duration, raw: 0,
+      curve: null, curveValues: [], samplesRef: frame.curveSamples,
+    };
   }
   if (!frame.curve || frame.curve.length === 0) return null;
   const cached = curveTables.get(frame);
-  if (cached) return cached;
+  if (cached && curveTableMatches(cached, frame)) return cached;
   const sampleCount = Math.max(1, Math.floor(frame.duration)) + 1;
   const samples = new Array<number>(sampleCount);
   const omitted = sampleEasingCurve(frame.curve, samples);
-  const table = { samples, count: omitted ? sampleCount : -sampleCount };
+  const raw = (frame as { tweenRaw?: number }).tweenRaw;
+  const table: CurveTable = {
+    samples,
+    count: omitted ? sampleCount : -sampleCount,
+    duration: frame.duration,
+    raw: typeof raw === 'number' ? raw : 0,
+    curve: frame.curve,
+    curveValues: [...frame.curve],
+    samplesRef: frame.curveSamples ?? null,
+  };
   curveTables.set(frame, table);
   return table;
 }
@@ -487,7 +526,34 @@ function expandRotations(frames: DbBoneRotateFrame[]): number[] {
   return out;
 }
 
-const rotationCache = new WeakMap<DbBoneRotateFrame[], number[]>();
+const rotationCache = new WeakMap<DbBoneRotateFrame[], RotationExpansion>();
+
+interface RotationExpansion {
+  values: number[];
+  /** `timeline.rotateExpanded` 的取值（binary 自带圈数、JSON 需要展开） */
+  expanded: boolean;
+  /** 展开结果只依赖每帧的 rotate / clockwise，所以就地改帧值必须让缓存失效 */
+  stamp: number[];
+}
+
+function rotationStamp(frames: DbBoneRotateFrame[]): number[] {
+  const stamp: number[] = new Array(frames.length * 2);
+  for (let i = 0; i < frames.length; i++) {
+    stamp[i * 2] = frames[i].rotate ?? 0;
+    stamp[i * 2 + 1] = frames[i].clockwise ?? 0;
+  }
+  return stamp;
+}
+
+function rotationMatches(entry: RotationExpansion, frames: DbBoneRotateFrame[], expanded: boolean): boolean {
+  if (entry.expanded !== expanded) return false;
+  if (entry.stamp.length !== frames.length * 2) return false;
+  for (let i = 0; i < frames.length; i++) {
+    if (entry.stamp[i * 2] !== (frames[i].rotate ?? 0)) return false;
+    if (entry.stamp[i * 2 + 1] !== (frames[i].clockwise ?? 0)) return false;
+  }
+  return true;
+}
 
 function sampleRotations(
   frames: DbBoneRotateFrame[] | undefined,
@@ -495,12 +561,17 @@ function sampleRotations(
   expanded: boolean,
 ): { rotate: number; skew: number } | null {
   if (!frames || frames.length === 0) return null;
-  let values = rotationCache.get(frames);
-  if (!values) {
+  let entry = rotationCache.get(frames);
+  if (!entry || !rotationMatches(entry, frames, expanded)) {
     // `.dbbin` rotations already carry the turns; JSON frames still need them.
-    values = expanded ? frames.map((frame) => frame.rotate ?? 0) : expandRotations(frames);
-    rotationCache.set(frames, values);
+    entry = {
+      values: expanded ? frames.map((frame) => frame.rotate ?? 0) : expandRotations(frames),
+      expanded,
+      stamp: rotationStamp(frames),
+    };
+    rotationCache.set(frames, entry);
   }
+  const values = entry.values;
   const loc = locateFrame(frames, position);
   if (!loc) return null;
   const from = values[loc.index];
