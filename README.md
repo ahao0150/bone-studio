@@ -3,7 +3,7 @@
 Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能导入 Spine 4.1 / 4.2。舞台、时间轴和曲线都在一个窗口里；需要时可以把当前工程交给 AI，通过内置 MCP 接着改。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.5-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.5)
+[![Release](https://img.shields.io/badge/release-v1.0.6-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.6)
 
 > 本项目是独立实现，与 DragonBones、Egret 及其维护方没有关联，也没有得到背书。
 > 仓库里没有官方源码、官方运行时、官方示例或反编译产物。
@@ -11,15 +11,15 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 ## 下载
 
-**BoneStudio 1.0.5 · Windows 64 位**
+**BoneStudio 1.0.6 · Windows 64 位**
 
-[下载 BoneStudio-Setup-1.0.5-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.5/BoneStudio-Setup-1.0.5-x64.exe)
+[下载 BoneStudio-Setup-1.0.6-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.6/BoneStudio-Setup-1.0.6-x64.exe)
 
 | | |
 |---|---|
 | 系统 | Windows 10 / 11，64 位 |
-| 安装包 | `BoneStudio-Setup-1.0.5-x64.exe`（116.6 MB） |
-| SHA256 | `e18b5247bbab8a3537384b4aeff902fc96c1507435d10aa02d4a2d43722b04bd` |
+| 安装包 | `BoneStudio-Setup-1.0.6-x64.exe`（116.7 MB） |
+| SHA256 | `c44fce9159a9eb602d0cfff1e155cb22c8ee1950fd8a736383fe14fca22d1333` |
 
 安装时可以改目录。装完后桌面和开始菜单都会有 BoneStudio。打开软件后，用菜单 **帮助 → 关于** 核对版本，也可以在那里检查 GitHub 上有没有更新。
 
@@ -66,11 +66,11 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 ![AI 对话面板：右侧停靠，可接 DeepSeek、OpenAI、Claude、Gemini、OpenRouter、Ollama 或自定义 OpenAI 兼容端点](docs/screenshot-ai-agent-dock.png)
 
-标题栏的 **AI 对话** 打开右侧面板，直接给指令就能让它读当前工程、摆骨骼、打关键帧、渲染预览。面板走的是内置 MCP，和下面交给外部代理用的是同一套工具与撤销栈。模型在面板设置里选（DeepSeek、OpenAI、Claude、Gemini、OpenRouter、Ollama 或自定义 OpenAI 兼容端点），填上 API Key 就能用。
+标题栏的 **AI 对话** 打开右侧面板，直接给指令就能让它读当前工程、摆骨骼、打关键帧、渲染预览；也可以拖入参考图或工程文件，用 `@` 挑骨骼和插槽。面板走的是内置 MCP，和下面交给外部代理用的是同一套工具与撤销栈。模型在面板设置里选（DeepSeek、OpenAI、Claude、Gemini、OpenRouter、Ollama 或自定义 OpenAI 兼容端点），填上 API Key 就能用。
 
 ![AI · MCP 服务中心：一键接入 Cursor、Claude Code 和 Codex CLI](docs/screenshot-desktop-mcp.png)
 
-桌面版自己带 MCP 2.0，不需要再装一套 Node，也不用单独安装 Skill——骨骼动画的操作指南（坐标约定、绑定、动画、预览、导出流程）直接内置在服务里，接上就能用。欢迎页进入 **AI · MCP 中心**，当前引擎提供 66 个工具，可以一键写入：
+桌面版自己带 MCP 2.0，不需要再装一套 Node，也不用单独安装 Skill——骨骼动画的操作指南（坐标约定、绑定、动画、预览、导出流程）直接内置在服务里，接上就能用。欢迎页进入 **AI · MCP 中心**，当前引擎提供 70 个工具，可以一键写入：
 
 - Cursor（`~/.cursor/mcp.json`）
 - Claude Code
