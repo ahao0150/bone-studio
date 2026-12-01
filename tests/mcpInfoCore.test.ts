@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 import { resolveProjectsDir, resolveSamplesDir, summarizeStderr, takeJsonLines } from '../tools/mcpInfoCore';
 
-const WIN_ROOT = 'C:\\Users\\Administrator\\Documents\\Codex\\2026-10-11\\a-b-n\\outputs\\bone-studio';
+const WIN_ROOT = 'D:\\work\\bone-studio';
 
 describe('resolveProjectsDir (win32)', () => {
   it('defaults to <repo>\\projects', () => {

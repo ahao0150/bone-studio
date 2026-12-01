@@ -1,11 +1,15 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { startMcp } from 'file:///C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/tools/mcp-client.mjs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startMcp } from '../../../tools/mcp-client.mjs';
 
-const BASE_DIR = 'C:/Users/Administrator/.gemini/antigravity/scratch/pelican-bicycle';
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, '../../..');
+const BASE_DIR = HERE;
+const PROJECTS_DIR = join(REPO, 'projects');
 const PREVIEW_DIR = join(BASE_DIR, 'previews');
-const EXPORT_SPINE_DIR = join(BASE_DIR, 'export/spine42');
-const EXPORT_DB_DIR = join(BASE_DIR, 'export/dragonbones55');
+const EXPORT_SPINE_DIR = join(BASE_DIR, 'export', 'spine42');
+const EXPORT_DB_DIR = join(BASE_DIR, 'export', 'dragonbones55');
 mkdirSync(PREVIEW_DIR, { recursive: true });
 mkdirSync(EXPORT_SPINE_DIR, { recursive: true });
 mkdirSync(EXPORT_DB_DIR, { recursive: true });
@@ -274,7 +278,7 @@ function buildAnimationKeys({ duration = 24, amplitude = 1.0, pouchOpen = 1.0 })
 }
 
 const mcp = startMcp({
-  BONESTUDIO_PROJECTS: 'C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/projects',
+  BONESTUDIO_PROJECTS: PROJECTS_DIR,
 });
 
 try {
@@ -311,7 +315,7 @@ try {
 
   // Step 3: Batch import all 24 SVG->PNG layers onto root at their exact canvas coordinates
   const layersPayload = manifest.layers.map((l) => ({
-    file: l.file,
+    file: join(BASE_DIR, 'png', basename(l.file)),
     name: l.name,
     bone: 'root',
     left: l.left,
@@ -438,7 +442,7 @@ try {
   console.log('10. render_animation:', JSON.stringify({ sheetRide, gifRide, sheetSprint, gifSprint }));
 
   // Step 9: Save cover.png into workspace project folder so Welcome Screen shows a crisp thumbnail
-  const coverPath = 'C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/projects/pelican-bicycle/cover.png';
+  const coverPath = join(PROJECTS_DIR, 'pelican-bicycle', 'cover.png');
   await mcp.call('render_frame', {
     out: coverPath,
     animation: 'ride',

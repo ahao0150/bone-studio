@@ -13,13 +13,16 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { startMcp } from 'file:///C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/tools/mcp-client.mjs';
+import { fileURLToPath } from 'node:url';
+import { startMcp } from '../../../tools/mcp-client.mjs';
 
-const SCRATCH_DIR = 'C:/Users/Administrator/.gemini/antigravity/scratch/archer-2d';
-const PREVIEW_DIR = `${SCRATCH_DIR}/previews`;
-const EXPORT_SPINE_DIR = `${SCRATCH_DIR}/export/spine42`;
-const EXPORT_DB_DIR = `${SCRATCH_DIR}/export/dragonbones55`;
-const PROJECTS_DIR = 'C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/projects';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '../../..');
+const SCRATCH_DIR = HERE;
+const PREVIEW_DIR = path.join(SCRATCH_DIR, 'previews');
+const EXPORT_SPINE_DIR = path.join(SCRATCH_DIR, 'export', 'spine42');
+const EXPORT_DB_DIR = path.join(SCRATCH_DIR, 'export', 'dragonbones55');
+const PROJECTS_DIR = path.join(REPO, 'projects');
 
 fs.mkdirSync(PREVIEW_DIR, { recursive: true });
 fs.mkdirSync(EXPORT_SPINE_DIR, { recursive: true });
@@ -804,7 +807,7 @@ try {
     canvasWidth: CANVAS_W,
     canvasHeight: CANVAS_H,
     layers: manifest.layers.map((l) => ({
-      file: l.file,
+      file: path.join(SCRATCH_DIR, 'png', path.basename(l.file)),
       name: l.name,
       bone: 'root',
       left: l.left,

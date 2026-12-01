@@ -22,16 +22,20 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { startMcp } from 'file:///C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/tools/mcp-client.mjs';
+import { fileURLToPath } from 'node:url';
+import { startMcp } from '../../../tools/mcp-client.mjs';
 
-const SCRATCH_DIR = 'C:/Users/Administrator/.gemini/antigravity/scratch/slime-2d';
-const PREVIEW_DIR = `${SCRATCH_DIR}/previews`;
-const ARTIFACT_DIR = 'C:/Users/Administrator/.gemini/antigravity/brain/64c3fdc2-7eec-43b3-a77d-96c0cb31e6b6';
-const EXPORT_SPINE_DIR = `${SCRATCH_DIR}/export_spine`;
-const EXPORT_DB_DIR = `${SCRATCH_DIR}/export_db`;
-const PROJECTS_DIR = 'C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/projects';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '../../..');
+const SCRATCH_DIR = HERE;
+const PREVIEW_DIR = path.join(SCRATCH_DIR, 'previews');
+const ARTIFACT_DIR = path.join(SCRATCH_DIR, 'artifacts');
+const EXPORT_SPINE_DIR = path.join(SCRATCH_DIR, 'export_spine');
+const EXPORT_DB_DIR = path.join(SCRATCH_DIR, 'export_db');
+const PROJECTS_DIR = path.join(REPO, 'projects');
 
 fs.mkdirSync(PREVIEW_DIR, { recursive: true });
+fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
 fs.mkdirSync(EXPORT_SPINE_DIR, { recursive: true });
 fs.mkdirSync(EXPORT_DB_DIR, { recursive: true });
 
@@ -176,7 +180,7 @@ try {
     canvasWidth: CANVAS_W,
     canvasHeight: CANVAS_H,
     layers: manifest.layers.map((l) => ({
-      file: l.file,
+      file: path.join(SCRATCH_DIR, 'png', path.basename(l.file)),
       name: l.name,
       bone: 'root',
       left: l.left,
@@ -761,8 +765,10 @@ try {
   for (const fn of fs.readdirSync(PREVIEW_DIR)) {
     fs.copyFileSync(path.join(PREVIEW_DIR, fn), path.join(ARTIFACT_DIR, fn));
   }
-  fs.copyFileSync(path.join(SCRATCH_DIR, 'slime_setup_preview.png'), path.join(ARTIFACT_DIR, 'slime_setup_preview.png'));
-  fs.copyFileSync(path.join(SCRATCH_DIR, 'slime_hit_preview.png'), path.join(ARTIFACT_DIR, 'slime_hit_preview.png'));
+  for (const fn of ['slime_setup_preview.png', 'slime_hit_preview.png']) {
+    const src = path.join(SCRATCH_DIR, fn);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(ARTIFACT_DIR, fn));
+  }
   console.log('Done! Project slime-2d saved in workspace and previews copied to artifacts.');
 } finally {
   mcp.close();

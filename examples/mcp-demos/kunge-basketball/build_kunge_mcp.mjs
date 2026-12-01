@@ -11,14 +11,17 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { startMcp } from 'file:///C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/tools/mcp-client.mjs';
+import { fileURLToPath } from 'node:url';
+import { startMcp } from '../../../tools/mcp-client.mjs';
 
 const PROJECT = 'kunge-basketball';
-const BASE = 'C:/Users/Administrator/.gemini/antigravity/scratch/kunge-basketball';
-const PREVIEW_DIR = `${BASE}/previews`;
-const EXPORT_SPINE_DIR = `${BASE}/export/spine42`;
-const EXPORT_DB_DIR = `${BASE}/export/dragonbones55`;
-const PROJECTS_DIR = 'C:/Users/Administrator/Documents/Codex/2026-10-11/a-b-n/outputs/bone-studio/projects';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '../../..');
+const BASE = HERE;
+const PREVIEW_DIR = path.join(BASE, 'previews');
+const EXPORT_SPINE_DIR = path.join(BASE, 'export', 'spine42');
+const EXPORT_DB_DIR = path.join(BASE, 'export', 'dragonbones55');
+const PROJECTS_DIR = path.join(REPO, 'projects');
 for (const d of [PREVIEW_DIR, EXPORT_SPINE_DIR, EXPORT_DB_DIR]) fs.mkdirSync(d, { recursive: true });
 
 const manifest = JSON.parse(fs.readFileSync(path.join(BASE, 'layers_manifest.json'), 'utf8'));
@@ -386,7 +389,7 @@ try {
   console.log(`layers: ${manifest.layers.length}`);
   await mcp.call('layers_add', {
     canvasWidth: CW, canvasHeight: CH,
-    layers: manifest.layers.map((l) => ({ file: l.file, name: l.name, bone: 'root', left: l.left, top: l.top })),
+    layers: manifest.layers.map((l) => ({ file: path.join(BASE, 'png', path.basename(l.file)), name: l.name, bone: 'root', left: l.left, top: l.top })),
   });
   for (const l of manifest.layers) await mcp.call('slot_update', { slot: l.name, bone: l.bone, zIndex: l.zIndex });
   // hidden-by-default slots in the setup pose

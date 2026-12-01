@@ -89,7 +89,7 @@ node convertTo.js -t binary -i <skeleton-dir> -o <out-dir>
 
 复算：`node ik-serve.mjs <surface-oracle 目录> 8792` 起静态站，再用
 `work/surface-oracle.mjs`（CDP）驱动无头 Chrome，结果写入
-`outputs/bone-studio/docs/evidence/surface-child-oracle.json`。
+`docs/evidence/surface-child-oracle.json`。
 
 **注意**：随旧示例发布的 5.5 运行时**不支持** Surface（`SurfaceData` 没有 `geometry`，会产出 NaN），
 对拍必须用 5.6+ 构建。

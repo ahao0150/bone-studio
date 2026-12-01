@@ -7,7 +7,7 @@ BoneStudio 把自己暴露成一个 **MCP server**：agent 用标准 MCP 工具�
 ## 启动
 
 ```bash
-cd outputs/bone-studio
+cd D:\work\bone-studio
 npm run build:mcp      # vite build --ssr -> dist-mcp/server.js
 npm run mcp            # node dist-mcp/server.js（stdio）
 ```
@@ -178,7 +178,7 @@ tools/call skeleton_export     { "out": "/tmp/out_ske.dbbin", "type": "binary" }
 - 单元测试 `tests/mcpTools.test.ts`（6 项）：开工程 / 列骨骼动画 / 读变换+增删关键帧 / 导出 json+dbbin（魔数 `DBDT`）/
   骨骼树+槽位+动画帧表 / 增删改骨骼并走撤销重做。
 - 端到端 smoke（`work/mcp-smoke.mjs`，真实 stdio JSON-RPC：握手 → tools/list → 17 个 tools/call）：
-  在 `outputs/bone-studio` 下 `npm run build:mcp && node ../../work/mcp-smoke.mjs`，输出 `ok: true`。
+  在项目根下 `npm run build:mcp && node work/mcp-smoke.mjs`，输出 `ok: true`。
 - `npm run verify` 已把 `build:mcp` 纳入门禁，MCP 入口构建失败会直接红。
 - `tests/mcpStudio.test.ts`（9 项，自带合成样例 + 可选 lubu_q34）：建工程/加图/网格/自动权重/通道键/插槽键/事件/撤销/渲染/
   Spine 4.2（spine-core 4.2.x 加载对拍）/ Spine 4.1（`spine-core-41` = spine-core 4.1.x 加载对拍，`transform` 键）/ 3.6 legacy / 流水线导入。
