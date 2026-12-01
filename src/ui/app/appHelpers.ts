@@ -1,11 +1,12 @@
 import { Player } from '../../core/player';
 import { decodeDbbin } from '../../core/parse/dbbinDecode';
+import { MESH_DENSITY_THRESHOLDS } from '../../core/meshOutline';
 import { serializeSkeletonData } from '../../core/parse/ske';
 import type { DbTextureAtlasData } from '../../core/types';
 import type { MenuDef, ToolId } from '../chrome';
 
 /** 官方 `Mesh.densityNumArr`：密度 1~5 对应的轮廓阈值（越大点越多）。 */
-export const DENSITY_THRESHOLDS = [0.3, 0.4, 0.5, 0.6, 0.7];
+export const DENSITY_THRESHOLDS: readonly number[] = MESH_DENSITY_THRESHOLDS;
 
 /** 官方网格编辑器 `_11511` 的四个工具（外加兼容旧的「添加边线」）；工具离开这一组即退出编辑。 */
 export const MESH_EDIT_TOOLS: readonly ToolId[] = ['mesh', 'meshAdd', 'meshDelete', 'meshOutline', 'meshEdge'];

@@ -161,10 +161,55 @@ function animationIndexOf(animation: DbAnimationData): AnimationIndex {
   return index;
 }
 
-/** 网格的求解数据（权重解析）与三角索引与帧无关：按 display 缓存，别每帧重建。 */
-const weightedMeshCache = new WeakMap<object, WeightedMesh | null>();
+/** 网格的求解数据（权重解析）与三角索引与帧无关：按 display 缓存，并在 weights/bonePose/slotPose/bindOffsets/顶点数变化时自动失效。 */
+interface WeightedMeshCacheEntry {
+  weights: number[] | null;
+  weightsLen: number;
+  bonePose: number[] | null;
+  bonePoseLen: number;
+  slotPose: number[] | null;
+  bindOffsets: number[] | null;
+  bindOffsetsLen: number;
+  vertexCount: number;
+  value: WeightedMesh | null;
+}
+const weightedMeshCache = new WeakMap<object, WeightedMeshCacheEntry>();
 const triangleCache = new WeakMap<object, { src: number[]; data: Uint16Array }>();
 const atlasUvCache = new WeakMap<object, { region: TextureRegion; src: number[]; uvs: Float32Array }>();
+
+function weightedMeshOf(display: DbDisplayData, vertexCount: number): WeightedMesh | null {
+  const weights = display.weights ?? null;
+  const bonePose = display.bonePose ?? null;
+  const slotPose = display.slotPose ?? null;
+  const bindOffsets = display.bindOffsets ?? null;
+  const cached = weightedMeshCache.get(display);
+  if (
+    cached
+    && cached.vertexCount === vertexCount
+    && cached.weights === weights
+    && cached.weightsLen === (weights?.length ?? 0)
+    && cached.bonePose === bonePose
+    && cached.bonePoseLen === (bonePose?.length ?? 0)
+    && cached.slotPose === slotPose
+    && cached.bindOffsets === bindOffsets
+    && cached.bindOffsetsLen === (bindOffsets?.length ?? 0)
+  ) {
+    return cached.value;
+  }
+  const value = parseWeightedMesh(display, vertexCount);
+  weightedMeshCache.set(display, {
+    weights,
+    weightsLen: weights?.length ?? 0,
+    bonePose,
+    bonePoseLen: bonePose?.length ?? 0,
+    slotPose,
+    bindOffsets,
+    bindOffsetsLen: bindOffsets?.length ?? 0,
+    vertexCount,
+    value,
+  });
+  return value;
+}
 
 interface WeightedMesh {
   /** per vertex, pairs of (armature bone index, weight) */
@@ -665,11 +710,7 @@ export class Skeleton {
     const vertexCount = Math.floor(vertices.length / 2);
     if (vertex < 0 || vertex >= vertexCount) return null;
 
-    let weighted = weightedMeshCache.get(display);
-    if (weighted === undefined) {
-      weighted = parseWeightedMesh(display, vertexCount);
-      weightedMeshCache.set(display, weighted);
-    }
+    const weighted = weightedMeshOf(display, vertexCount);
     if (!weighted) {
       const slotWorld = slot.parentBone >= 0 ? this.bones[slot.parentBone].world : IDENTITY;
       return this.composeDisplayJacobian(slot, display, [slotWorld[0], slotWorld[1], slotWorld[2], slotWorld[3]]);
@@ -713,12 +754,8 @@ export class Skeleton {
     const base = new Float32Array(vertices.length);
     for (let i = 0; i < vertices.length; i++) base[i] = vertices[i] + (ffd ? ffd[i] : 0);
     const positions = new Float32Array(vertices.length);
-    // 权重解析（每顶点一张 (骨骼, 权重) 表）与姿态无关：首次解析后缓存
-    let weighted = weightedMeshCache.get(display);
-    if (weighted === undefined) {
-      weighted = parseWeightedMesh(display, vertexCount);
-      weightedMeshCache.set(display, weighted);
-    }
+    // 权重解析（每顶点一张 (骨骼, 权重) 表）与姿态无关：首次解析后缓存，字段变化自动失效
+    const weighted = weightedMeshOf(display, vertexCount);
     if (weighted) {
       const slotBind = weighted.slotBind;
       const bindSpace = new Float32Array(vertices.length);

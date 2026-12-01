@@ -49,7 +49,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 process.stdin.on('end', () => { shutdown(); process.exit(0); });
 
 /** 会改工程的工具：当前工程是工作区工程时，先抢写锁（被别的活会话锁住 → 报错，不改内存） */
-const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'ffd_key', 'ffd_keys', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
+const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'mesh_auto', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'ffd_key', 'ffd_keys', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
 const RENDER_TOOLS = new Set(['render_frame', 'render_animation', 'editor_url', 'editor_screenshot']);
 const READ_ONLY_TOOLS = new Set(['skill_guide', 'skeleton_summary', 'bones_list', 'bones_tree', 'slots_list', 'animations_list', 'animation_detail', 'mesh_detail', 'ffd_get', 'bone_transform_get', 'history_status', 'ai_plan', 'project_list', 'editor_tabs', 'ik_list', 'skin_list', 'paint_inspect']);
 const DESTRUCTIVE_TOOLS = new Set(['bone_delete', 'region_erase', 'paint_layer_remove']);
@@ -197,7 +197,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'animation_detail',
-    description: '某条动画的完整关键帧表（逐骨骼：帧号 + 时长 + 变换 + 缓动），另附槽位/FFD/IK 时间轴计数。',
+    description: '某条动画的完整关键帧表（逐骨骼：支持 5.x translateFrame/rotateFrame/scaleFrame 与 4.x frame[]，按累计 duration 换算真实帧号、keyCount 与各通道帧号），另附槽位/FFD/IK 时间轴帧号与计数。',
     inputSchema: obj({ animation: str('动画名，缺省用当前动画') }, []),
     run: (args) => animationDetail(state, args as never),
   },
@@ -450,7 +450,21 @@ const STUDIO_TOOLS: ToolDef[] = [
   { name: 'layers_add', description: '批量导入分层 PNG（layers.json 风格），原点=画布底边中点。', inputSchema: obj({ layers: arr('[{file,name,bone,left,top}]', { type: 'object' }), canvasWidth: num('画布宽'), canvasHeight: num('画布高') }, ['layers', 'canvasWidth', 'canvasHeight']), run: (a) => studio.layersAdd(state, a as never) },
   { name: 'slot_create', description: '在骨骼下新建空插槽。', inputSchema: obj({ name: str('插槽名'), bone: str('父骨骼') }, ['name', 'bone']), run: (a) => studio.slotCreate(state, a as never) },
   { name: 'slot_update', description: '改插槽：换父骨骼（保持世界位置）、当前附件/显示索引、颜色 {rM,gM,bM,aM 0-100}、混合模式、绘制顺序 zIndex、显示对象变换 transform{x,y,rotation,scaleX,scaleY,…}（display 选哪个，mode set/offset；未加权网格顶点同步变换）。', inputSchema: loose({ slot: str('插槽'), bone: str('新父骨骼'), attachment: str('附件名（空串=隐藏）'), displayIndex: num('显示索引'), color: { type: 'object' }, blendMode: str('normal/add/multiply/screen'), zIndex: num('绘制顺序位置（0=最底）'), transform: { type: 'object', description: '显示对象变换（相对父骨骼）：x,y,rotation(度),skX,skY,scaleX,scaleY,scale,pivotX,pivotY', properties: { x: { type: 'number' }, y: { type: 'number' }, rotation: { type: 'number' }, skX: { type: 'number' }, skY: { type: 'number' }, scaleX: { type: 'number' }, scaleY: { type: 'number' }, scale: { type: 'number' }, pivotX: { type: 'number' }, pivotY: { type: 'number' } } }, display: { description: '要改哪个显示对象：索引或名字（默认当前显示）' }, mode: { type: 'string', enum: ['set', 'offset'], description: 'set=覆盖（默认）；offset=x/y/rotation 增量、scale 倍率' } }, ['slot']), run: (a) => studio.slotUpdate(state, a as never) },
-  { name: 'mesh_create', description: '把插槽的图片显示对象转成 cols×rows 网格（轮廓顶点在前）。', inputSchema: obj({ slot: str('插槽'), cols: num('列数，默认 2'), rows: num('行数，默认 2'), display: num('显示索引（默认当前）') }, ['slot']), run: (a) => studio.meshCreate(state, a as never) },
+  { name: 'mesh_create', description: '把插槽的图片显示对象转成 cols×rows 均匀矩形网格（轮廓顶点在前）。', inputSchema: obj({ slot: str('插槽'), cols: num('列数，默认 2'), rows: num('行数，默认 2'), display: num('显示索引（默认当前）') }, ['slot']), run: (a) => studio.meshCreate(state, a as never) },
+  {
+    name: 'mesh_auto',
+    description: '自动生成网格（对应编辑器「编辑网格 → 自动生成」）：按插槽贴图 Alpha 通道自动追踪轮廓点（密度 density 1~5），可选生成六角交错内部控制点（interior，默认 true）并做约束 Delaunay 三角剖分。支持图片或已有网格（重新生成时会替换网格并清空旧权重与该槽位 FFD 轨道，保持原世界位置/缩放/旋转不变，可 history_undo 撤销并自动同步到已打开页签）。',
+    inputSchema: obj({
+      slot: str('目标插槽名'),
+      density: num('轮廓与内点密度 1~5（整数，默认 3，数值越大顶点越密）'),
+      interior: bool('是否在轮廓内部自动生成六角交错控制点（默认 true；false 仅保留轮廓顶点）'),
+      padding: num('轮廓沿外法线外扩像素边距（默认 1.5，避免抗锯齿边缘被裁切；0 表示不外扩）'),
+      tolerance: num('Alpha 二值化容差 0~254（默认 1，alpha > tolerance 视为实体）'),
+      display: any('可选：显示对象下标或名称（默认当前显示）'),
+      skin: str('可选：皮肤名（默认当前皮肤）'),
+    }, ['slot']),
+    run: (a) => studio.meshAuto(state, a as never),
+  },
   { name: 'weights_auto', description: '按顶点到骨骼线段的距离给网格自动蒙皮（每顶点最多 maxInfluences 根）。', inputSchema: obj({ slot: str('网格插槽'), bones: arr('参与蒙皮的骨骼'), maxInfluences: num('默认 2'), falloff: num('距离衰减指数，默认 2') }, ['slot', 'bones']), run: (a) => studio.weightsAuto(state, a as never) },
   { name: 'ik_set', description: 'IK 约束：新建/修改/删除。bone=链末端骨骼（如前臂/小腿），chain 1=双骨（含父骨骼）0=单骨，target=目标骨骼（不能在链子树里），bendPositive 弯曲方向（DB y 向下坐标，true=顺时针侧），weight 0-1。同名已存在则修改；remove:true 删除。导出 Spine 4.2 为 ik 约束(mix=weight)，DragonBones 原样保留。', inputSchema: loose({ name: str('约束名'), bone: str('链末端骨骼'), target: str('目标骨骼'), chain: num('1=双骨(默认) 0=单骨'), bendPositive: bool('弯曲方向'), weight: num('0-1'), remove: bool('删除') }, []), run: (a) => studio.ikSet(state, a as never) },
   { name: 'snap_to_reference', description: '参考垫图吸附：把部件（插槽当前显示对象，图片或网格）在附近小范围内搜索平移/旋转/少量缩放，按轮廓与边缘（倒角距离+剪影越界）而不是颜色和参考图对齐；父骨骼先、子部件后，并约束部件继续盖住本来盖住的关节点（不拉断）。reference=参考 PNG（白底或透明底），origin=世界原点在参考图里的像素坐标（默认底边中点），scale=参考图像素/世界单位。radius 搜索半径(px，默认24)、strength 吸附强度 0-1(默认1)、rotRange ±度(默认8)、scaleRange ±比例(默认0.06)；apply:false 只评估返回 IoU。返回 iouBefore/iouAfter 与每个部件的位移。', inputSchema: loose({ reference: str('参考图 PNG 路径'), origin: { type: 'array', items: { type: 'number' } }, scale: num('像素/世界单位'), slots: { type: 'array', items: { type: 'string' } }, exclude: { type: 'array', items: { type: 'string' } }, radius: num('搜索半径 px'), strength: num('0-1'), rotRange: num('±度'), scaleRange: num('±比例'), joints: bool('关节约束(默认 true)'), apply: bool('false=只评估'), passes: num('迭代轮数'), minVisible: num('可见轮廓比例下限(默认0.35)，低于则不动'), prior: num('位移先验权重(默认0.15)'), overlayOut: str('apply:false 时输出叠图 PNG（红=缺、青=多）') }, ['reference']), run: (a) => studio.snapToReference(state, a as never) },

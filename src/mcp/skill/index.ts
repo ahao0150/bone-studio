@@ -33,7 +33,7 @@ export const SKILL_TOPICS: SkillTopic[] = [
   { id: 'overview', title: '总览与工作循环', summary: '这份指南怎么读、最小工作循环、批量脚本、写锁、章节索引', body: clean(overview), aliases: ['index', 'start', 'readme'] },
   { id: 'coordinates', title: '坐标、矩阵与关键帧（硬事实）', summary: 'y 向下/顺时针、layers_add 原点、局部变换公式、关键帧增量、360° 旋转、双骨 IK', body: clean(coordinates), aliases: ['coords', 'math', 'ik', 'matrix'] },
   { id: 'rigging', title: '骨骼、关节与绘制顺序', summary: '骨骼拓扑、关节重叠的几种解法、zIndex 夹心关系与参考排序', body: clean(rigging), aliases: ['bones', 'zindex', 'draw-order', 'rig'] },
-  { id: 'mesh', title: '网格、蒙皮权重与 FFD 变形', summary: '刚体还是网格、weights_auto 行为、ffd_key/ffd_keys 顶点变形动画、骨骼链累加、软体角色', body: clean(mesh), aliases: ['weights', 'skinning', 'ffd', 'deform'] },
+  { id: 'mesh', title: '网格、蒙皮权重与 FFD 变形', summary: '刚体还是网格、mesh_auto 自动生成网格、weights_auto 行为、ffd_key/ffd_keys 顶点变形动画、骨骼链累加、软体角色', body: clean(mesh), aliases: ['weights', 'skinning', 'ffd', 'deform', 'outline'] },
   { id: 'animation', title: '动画与表演', summary: 'idle/playTimes/easing/FFD 等事实，动画原理与写关键帧的套路', body: clean(animation), aliases: ['anim', 'keys', 'keyframes'] },
   { id: 'art', title: '美术部件', summary: '部件来源（素材/AI/程序化）、统一画布、切图、光栅化常见坑', body: clean(art), aliases: ['svg', 'parts', 'layers'] },
   { id: 'reskin', title: '多皮肤、AI 换皮与修图图层', summary: 'skin_clone + region_swap、两条换皮路线、paint_* 局部补全', body: clean(reskin), aliases: ['skin', 'paint'] },

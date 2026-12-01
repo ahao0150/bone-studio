@@ -19,7 +19,10 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
       expect(init.protocolVersion).toBe('2025-06-18');
       const list = await mcp.request('tools/list', {});
       const names = list.tools.map((t: { name: string }) => t.name);
-      for (const n of ['project_import', 'image_add', 'mesh_create', 'weights_auto', 'bone_key', 'slot_key', 'ffd_key', 'ffd_keys', 'ffd_get', 'render_frame', 'render_animation', 'spine_export', 'editor_url', 'editor_screenshot', 'editor_tabs', 'session_release']) expect(names).toContain(n);
+      for (const n of ['project_import', 'image_add', 'mesh_create', 'mesh_auto', 'weights_auto', 'bone_key', 'slot_key', 'ffd_key', 'ffd_keys', 'ffd_get', 'render_frame', 'render_animation', 'spine_export', 'editor_url', 'editor_screenshot', 'editor_tabs', 'session_release']) expect(names).toContain(n);
+      const meshAutoTool = list.tools.find((t: { name: string }) => t.name === 'mesh_auto');
+      expect(meshAutoTool.description).toContain('自动生成网格');
+      expect(meshAutoTool.annotations.readOnlyHint).toBe(false);
       const ffdKeyTool = list.tools.find((t: { name: string }) => t.name === 'ffd_key');
       const ffdGetTool = list.tools.find((t: { name: string }) => t.name === 'ffd_get');
       expect(ffdKeyTool.description).toContain('偏移增量');
@@ -32,17 +35,39 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
       expect(rel.released).toContain('stdio');
       expect(existsSync(join(dir, 'stdio', '.lock'))).toBe(false);
       await mcp.call('bone_key', { bone: 'b1', frame: 12, rotate: 30 });
+      const boneDetail = await mcp.call('animation_detail', {});
+      const b1Row = boneDetail.bones.find((b: { bone: string }) => b.bone === 'b1');
+      expect(b1Row.keyCount).toBe(2);
+      expect(b1Row.frames.map((f: { frame: number }) => f.frame)).toEqual([0, 12]);
       const out = join(dir, 'f.png');
       await mcp.call('render_frame', { out, frame: 6 });
       expect(readFileSync(out).subarray(1, 4).toString()).toBe('PNG');
       const undo = await mcp.call('history_undo', {});
       expect(undo.undone).toBe(true);
 
+      // mesh_auto 端到端：加图 → 自动生成网格 → 检查顶点数与内点 → 一次撤销回到图片
+      const autoPngPath = join(dir, 'blob.png');
+      const { encodePng } = await import('../src/tools/png');
+      const { writeFileSync } = await import('node:fs');
+      const blobRgba = new Uint8Array(64 * 64 * 4);
+      for (let y = 8; y < 56; y++) {
+        for (let x = 8; x < 56; x++) {
+          const i = (y * 64 + x) * 4;
+          blobRgba[i] = 180; blobRgba[i + 1] = 100; blobRgba[i + 2] = 220; blobRgba[i + 3] = 255;
+        }
+      }
+      writeFileSync(autoPngPath, encodePng({ width: 64, height: 64, rgba: blobRgba }));
+      await mcp.call('image_add', { file: autoPngPath, slot: 'blob', bone: 'b1' });
+      const autoRes = await mcp.call('mesh_auto', { slot: 'blob', density: 3, interior: true });
+      expect(autoRes.hull).toBeGreaterThanOrEqual(20);
+      expect(autoRes.interiorVertices).toBeGreaterThan(0);
+      expect(autoRes.triangles).toBeGreaterThan(0);
+      const undoAuto = await mcp.call('history_undo', {});
+      expect(undoAuto.undone).toBe(true);
+
       // FFD 端到端：加图 → 转网格 → 错长度显式报错 → 写 FFD → 读自检 → animation_detail → 一次撤销
       const pngPath = join(dir, 'ear.png');
-      const { encodePng } = await import('../src/tools/png');
       const rgba = new Uint8Array(32 * 32 * 4).fill(200);
-      const { writeFileSync } = await import('node:fs');
       writeFileSync(pngPath, encodePng({ width: 32, height: 32, rgba }));
       await mcp.call('image_add', { file: pngPath, slot: 'ear', bone: 'b1' });
       await mcp.call('mesh_create', { slot: 'ear', cols: 2, rows: 2 }); // 9 vertices = 18 floats

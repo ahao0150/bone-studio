@@ -21,12 +21,13 @@ import { addEventFrame } from '../core/eventEdit';
 import { removeZOrderKeyframe, setZOrderKeyframe } from '../core/zorderEdit';
 import { deleteFfdKeyframe, ffdFrameStarts, ffdTimelineOf, removeFfdTrack, setFfdKeyframe } from '../core/ffdEdit';
 import { isBakedMesh } from '../core/meshEdit';
+import { buildMeshFromOutline, MESH_DENSITY_THRESHOLDS, outlineFromAlpha } from '../core/meshOutline';
 import { sampleFfd } from '../core/runtime/animation';
 import { emptySkeleton } from '../core/project/newProject';
-import { Skeleton } from '../core/runtime/skeleton';
+import { displayPivotOffset, Skeleton } from '../core/runtime/skeleton';
 import { apply, invert, matFromTransform, multiply, type Mat2D } from '../core/runtime/math';
 import { animationBounds, animationContentBounds, drawBoneOverlay, renderPlayer, type Bounds } from '../core/render/softRaster';
-import type { DbAnimationData, DbArmatureData, DbBoneTimeline, DbDisplayData, DbSkeletonData, DbTextureAtlasData } from '../core/types';
+import type { DbAnimationData, DbArmatureData, DbBoneTimeline, DbDisplayData, DbSkeletonData, DbSlotData, DbTextureAtlasData } from '../core/types';
 import { blitRaster, cropRaster, decodePng, encodePng, type RasterImage } from '../tools/png';
 import { importCharacter } from '../tools/pipelineImport';
 import { validateSpineExport } from '../tools/spineValidate';
@@ -488,7 +489,8 @@ export function meshCreate(s: StudioState, args: { slot: string; cols?: number; 
   return write(s, () => {
     const ss = arm.skin?.[0]?.slot.find((x) => x.name === args.slot);
     const slot = arm.slot.find((x) => x.name === args.slot);
-    const d = ss?.display?.[args.display ?? Math.max(0, slot?.displayIndex ?? 0)];
+    const displayIdx = args.display ?? Math.max(0, slot?.displayIndex ?? 0);
+    const d = ss?.display?.[displayIdx];
     if (!d) throw new Error(`slot ${args.slot} has no display`);
     if (d.type === 'mesh') throw new Error('already a mesh');
     const sub = s.tex?.SubTexture.find((t) => t.name === (d.path ?? d.name));
@@ -522,11 +524,257 @@ export function meshCreate(s: StudioState, args: { slot: string; cols?: number; 
     const edges: number[] = [];
     for (let i = 0; i < ring.length; i++) edges.push(i, (i + 1) % ring.length);
     const mesh: DbDisplayData = { type: 'mesh', name: d.name, ...(d.path ? { path: d.path } : {}), width: w, height: h, vertices, uvs, triangles, edges, userEdges: [] };
-    Object.keys(d).forEach((k) => delete (d as Record<string, unknown>)[k]);
-    Object.assign(d, mesh);
+    ss!.display[displayIdx] = mesh;
     // 重建网格时清掉该槽位可能残留的旧 FFD 轨道，避免顶点数变化导致错位
     for (const anim of arm.animation ?? []) removeFfdTrack(anim, args.slot);
     return { slot: args.slot, vertices: vertices.length / 2, triangles: triangles.length / 3, hull: ring.length };
+  });
+}
+
+/** 最小二乘拟合 2D 仿射变换 `(sx, sy) -> (dx, dy)`，供重跑 `mesh_auto` 时无跳变还原已有网格的父骨骼局部放置。 */
+function fitAffine2D(pairs: Array<{ sx: number; sy: number; dx: number; dy: number }>): Mat2D | null {
+  const n = pairs.length;
+  if (n < 3) return null;
+  let mx = 0, my = 0, mdx = 0, mdy = 0;
+  for (const p of pairs) { mx += p.sx; my += p.sy; mdx += p.dx; mdy += p.dy; }
+  mx /= n; my /= n; mdx /= n; mdy /= n;
+  let sxx = 0, sxy = 0, syy = 0, sux = 0, suy = 0, svx = 0, svy = 0;
+  for (const p of pairs) {
+    const ux = p.sx - mx, uy = p.sy - my;
+    const vx = p.dx - mdx, vy = p.dy - mdy;
+    sxx += ux * ux; sxy += ux * uy; syy += uy * uy;
+    sux += ux * vx; suy += uy * vx;
+    svx += ux * vy; svy += uy * vy;
+  }
+  const det = sxx * syy - sxy * sxy;
+  if (!Number.isFinite(det) || Math.abs(det) <= 1e-8) return null;
+  const a = (syy * sux - sxy * suy) / det;
+  const c = (-sxy * sux + sxx * suy) / det;
+  const b = (syy * svx - sxy * svy) / det;
+  const d = (-sxy * svx + sxx * svy) / det;
+  const tx = mdx - a * mx - c * my;
+  const ty = mdy - b * mx - d * my;
+  if (![a, b, c, d, tx, ty].every(Number.isFinite)) return null;
+  return [a, b, c, d, tx, ty];
+}
+
+/** 从已有网格的绑定姿态顶点 + UV 反算出「贴图区域像素 → 父骨骼局部坐标」仿射矩阵。 */
+function existingMeshPixelToLocal(
+  arm: DbArmatureData,
+  slot: DbSlotData,
+  d: DbDisplayData,
+  sub: { width: number; height: number },
+): Mat2D | null {
+  const verts = d.vertices;
+  const uvs = d.uvs;
+  if (!verts || !uvs) return null;
+  const vc = Math.floor(Math.min(verts.length, uvs.length) / 2);
+  if (vc < 3) return null;
+  const W = boneWorlds(arm);
+  const parentIdx = arm.bone.findIndex((b) => b.name === slot.parent);
+  const parentWorld: Mat2D = parentIdx >= 0 ? W[parentIdx] : [1, 0, 0, 1, 0, 0];
+  const invParent = invert(parentWorld);
+  const dt = d.transform && Object.keys(d.transform).length ? matFromTransform(d.transform) : null;
+  const pairs: Array<{ sx: number; sy: number; dx: number; dy: number }> = [];
+
+  if (d.weights && d.weights.length > 0) {
+    const baked = (d.bindOffsets?.length ?? 0) > 0;
+    const bonePose = new Map<number, Mat2D>();
+    for (let i = 0; i + 6 < (d.bonePose ?? []).length; i += 7) {
+      const bp = d.bonePose!;
+      bonePose.set(bp[i], [bp[i + 1], bp[i + 2], bp[i + 3], bp[i + 4], bp[i + 5], bp[i + 6]]);
+    }
+    const sp: Mat2D = d.slotPose && d.slotPose.length >= 6
+      ? [d.slotPose[0], d.slotPose[1], d.slotPose[2], d.slotPose[3], d.slotPose[4], d.slotPose[5]]
+      : [1, 0, 0, 1, 0, 0];
+    let wk = 0;
+    let bk = 0;
+    for (let v = 0; v < vc; v++) {
+      const n = d.weights[wk++] ?? 0;
+      const bn = baked ? (d.bindOffsets![bk++] ?? 0) : 0;
+      let wx = 0;
+      let wy = 0;
+      if (baked && bn === n) {
+        for (let k = 0; k < n; k++) {
+          const bi = d.weights[wk++];
+          const weight = d.weights[wk++];
+          const bx = d.bindOffsets![bk++];
+          const by = d.bindOffsets![bk++];
+          const bw = W[bi] ?? [1, 0, 0, 1, 0, 0];
+          const [px, py] = apply(bw, bx, by);
+          wx += px * weight;
+          wy += py * weight;
+        }
+      } else {
+        if (baked) bk += bn * 2;
+        const [bsx, bsy] = apply(sp, verts[v * 2], verts[v * 2 + 1]);
+        for (let k = 0; k < n; k++) {
+          const bi = d.weights[wk++];
+          const weight = d.weights[wk++];
+          const bw = W[bi] ?? [1, 0, 0, 1, 0, 0];
+          const bind = bonePose.get(bi) ?? bw;
+          const blended = multiply(bw, invert(bind));
+          const [px, py] = apply(blended, bsx, bsy);
+          wx += px * weight;
+          wy += py * weight;
+        }
+      }
+      let [lx, ly] = apply(invParent, wx, wy);
+      if (dt) [lx, ly] = apply(dt, lx, ly);
+      pairs.push({ sx: uvs[v * 2] * sub.width, sy: uvs[v * 2 + 1] * sub.height, dx: lx, dy: ly });
+    }
+  } else {
+    for (let v = 0; v < vc; v++) {
+      let lx = verts[v * 2];
+      let ly = verts[v * 2 + 1];
+      if (dt) [lx, ly] = apply(dt, lx, ly);
+      pairs.push({ sx: uvs[v * 2] * sub.width, sy: uvs[v * 2 + 1] * sub.height, dx: lx, dy: ly });
+    }
+  }
+  return fitAffine2D(pairs);
+}
+
+/**
+ * 自动生成网格（与编辑器「编辑网格 → 自动生成」同源）：
+ * 按插槽贴图 Alpha 通道追踪轮廓（密度 1~5）→ 可选六角交错内部控制点 → 约束 Delaunay 三角剖分。
+ * 支持图片或已有网格（替换并清空旧权重与该槽位 FFD 轨道），保持世界位置/缩放/旋转不变。
+ */
+export function meshAuto(s: StudioState, args: {
+  slot: string;
+  density?: number;
+  interior?: boolean;
+  padding?: number;
+  tolerance?: number;
+  display?: number | string;
+  skin?: string;
+}): unknown {
+  const p = need(s);
+  const arm = p.skeleton.armature;
+  if (!s.tex || !s.page) throw new Error('当前工程没有纹理图集，无法基于像素 Alpha 自动生成网格');
+  const density = args.density ?? 3;
+  if (typeof density !== 'number' || !Number.isInteger(density) || density < 1 || density > 5) {
+    throw new Error(`density 须为 1..5 的整数（收到 ${String(args.density)}）`);
+  }
+  const interior = args.interior !== false;
+  const padding = args.padding ?? 1.5;
+  if (typeof padding !== 'number' || !Number.isFinite(padding) || padding < 0) {
+    throw new Error(`padding 须为非负有限数字（收到 ${String(args.padding)}）`);
+  }
+  const tolerance = args.tolerance ?? 1;
+  if (typeof tolerance !== 'number' || !Number.isFinite(tolerance) || tolerance < 0 || tolerance > 254) {
+    throw new Error(`tolerance 须在 0..254 范围内（收到 ${String(args.tolerance)}）`);
+  }
+
+  return write(s, () => {
+    const slot = arm.slot.find((x) => x.name === args.slot);
+    if (!slot) throw new Error(`unknown slot: ${args.slot}`);
+    const skins = arm.skin ?? [];
+    const targetSkinName = args.skin ?? p.skeleton.skinName ?? skins[0]?.name ?? '';
+    const skin = skins.find((x) => (x.name ?? '') === targetSkinName) ?? (args.skin === undefined ? skins[0] : undefined);
+    if (!skin) throw new Error(`unknown skin: ${targetSkinName}`);
+    const ss = skin.slot.find((x) => x.name === args.slot);
+    const displays = ss?.display ?? [];
+    const idx = typeof args.display === 'number'
+      ? args.display
+      : typeof args.display === 'string'
+        ? displays.findIndex((x) => x.name === args.display || x.path === args.display)
+        : Math.max(0, slot.displayIndex ?? 0);
+    const d = displays[idx];
+    if (!d) throw new Error(`slot ${args.slot} has no display ${String(args.display ?? idx)}`);
+    const isMesh = d.type === 'mesh' || d.type === 2;
+    const isImage = d.type === undefined || d.type === 'image' || d.type === 0;
+    if (!isMesh && !isImage) {
+      throw new Error(`slot ${args.slot} 的显示对象类型为 "${String(d.type)}"，仅支持图片或网格`);
+    }
+    const regionName = d.path ?? d.name;
+    const sub = regionName ? s.tex!.SubTexture.find((t) => t.name === regionName) : undefined;
+    if (!regionName || !sub || sub.width <= 0 || sub.height <= 0) {
+      throw new Error(`region not found: ${String(regionName ?? '(none)')}`);
+    }
+
+    const cropped = cropRaster(s.page!, sub.x, sub.y, sub.width, sub.height);
+    const alpha = new Uint8Array(sub.width * sub.height);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = cropped.rgba[i * 4 + 3];
+
+    const threshold = MESH_DENSITY_THRESHOLDS[density - 1] ?? 0.5;
+    const points = outlineFromAlpha(alpha, sub.width, sub.height, threshold, tolerance);
+    if (points.length < 3) {
+      throw new Error(`未能从插槽 "${args.slot}" 的贴图 "${regionName}" Alpha 中提取出有效轮廓（全透明或实体过小）`);
+    }
+    const built = buildMeshFromOutline(points, { x: sub.x, y: sub.y, width: sub.width, height: sub.height }, {
+      interiorDensity: interior ? density : 0,
+      padding,
+    });
+    if (built.triangles.length < 3) {
+      throw new Error(`插槽 "${args.slot}" 轮廓三角化失败（顶点数=${built.vertices.length / 2}）`);
+    }
+
+    // 把区域像素坐标映射到父骨骼局部坐标：已有网格反算原仿射放置，图片按 pivot + display.transform 烘焙（与 mesh_create 一致）
+    const existingAffine = isMesh ? existingMeshPixelToLocal(arm, slot, d, sub) : null;
+    const fallbackMatrix = matFromTransform(d.transform);
+    const fallbackPivot = displayPivotOffset(d, {
+      name: sub.name,
+      x: sub.x,
+      y: sub.y,
+      width: sub.width,
+      height: sub.height,
+      frameX: sub.frameX ?? 0,
+      frameY: sub.frameY ?? 0,
+      frameWidth: sub.frameWidth ?? sub.width,
+      frameHeight: sub.frameHeight ?? sub.height,
+    });
+    const vertices: number[] = [];
+    for (let i = 0; i + 1 < built.vertices.length; i += 2) {
+      const px = built.vertices[i] + sub.width / 2;
+      const py = built.vertices[i + 1] + sub.height / 2;
+      const [lx, ly] = existingAffine
+        ? apply(existingAffine, px, py)
+        : apply(fallbackMatrix, px - fallbackPivot.x, py - fallbackPivot.y);
+      vertices.push(+lx.toFixed(3), +ly.toFixed(3));
+    }
+
+    const hadWeights = (d.weights?.length ?? 0) > 0;
+    const w = d.width ?? sub.frameWidth ?? sub.width;
+    const h = d.height ?? sub.frameHeight ?? sub.height;
+    const mesh: DbDisplayData = {
+      type: 'mesh',
+      name: d.name,
+      ...(d.path ? { path: d.path } : {}),
+      width: w,
+      height: h,
+      vertices,
+      uvs: built.uvs,
+      triangles: built.triangles,
+      edges: built.edges,
+      userEdges: [],
+    };
+    ss!.display[idx] = mesh;
+
+    // 替换网格时清掉该槽位可能残留的旧 FFD 轨道，避免顶点数变化导致错位
+    let clearedFfdTracks = 0;
+    for (const anim of arm.animation ?? []) {
+      const before = anim.ffd?.length ?? 0;
+      if (before > 0) {
+        removeFfdTrack(anim, args.slot);
+        clearedFfdTracks += before - (anim.ffd?.length ?? 0);
+      }
+    }
+
+    const hull = Math.floor(built.edges.length / 2);
+    const vertexCount = Math.floor(vertices.length / 2);
+    return {
+      slot: args.slot,
+      region: regionName,
+      density,
+      interior,
+      padding,
+      vertices: vertexCount,
+      hull,
+      interiorVertices: Math.max(0, vertexCount - hull),
+      triangles: Math.floor(built.triangles.length / 3),
+      hadWeights,
+      clearedFfdTracks,
+    };
   });
 }
 

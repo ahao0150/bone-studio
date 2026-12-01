@@ -78,7 +78,7 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | `project_open` / `project_save` / `project_list` | 打开工作区工程或任意 `*_ske.json`；保存（另存为）；列出 |
 | `image_add` / `layers_add` | 加图（图集整页重排）并挂到插槽 / 批量加分层 PNG（原点 = 画布底边中点） |
 | `slot_create` / `slot_update` | 新建插槽；改父骨骼（保持世界位置）、附件、颜色、混合、绘制顺序 |
-| `mesh_create` | 图片 → cols×rows 网格（轮廓顶点在前，Spine hull 正确） |
+| `mesh_create` / `mesh_auto` | `mesh_create`：图片 → cols×rows 均匀矩形网格；`mesh_auto`：与编辑器「编辑网格 → 自动生成」同源，按贴图 Alpha 追踪轮廓（`density` 1~5）+ 可选六角内点（`interior`）+ 外扩（`padding`）+ 约束三角剖分，支持图片或重生成已有网格 |
 | `weights_auto` / `weights_set` | 按到骨骼线段的距离自动蒙皮（每顶点 ≤ N 根）/ 精确改某顶点权重 |
 | `animation_create` / `animation_update` | 新建（可复制）/ 改时长、循环、改名、删除 |
 | `bone_key` / `bone_keys` | **通道关键帧**（相对绑定姿态的增量：rotate / x,y / scaleX,scaleY；easing = linear / stepped / 数字 / bezier[4]）；批量版只同步一次 |
@@ -104,7 +104,7 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | `bones_tree` | 骨骼**层级树**：按绘制顺序缩进，带 `depth`、父级、长度、当前动画是否有关键帧 | — |
 | `slots_list` | 槽位：名称、父骨骼、当前显示索引、显示对象数、z 序、混合模式、颜色变换 | — |
 | `animations_list` | 动画名列表、当前动画、时长、帧率 | — |
-| `animation_detail` | 某条动画的**完整关键帧表**（逐骨骼：帧号 + 时长 + 变换 + 缓动），另附槽位/FFD/IK 时间轴计数 | `animation` |
+| `animation_detail` | 某条动画的**完整关键帧表**（逐骨骼：支持 5.x `translateFrame`/`rotateFrame`/`scaleFrame` 与 4.x `frame[]`，按累计 `duration` 换算真实帧号 + 时长 + 变换 + 缓动），另附槽位/FFD/IK 时间轴帧号与计数 | `animation` |
 | `mesh_detail` | 某槽位网格的顶点、三角形、轮廓边与绑定骨骼列表 | `slot`（必填） |
 | `bone_transform_get` | 某骨骼在某帧的**绝对**变换 + 关键帧位置 + 世界矩阵 | `bone`（必填）、`frame` |
 

@@ -13,6 +13,9 @@
  */
 import { triangulateMesh, type IndexEdge, type Point2 } from './triangulate';
 
+/** 官方 `Mesh.densityNumArr`：密度 1~5 对应的轮廓阈值（越大点越多）。 */
+export const MESH_DENSITY_THRESHOLDS = [0.3, 0.4, 0.5, 0.6, 0.7] as const;
+
 export type OutlinePoint = [number, number];
 
 /** 二值化：alpha > tolerance 记 1。 */

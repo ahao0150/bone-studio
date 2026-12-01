@@ -258,43 +258,158 @@ export function animationDetail(state: EditorState, args: { animation?: string }
   const wanted = args.animation ?? player.animation?.name;
   const animation = (armature.animation ?? []).find((entry) => entry.name === wanted) ?? player.animation;
   if (!animation) throw new Error(`unknown animation: ${args.animation ?? '(none)'}`);
-  const bones = (animation.bone ?? []).map((timeline) => {
+  const round3 = (value: number) => Math.round(value * 1000) / 1000;
+  const formatEasing = (value: number | null | undefined): number | 'stepped' | null => {
+    if (value === null || value === undefined) return null;
+    return Number.isNaN(value) ? 'stepped' : value;
+  };
+  const collectDurationFrames = <T extends { duration?: number }>(list: T[] | undefined) => {
+    const starts: number[] = [];
+    const byFrame = new Map<number, T>();
     let at = 0;
-    const frames = (timeline.frame ?? []).map((frame) => {
-      const row = {
-        frame: at,
-        duration: frame.duration ?? 0,
-        transform: frame.transform ?? {},
-        tweenEasing: frame.tweenEasing ?? null,
-      };
+    for (const frame of list ?? []) {
+      const pos = round3(at);
+      if (!byFrame.has(pos)) starts.push(pos);
+      byFrame.set(pos, frame);
       at += typeof frame.duration === 'number' ? frame.duration : 1;
-      return row;
-    });
-    return { bone: timeline.name, keyCount: frames.length, frames };
+    }
+    return { starts, byFrame };
+  };
+
+  const bones = (animation.bone ?? []).map((timeline) => {
+    // 1) 4.x 合并帧形态：timeline.frame[]
+    if ((timeline.frame?.length ?? 0) > 0) {
+      let at = 0;
+      const frames = (timeline.frame ?? []).map((frame) => {
+        const row: Record<string, unknown> = {
+          frame: round3(at),
+          duration: frame.duration ?? 0,
+          transform: frame.transform ?? {},
+          tweenEasing: formatEasing(frame.tweenEasing),
+        };
+        if (frame.curve?.length) row.curve = frame.curve;
+        at += typeof frame.duration === 'number' ? frame.duration : 1;
+        return row;
+      });
+      return { bone: timeline.name, keyCount: frames.length, frames };
+    }
+
+    // 2) DragonBones 5.x 分通道形态：translateFrame / rotateFrame / scaleFrame（按累计 duration 换算帧号）
+    const hasComponent5 = (timeline.translateFrame?.length ?? 0) > 0
+      || (timeline.rotateFrame?.length ?? 0) > 0
+      || (timeline.scaleFrame?.length ?? 0) > 0;
+    if (hasComponent5) {
+      const tr = collectDurationFrames(timeline.translateFrame);
+      const rot = collectDurationFrames(timeline.rotateFrame);
+      const sc = collectDurationFrames(timeline.scaleFrame);
+      const allPositions = [...new Set([...tr.starts, ...rot.starts, ...sc.starts])].sort((a, b) => a - b);
+      const frames = allPositions.map((pos, idx) => {
+        const tf = tr.byFrame.get(pos);
+        const rf = rot.byFrame.get(pos);
+        const sf = sc.byFrame.get(pos);
+        const transform: Record<string, number> = {};
+        if (tf) {
+          transform.x = tf.x ?? 0;
+          transform.y = tf.y ?? 0;
+        }
+        if (rf) {
+          transform.rotate = rf.rotate ?? 0;
+          if (rf.skew !== undefined) transform.skew = rf.skew;
+          if (rf.clockwise !== undefined) transform.clockwise = rf.clockwise;
+        }
+        if (sf) {
+          transform.scX = sf.x ?? 1;
+          transform.scY = sf.y ?? 1;
+        }
+        const present = [tf, rf, sf].filter(Boolean) as Array<{ duration?: number; tweenEasing?: number | null; curve?: number[] }>;
+        const duration = idx < allPositions.length - 1
+          ? round3(allPositions[idx + 1] - pos)
+          : Math.max(0, ...present.map((f) => (typeof f.duration === 'number' ? f.duration : 0)));
+        const easingSrc = present.find((f) => f.curve?.length)
+          ?? present.find((f) => f.tweenEasing !== undefined && f.tweenEasing !== null)
+          ?? present[0];
+        const row: Record<string, unknown> = {
+          frame: pos,
+          duration,
+          transform,
+          tweenEasing: formatEasing(easingSrc?.tweenEasing),
+        };
+        if (easingSrc?.curve?.length) row.curve = easingSrc.curve;
+        return row;
+      });
+      const channels: Record<string, number[]> = {};
+      if (tr.starts.length) channels.translate = tr.starts;
+      if (rot.starts.length) channels.rotate = rot.starts;
+      if (sc.starts.length) channels.scale = sc.starts;
+      return { bone: timeline.name, keyCount: frames.length, frames, channels };
+    }
+
+    // 3) Spine 风格分通道形态：translate / rotate / scale（显式 time 字段）
+    const hasSpineComp = (timeline.translate?.length ?? 0) > 0
+      || (timeline.rotate?.length ?? 0) > 0
+      || (timeline.scale?.length ?? 0) > 0;
+    if (hasSpineComp) {
+      const trMap = new Map<number, NonNullable<typeof timeline.translate>[number]>();
+      const rotMap = new Map<number, NonNullable<typeof timeline.rotate>[number]>();
+      const scMap = new Map<number, NonNullable<typeof timeline.scale>[number]>();
+      for (const f of timeline.translate ?? []) trMap.set(round3(f.time), f);
+      for (const f of timeline.rotate ?? []) rotMap.set(round3(f.time), f);
+      for (const f of timeline.scale ?? []) scMap.set(round3(f.time), f);
+      const allPositions = [...new Set([...trMap.keys(), ...rotMap.keys(), ...scMap.keys()])].sort((a, b) => a - b);
+      const frames = allPositions.map((pos, idx) => {
+        const tf = trMap.get(pos);
+        const rf = rotMap.get(pos);
+        const sf = scMap.get(pos);
+        const transform: Record<string, number> = {};
+        if (tf) { transform.x = tf.x ?? 0; transform.y = tf.y ?? 0; }
+        if (rf) { transform.rotate = rf.angle ?? 0; }
+        if (sf) { transform.scX = sf.x ?? 1; transform.scY = sf.y ?? 1; }
+        return {
+          frame: pos,
+          duration: idx < allPositions.length - 1 ? round3(allPositions[idx + 1] - pos) : 0,
+          transform,
+          tweenEasing: null,
+        };
+      });
+      return { bone: timeline.name, keyCount: frames.length, frames };
+    }
+
+    return { bone: timeline.name, keyCount: 0, frames: [] };
   });
-  // 槽位 / IK 时间轴在 JSON 与二进制形态下字段名不完全一致，这里取名字与键数；FFD 额外附带 slot 与关键帧位置。
-  const tally = (list: unknown): Array<{ name: string; keys: number }> =>
-    (Array.isArray(list) ? list : []).map((entry) => {
-      const item = entry as { name?: string; slot?: string; frame?: unknown[] };
-      return { name: item.name ?? item.slot ?? '?', keys: item.frame?.length ?? 0 };
-    });
+
+  // 槽位支持 4.x frame[] 与 5.x displayFrame[] / colorFrame[]，统一按累计 duration 汇总帧号。
+  const slots = (animation.slot ?? []).map((timeline) => {
+    const posSet = new Set<number>();
+    for (const list of [timeline.frame, timeline.displayFrame, timeline.colorFrame]) {
+      for (const pos of collectDurationFrames(list).starts) posSet.add(pos);
+    }
+    const frames = [...posSet].sort((a, b) => a - b);
+    return { name: timeline.name, keys: frames.length, frames };
+  });
+
   const ffd = (animation.ffd ?? []).map((timeline) => {
     let at = 0;
     const frames = (timeline.frame ?? []).map((frame) => {
-      const start = Math.round(at * 1000) / 1000;
+      const start = round3(at);
       at += typeof frame.duration === 'number' ? frame.duration : 1;
       return start;
     });
     return { name: timeline.name ?? timeline.slot ?? '?', slot: timeline.slot, keys: frames.length, frames };
   });
+
+  const ik = (animation.ik ?? []).map((timeline) => {
+    const { starts: frames } = collectDurationFrames(timeline.frame);
+    return { name: timeline.name ?? '?', keys: frames.length, frames };
+  });
+
   return {
     name: animation.name,
     duration: animation.duration,
     frameRate: player.frameRate,
     bones,
-    slots: tally(animation.slot),
+    slots,
     ffd,
-    ik: tally(animation.ik),
+    ik,
   };
 }
 
