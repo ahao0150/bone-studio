@@ -49,9 +49,9 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 process.stdin.on('end', () => { shutdown(); process.exit(0); });
 
 /** 会改工程的工具：当前工程是工作区工程时，先抢写锁（被别的活会话锁住 → 报错，不改内存） */
-const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
+const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'ffd_key', 'ffd_keys', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
 const RENDER_TOOLS = new Set(['render_frame', 'render_animation', 'editor_url', 'editor_screenshot']);
-const READ_ONLY_TOOLS = new Set(['skill_guide', 'skeleton_summary', 'bones_list', 'bones_tree', 'slots_list', 'animations_list', 'animation_detail', 'mesh_detail', 'bone_transform_get', 'history_status', 'ai_plan', 'project_list', 'editor_tabs', 'ik_list', 'skin_list', 'paint_inspect']);
+const READ_ONLY_TOOLS = new Set(['skill_guide', 'skeleton_summary', 'bones_list', 'bones_tree', 'slots_list', 'animations_list', 'animation_detail', 'mesh_detail', 'ffd_get', 'bone_transform_get', 'history_status', 'ai_plan', 'project_list', 'editor_tabs', 'ik_list', 'skin_list', 'paint_inspect']);
 const DESTRUCTIVE_TOOLS = new Set(['bone_delete', 'region_erase', 'paint_layer_remove']);
 const INLINE_IMAGE_TOOLS = new Set(['render_frame', 'render_animation', 'editor_screenshot', 'paint_preview']);
 const workspaceProject = (): string | null => (state.name && state.autoSync ? safeTargetKey(state.name) : null);
@@ -476,6 +476,54 @@ const STUDIO_TOOLS: ToolDef[] = [
   { name: 'bone_key', description: '通道关键帧（相对绑定姿态的增量）：rotate（度，顺时针为正）/ shear（斜切度）/ x,y（像素，y 向下）/ scaleX,scaleY。easing: "linear"|"stepped"|数字|[x1,y1,x2,y2]。remove:true 删该帧。', inputSchema: loose({ bone: str('骨骼'), frame: num('帧'), animation: str('动画（默认当前）'), rotate: num('旋转增量'), shear: num('斜切增量（度，只加到 skX，导出 Spine shear）'), x: num('x 增量'), y: num('y 增量'), scaleX: num('x 缩放'), scaleY: num('y 缩放'), easing: any('补间'), remove: bool('删除该帧') }, ['bone', 'frame']), run: (a) => studio.boneKey(state, a as never) },
   { name: 'bone_keys', description: '批量写通道关键帧：keys=[{bone, frame, rotate?, x?, y?, scaleX?, scaleY?, easing?}]（只同步一次）。', inputSchema: loose({ animation: str('动画'), keys: arr('关键帧列表', { type: 'object' }) }, ['keys']), run: (a) => studio.boneKeys(state, a as never) },
   { name: 'slot_key', description: '插槽关键帧：颜色 {rM,gM,bM,aM 0-100}（受击闪红、淡出）或附件切换（眨眼换图，attachment 空串=隐藏）。', inputSchema: loose({ slot: str('插槽'), frame: num('帧'), animation: str('动画'), color: { type: 'object' }, attachment: str('附件名'), displayIndex: num('显示索引') }, ['slot', 'frame']), run: (a) => studio.slotKey(state, a as never) },
+  {
+    name: 'ffd_key',
+    description: '网格顶点变形（FFD）关键帧：写入相对绑定网格顶点的局部坐标偏移增量 [dx0, dy0, ...]（单位像素，y 向下；未加权网格为父骨骼局部坐标，加权网格为绑定顶点空间，顶点顺序与 mesh_detail 一致）。不传 offset 时 vertices 长度须严格等于 vertexCount×2；传 offset（浮点轴起始下标，顶点 i 对应 i×2）时仅覆盖该连续子区间、其余分量为 0。frame 须在 0..duration 范围内。easing: "linear"|"stepped"|"easeIn"|"easeOut"|"easeInOut"|数字|[x1,y1,x2,y2]。remove:true 删除该帧。走协同写锁与撤销栈并自动同步到已打开页签。',
+    inputSchema: obj({
+      slot: str('网格插槽名'),
+      frame: num('帧号（0..duration）'),
+      animation: str('动画名（默认当前动画）'),
+      vertices: arr('相对绑定顶点的偏移增量 [dx0, dy0, ...]（省略 offset 时长度须严格等于 vertexCount×2）', { type: 'number' }),
+      offset: num('可选：浮点坐标轴起始下标（非负整数，顶点 i 从 i×2 开始），窗口外分量置 0'),
+      easing: any('补间："linear"|"stepped"|"easeIn"|"easeOut"|"easeInOut"|数字|[x1,y1,x2,y2]'),
+      curve: any('easing 别名'),
+      remove: bool('true=删除该帧 FFD 关键帧（轨道清空时移除轨道）'),
+    }, ['slot', 'frame']),
+    run: (a) => studio.ffdKey(state, a as never),
+  },
+  {
+    name: 'ffd_keys',
+    description: '批量写入网格顶点变形（FFD）关键帧：keys=[{slot?, frame, offset?, vertices?, easing?, remove?}]。整批共用一次撤销快照（history_undo 一次全退）、任一项校验失败整批回滚、只同步一次。顶层可传默认 slot 与 animation。',
+    inputSchema: obj({
+      animation: str('默认动画名（单条 key 可覆盖）'),
+      slot: str('默认网格插槽名（单条 key 可覆盖）'),
+      keys: arr('FFD 关键帧列表', {
+        type: 'object',
+        properties: {
+          slot: str('网格插槽名（可继承顶层 slot）'),
+          frame: num('帧号（0..duration）'),
+          animation: str('动画名（可继承顶层 animation）'),
+          vertices: arr('偏移增量 [dx0, dy0, ...]', { type: 'number' }),
+          offset: num('可选：浮点轴起始下标'),
+          easing: any('补间'),
+          curve: any('easing 别名'),
+          remove: bool('删除该帧'),
+        },
+        required: ['frame'],
+      }),
+    }, ['keys']),
+    run: (a) => studio.ffdKeys(state, a as never),
+  },
+  {
+    name: 'ffd_get',
+    description: '只读采样某网格插槽在指定帧的 FFD 顶点偏移（offsets）、基础/变形后局部顶点、非零变形顶点摘要及全部 FFD 关键帧帧号，用于自检。',
+    inputSchema: obj({
+      slot: str('网格插槽名'),
+      frame: num('帧号（0..duration，缺省用当前播放头）'),
+      animation: str('动画名（缺省用当前动画）'),
+    }, ['slot']),
+    run: (a) => studio.ffdGet(state, a as never),
+  },
   { name: 'draw_order_key', description: '绘制顺序关键帧（§10.3-10）：在某帧把插槽顺序设为 order（插槽名，底→顶，可只给需要改的子集：其余插槽保持相对顺序并排在原位置）；remove:true 删除该帧的绘制顺序键。', inputSchema: loose({ frame: num('帧'), animation: str('动画（默认当前）'), order: arr('插槽名，底→顶'), remove: bool('删除该帧') }, ['frame']), run: (a) => studio.drawOrderKey(state, a as never) },
   { name: 'event_key', description: '在某帧加事件（导出到 Spine events）。', inputSchema: obj({ frame: num('帧'), name: str('事件名'), animation: str('动画'), kind: { type: 'string', enum: ['event', 'sound', 'action'], description: '类型' } }, ['frame', 'name']), run: (a) => studio.eventKey(state, a as never) },
   { name: 'render_frame', description: '无头渲染一帧为 PNG（软件光栅，和编辑器同一套姿态计算）。setup:true 渲染绑定姿态；bones:on/only 输出骨骼叠加层；fit:content 或 bounds 固定取景（返回 bounds）；inline:true 直接在 MCP 响应中附带图片块。', inputSchema: obj({ out: str('PNG 路径'), animation: str('动画'), frame: num('帧'), width: num('宽'), height: num('高'), background: { type: 'string', enum: ['light', 'dark', 'white', 'transparent'], description: '背景' }, setup: bool('绑定姿态'), fit: { type: 'string', enum: ['geometry', 'content'], description: '取景：geometry=四边形几何（默认，旧行为）；content=按不透明像素（图集重排/焊接后的透明边不改变取景，可复现）' }, bounds: { type: 'array', items: { type: 'number' }, description: '显式取景 [minX,minY,maxX,maxY]（世界坐标；返回值里有上次用的 bounds，传回即可同取景）' }, bones: { type: 'string', enum: ['off', 'on', 'only'], description: '骨骼叠加层：off=只画部件（默认）/ on=部件+骨骼 / only=只画骨骼（同取景，可配 transparent）' }, trim: num('按内容裁剪（§10.3-12）：>=0 时把输出裁到 alpha>0 包围盒外扩 trim 像素；返回 crop=[x,y,w,h]'), inline: bool('true=在 MCP 响应中直接附带 base64 PNG 图片') }, ['out']), run: (a) => studio.renderFrame(state, a as never) },

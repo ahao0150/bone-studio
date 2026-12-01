@@ -272,19 +272,28 @@ export function animationDetail(state: EditorState, args: { animation?: string }
     });
     return { bone: timeline.name, keyCount: frames.length, frames };
   });
-  // 槽位 / FFD / IK 时间轴在 JSON 与二进制形态下字段名不完全一致，这里只取名字与键数。
+  // 槽位 / IK 时间轴在 JSON 与二进制形态下字段名不完全一致，这里取名字与键数；FFD 额外附带 slot 与关键帧位置。
   const tally = (list: unknown): Array<{ name: string; keys: number }> =>
     (Array.isArray(list) ? list : []).map((entry) => {
       const item = entry as { name?: string; slot?: string; frame?: unknown[] };
       return { name: item.name ?? item.slot ?? '?', keys: item.frame?.length ?? 0 };
     });
+  const ffd = (animation.ffd ?? []).map((timeline) => {
+    let at = 0;
+    const frames = (timeline.frame ?? []).map((frame) => {
+      const start = Math.round(at * 1000) / 1000;
+      at += typeof frame.duration === 'number' ? frame.duration : 1;
+      return start;
+    });
+    return { name: timeline.name ?? timeline.slot ?? '?', slot: timeline.slot, keys: frames.length, frames };
+  });
   return {
     name: animation.name,
     duration: animation.duration,
     frameRate: player.frameRate,
     bones,
     slots: tally(animation.slot),
-    ffd: tally(animation.ffd),
+    ffd,
     ik: tally(animation.ik),
   };
 }

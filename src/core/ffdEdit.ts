@@ -17,15 +17,17 @@ const EPS = 1e-4;
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
 /** 每条帧的起始帧号（累加 duration；缺省 duration = 1，见 §14.3）。 */
-function startPositions(frames: DbFfdFrame[]): number[] {
+export function ffdFrameStarts(frames: DbFfdFrame[]): number[] {
   const starts: number[] = [];
   let at = 0;
   for (const frame of frames) {
-    starts.push(at);
+    starts.push(round(at));
     at += frame.duration ?? 1;
   }
   return starts;
 }
+
+const startPositions = ffdFrameStarts;
 
 export function ffdTimelineOf(animation: DbAnimationData, slot: string): DbFfdTimeline | null {
   return (animation.ffd ?? []).find((timeline) => timeline.slot === slot) ?? null;
@@ -178,4 +180,161 @@ export function clearFfdFrame(
   if (index < 0) return false;
   delete timeline.frame[index].vertices;
   return true;
+}
+
+function expandFfdFrameValues(timeline: DbFfdTimeline, frame: DbFfdFrame, floatCount: number): number[] {
+  const out = new Array<number>(floatCount).fill(0);
+  const verts = frame.vertices ?? [];
+  const isWindowed = (timeline.axisHead?.length ?? 0) > 0
+    || (timeline.axisTail?.length ?? 0) > 0
+    || (frame.offset ?? 0) > 0;
+  if (isWindowed) {
+    const head = timeline.axisHead ?? [];
+    const tail = timeline.axisTail ?? [];
+    const fromOffset = frame.offset ?? 0;
+    for (let i = 0; i < floatCount; i++) {
+      if (i < fromOffset) out[i] = round(head[i] ?? 0);
+      else {
+        const at = i - fromOffset;
+        out[i] = round(at >= verts.length ? (tail[at - verts.length] ?? 0) : (verts[at] ?? 0));
+      }
+    }
+    return out;
+  }
+  const baseOffset = timeline.offset ?? 0;
+  for (let i = 0; i < floatCount; i++) out[i] = round(verts[baseOffset + i] ?? 0);
+  return out;
+}
+
+/**
+ * 把可能来自 `.dbbin` 窗口形态或稀疏形态的 FFD 轨道规范化为 JSON 全长数组形态（每帧 `vertices.length === floatCount`），
+ * 保留已有全部变形值并消除后续插帧/插值的窗口错位风险。
+ */
+export function normalizeFfdTimeline(timeline: DbFfdTimeline, floatCount: number): void {
+  const frames = timeline.frame ?? [];
+  const needs = (timeline.axisHead?.length ?? 0) > 0
+    || (timeline.axisTail?.length ?? 0) > 0
+    || (timeline.offset ?? 0) !== 0
+    || frames.some((f) => f.offset !== undefined || (f.vertices?.length ?? 0) !== floatCount);
+  if (!needs) return;
+  timeline.frame = frames.map((frame) => {
+    const next: DbFfdFrame = { ...frame, vertices: expandFfdFrameValues(timeline, frame, floatCount) };
+    delete next.offset;
+    return next;
+  });
+  delete timeline.axisHead;
+  delete timeline.axisTail;
+  delete timeline.offset;
+}
+
+export interface SetFfdKeyframeOptions {
+  skin?: string;
+  name?: string;
+  tweenEasing?: number | null;
+  curve?: number[];
+}
+
+/**
+ * 在指定帧写入完整的 FFD 顶点偏移数组（相对绑定网格顶点的增量 `[dx0, dy0, ...]`）。
+ * - 空轨道且 `position > 0` 时，自动在 0 帧补全零偏移起点，确保 `[0, position)` 过渡自然；
+ * - 命中已有关键帧则原地覆盖并更新补间，未命中则按帧号有序插入并重算 `duration`；
+ * - 支持 `position === animation.duration` 的末尾闭合关键帧（`duration = 0`）。
+ * 返回更新后轨道上全部关键帧的帧号列表。
+ */
+export function setFfdKeyframe(
+  animation: DbAnimationData,
+  slot: string,
+  position: number,
+  fullVertices: number[],
+  options?: SetFfdKeyframeOptions,
+): number[] {
+  const timeline = ensureTimeline(animation, slot);
+  if (options?.name && !timeline.name) timeline.name = options.name;
+  if (options?.skin !== undefined && timeline.skin === undefined) timeline.skin = options.skin;
+
+  const floatCount = fullVertices.length;
+  normalizeFfdTimeline(timeline, floatCount);
+
+  const duration = Math.max(0, animation.duration ?? 0);
+  const at = round(Math.max(0, Math.min(duration, position)));
+  const items: Array<{ at: number; f: DbFfdFrame }> = [];
+  let t = 0;
+  for (const frame of timeline.frame ?? []) {
+    items.push({
+      at: round(t),
+      f: { ...frame, vertices: frame.vertices ? [...frame.vertices] : new Array<number>(floatCount).fill(0) },
+    });
+    t += frame.duration ?? 1;
+  }
+  if (items.length === 0 && at > EPS) {
+    items.push({ at: 0, f: { duration: 0, tweenEasing: 0, vertices: new Array<number>(floatCount).fill(0) } });
+  }
+
+  const roundedVertices = fullVertices.map(round);
+  const hit = items.find((item) => Math.abs(item.at - at) < EPS);
+  if (hit) {
+    hit.f.vertices = roundedVertices;
+    delete hit.f.offset;
+    if (options?.curve) {
+      hit.f.curve = [...options.curve];
+      hit.f.tweenEasing = options.tweenEasing ?? 0;
+      delete hit.f.curveSamples;
+    } else if (options?.tweenEasing !== undefined) {
+      if (options.tweenEasing === null) delete hit.f.tweenEasing;
+      else hit.f.tweenEasing = options.tweenEasing;
+      delete hit.f.curve;
+      delete hit.f.curveSamples;
+    }
+  } else {
+    const created: DbFfdFrame = { duration: 0, vertices: roundedVertices };
+    if (options?.curve) {
+      created.curve = [...options.curve];
+      created.tweenEasing = options.tweenEasing ?? 0;
+    } else if (options?.tweenEasing !== undefined) {
+      if (options.tweenEasing !== null) created.tweenEasing = options.tweenEasing;
+    } else {
+      created.tweenEasing = 0;
+    }
+    items.push({ at, f: created });
+  }
+
+  items.sort((a, b) => a.at - b.at);
+  const out: DbFfdFrame[] = items.map((item, i) => ({
+    ...item.f,
+    duration: i < items.length - 1 ? round(items[i + 1].at - item.at) : Math.max(0, round(duration - item.at)),
+  }));
+  for (const frame of out) {
+    if (frame.tweenEasing === null) delete frame.tweenEasing;
+  }
+  timeline.frame = out;
+  return items.map((item) => item.at);
+}
+
+/**
+ * 删除指定帧的 FFD 关键帧（包括全零帧）：
+ * - 删除非首帧（`index > 0`）时，把时长并入**前一帧**，保持所有后续关键帧的帧号不动；
+ * - 删除首帧且仍有后续帧时，把时长并入后一帧；轨道清空时移除整条轨道。
+ */
+export function deleteFfdKeyframe(
+  animation: DbAnimationData, slot: string, position: number,
+): { removed: boolean; keys: number[] } {
+  const timeline = ffdTimelineOf(animation, slot);
+  if (!timeline?.frame?.length) return { removed: false, keys: [] };
+  const starts = startPositions(timeline.frame);
+  const index = starts.findIndex((start) => Math.abs(start - position) < EPS);
+  if (index < 0) return { removed: false, keys: starts };
+  const nextFrames = timeline.frame.map((f) => ({ ...f }));
+  if (nextFrames.length <= 1) {
+    removeFfdTrack(animation, slot);
+    return { removed: true, keys: [] };
+  }
+  const span = nextFrames[index].duration ?? 1;
+  if (index > 0) {
+    nextFrames[index - 1].duration = round((nextFrames[index - 1].duration ?? 1) + span);
+  } else {
+    nextFrames[1].duration = round((nextFrames[1].duration ?? 1) + span);
+  }
+  nextFrames.splice(index, 1);
+  timeline.frame = nextFrames;
+  return { removed: true, keys: startPositions(nextFrames) };
 }

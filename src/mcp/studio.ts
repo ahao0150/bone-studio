@@ -19,11 +19,14 @@ import { addAnimation, cloneAnimation, removeAnimation, setAnimationDuration } f
 import { addSlot, setSlotColorKeyframe, setSlotDisplayKeyframe } from '../core/slotEdit';
 import { addEventFrame } from '../core/eventEdit';
 import { removeZOrderKeyframe, setZOrderKeyframe } from '../core/zorderEdit';
+import { deleteFfdKeyframe, ffdFrameStarts, ffdTimelineOf, removeFfdTrack, setFfdKeyframe } from '../core/ffdEdit';
+import { isBakedMesh } from '../core/meshEdit';
+import { sampleFfd } from '../core/runtime/animation';
 import { emptySkeleton } from '../core/project/newProject';
 import { Skeleton } from '../core/runtime/skeleton';
 import { apply, invert, matFromTransform, multiply, type Mat2D } from '../core/runtime/math';
 import { animationBounds, animationContentBounds, drawBoneOverlay, renderPlayer, type Bounds } from '../core/render/softRaster';
-import type { DbArmatureData, DbBoneTimeline, DbDisplayData, DbSkeletonData, DbTextureAtlasData } from '../core/types';
+import type { DbAnimationData, DbArmatureData, DbBoneTimeline, DbDisplayData, DbSkeletonData, DbTextureAtlasData } from '../core/types';
 import { blitRaster, cropRaster, decodePng, encodePng, type RasterImage } from '../tools/png';
 import { importCharacter } from '../tools/pipelineImport';
 import { validateSpineExport } from '../tools/spineValidate';
@@ -521,6 +524,8 @@ export function meshCreate(s: StudioState, args: { slot: string; cols?: number; 
     const mesh: DbDisplayData = { type: 'mesh', name: d.name, ...(d.path ? { path: d.path } : {}), width: w, height: h, vertices, uvs, triangles, edges, userEdges: [] };
     Object.keys(d).forEach((k) => delete (d as Record<string, unknown>)[k]);
     Object.assign(d, mesh);
+    // 重建网格时清掉该槽位可能残留的旧 FFD 轨道，避免顶点数变化导致错位
+    for (const anim of arm.animation ?? []) removeFfdTrack(anim, args.slot);
     return { slot: args.slot, vertices: vertices.length / 2, triangles: triangles.length / 3, hull: ring.length };
   });
 }
@@ -817,6 +822,225 @@ export function eventKey(s: StudioState, args: { frame: number; name: string; an
     if (!addEventFrame(p, args.frame, args.kind === 'sound' || args.kind === 'action' ? args.kind : 'custom', args.name)) throw new Error('event add failed');
     return { frame: args.frame, name: args.name };
   });
+}
+
+/* ---------------- 网格顶点变形动画（FFD） ---------------- */
+
+export interface FfdKeyArgs {
+  slot: string;
+  frame: number;
+  animation?: string;
+  /** 相对绑定网格顶点的局部坐标偏移增量 [dx0, dy0, ...]（单位像素，y 向下） */
+  vertices?: number[];
+  /** 可选：浮点坐标轴起始下标（窗口外分量为 0）；省略时 vertices.length 必须严格等于 vertexCount * 2 */
+  offset?: number;
+  /** 补间曲线："linear" | "stepped" | "easeIn" | "easeOut" | "easeInOut" | 数字(DB tweenEasing) | [x1,y1,x2,y2] */
+  easing?: unknown;
+  /** easing 别名 */
+  curve?: unknown;
+  /** true = 删除该帧的 FFD 关键帧（轨道清空时移除轨道） */
+  remove?: boolean;
+}
+
+function resolveFfdMesh(p: Player, slotName: string) {
+  if (!slotName || typeof slotName !== 'string') throw new Error('slot 必须是非空字符串');
+  const arm = p.skeleton.armature;
+  const slot = arm.slot.find((x) => x.name === slotName);
+  if (!slot) throw new Error(`unknown slot: ${slotName}`);
+  const skin = p.skeleton.currentSkin() ?? arm.skin?.[0];
+  const ss = skin?.slot.find((x) => x.name === slotName);
+  const displays = ss?.display ?? [];
+  const di = slot.displayIndex ?? 0;
+  let display: DbDisplayData | undefined;
+  if (di >= 0 && displays[di]) {
+    display = displays[di];
+    if ((display.type !== 'mesh' && display.type !== 2) || (display.vertices?.length ?? 0) < 6) {
+      throw new Error(`slot "${slotName}" 不是网格显示对象（当前 type=${String(display.type ?? 'image')}，请先调用 mesh_create）`);
+    }
+  } else {
+    display = displays.find((d) => (d.type === 'mesh' || d.type === 2) && (d.vertices?.length ?? 0) >= 6);
+    if (!display) throw new Error(`slot "${slotName}" 没有网格显示对象（请先调用 mesh_create）`);
+  }
+  if (isBakedMesh(display)) {
+    throw new Error(`slot "${slotName}" 是 .dbbin 烘焙权重网格（含 bindOffsets），不支持 FFD 写入`);
+  }
+  const floatCount = display.vertices!.length;
+  const vertexCount = Math.floor(floatCount / 2);
+  return { slot, skin, display, vertexCount, floatCount, weighted: Boolean(display.weights?.length) };
+}
+
+function validateFfdFrame(frame: number, anim: DbAnimationData): number {
+  if (typeof frame !== 'number' || !Number.isFinite(frame)) throw new Error(`无效帧号: ${String(frame)}`);
+  const dur = Math.max(0, anim.duration ?? 0);
+  if (frame < 0 || frame > dur) {
+    throw new Error(`帧号超出动画时长：frame=${frame}，动画 "${anim.name}" 的有效范围是 0..${dur}（如需更长请先调用 animation_update 调整 duration）`);
+  }
+  return Math.round(frame * 1000) / 1000;
+}
+
+function parseFfdTween(easingVal: unknown): { tweenEasing?: number | null; curve?: number[] } {
+  if (easingVal === undefined || easingVal === null) return {};
+  if (easingVal === 'stepped') return { tweenEasing: NaN };
+  if (easingVal === 'linear') return { tweenEasing: 0 };
+  if (easingVal === 'easeIn') return { curve: [0.42, 0, 1, 1], tweenEasing: 0 };
+  if (easingVal === 'easeOut') return { curve: [0, 0, 0.58, 1], tweenEasing: 0 };
+  if (easingVal === 'easeInOut') return { curve: [0.42, 0, 0.58, 1], tweenEasing: 0 };
+  if (typeof easingVal === 'number') {
+    if (!Number.isFinite(easingVal)) throw new Error(`无效的 easing 数值: ${easingVal}`);
+    return { tweenEasing: easingVal };
+  }
+  if (Array.isArray(easingVal)) {
+    if (easingVal.length < 4 || !easingVal.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+      throw new Error(`无效的贝塞尔曲线 easing：期望至少 4 个有限数字 [x1,y1,x2,y2]，实际为 ${JSON.stringify(easingVal)}`);
+    }
+    return { curve: easingVal as number[], tweenEasing: 0 };
+  }
+  throw new Error(`不支持的 easing 值：${JSON.stringify(easingVal)}（可用 "linear" | "stepped" | "easeIn" | "easeOut" | "easeInOut" | 数字 | [x1,y1,x2,y2]）`);
+}
+
+function buildFfdFullVertices(slotName: string, vertexCount: number, floatCount: number, vertices: unknown, offset: unknown): number[] {
+  if (!Array.isArray(vertices)) {
+    throw new Error(`缺少 vertices 参数：槽位 "${slotName}" 的网格有 ${vertexCount} 个顶点（期望 ${floatCount} 个浮点数 [dx0,dy0,...]，或设 remove: true 删除关键帧）`);
+  }
+  if (vertices.length === 0) {
+    throw new Error(`vertices 不能为空数组：槽位 "${slotName}" 的网格有 ${vertexCount} 个顶点（期望 ${floatCount} 个浮点数 [dx0,dy0,...]；若要归零请传全 0 数组，若要删除关键帧请设 remove: true）`);
+  }
+  for (let i = 0; i < vertices.length; i++) {
+    if (typeof vertices[i] !== 'number' || !Number.isFinite(vertices[i])) {
+      throw new Error(`vertices[${i}] 不是有效数字: ${String(vertices[i])}`);
+    }
+  }
+  if (offset === undefined) {
+    if (vertices.length !== floatCount) {
+      throw new Error(`vertices 长度不匹配：槽位 "${slotName}" 的网格有 ${vertexCount} 个顶点，期望 ${floatCount} 个浮点数 [dx0,dy0,...]，实际传入 ${vertices.length} 个（若只修改连续子区间请显式传入 offset）`);
+    }
+    return (vertices as number[]).slice();
+  }
+  if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset >= floatCount) {
+    throw new Error(`offset 越界：offset=${String(offset)}，槽位 "${slotName}" 的浮点轴有效范围是 0..${floatCount - 1}（共 ${vertexCount} 个顶点 / ${floatCount} 个浮点数）`);
+  }
+  if (offset + vertices.length > floatCount) {
+    throw new Error(`vertices 长度超出网格边界：offset=${offset}，传入 ${vertices.length} 个浮点数，超出槽位 "${slotName}" 的期望总长度 ${floatCount}（${vertexCount} 个顶点，该 offset 下最多允许 ${floatCount - offset} 个浮点数）`);
+  }
+  const full = new Array<number>(floatCount).fill(0);
+  for (let i = 0; i < vertices.length; i++) full[offset + i] = (vertices as number[])[i];
+  return full;
+}
+
+function applyFfdKey(p: Player, args: FfdKeyArgs): Record<string, unknown> {
+  const anim = useAnimation(p, args.animation);
+  const mesh = resolveFfdMesh(p, args.slot);
+  const at = validateFfdFrame(args.frame, anim);
+  if (args.remove) {
+    const res = deleteFfdKeyframe(anim, args.slot, at);
+    if (!res.removed) {
+      throw new Error(`槽位 "${args.slot}" 在动画 "${anim.name}" 的第 ${at} 帧没有 FFD 关键帧（当前关键帧: [${res.keys.join(', ')}]）`);
+    }
+    return { slot: args.slot, animation: anim.name, frame: at, removed: true, keys: res.keys };
+  }
+  const full = buildFfdFullVertices(args.slot, mesh.vertexCount, mesh.floatCount, args.vertices, args.offset);
+  const tween = parseFfdTween(args.easing ?? args.curve);
+  const keys = setFfdKeyframe(anim, args.slot, at, full, {
+    name: mesh.display.name ?? mesh.display.path ?? args.slot,
+    skin: mesh.skin?.name ?? '',
+    ...tween,
+  });
+  let nonZeroCount = 0;
+  for (let v = 0; v < mesh.vertexCount; v++) {
+    if (Math.abs(full[v * 2]) > 1e-6 || Math.abs(full[v * 2 + 1]) > 1e-6) nonZeroCount++;
+  }
+  return {
+    slot: args.slot,
+    animation: anim.name,
+    frame: at,
+    vertexCount: mesh.vertexCount,
+    floatCount: mesh.floatCount,
+    offset: args.offset ?? 0,
+    nonZeroVertices: nonZeroCount,
+    keys,
+  };
+}
+
+/** 网格顶点变形（FFD）关键帧：写入相对绑定网格顶点的局部坐标偏移增量 [dx0, dy0, ...]。 */
+export function ffdKey(s: StudioState, args: FfdKeyArgs): unknown {
+  const p = need(s);
+  return write(s, () => applyFfdKey(p, args));
+}
+
+/** 批量写入多个 FFD 关键帧：整批共用一次撤销快照、失败全批回滚、只同步一次。 */
+export function ffdKeys(
+  s: StudioState,
+  args: { animation?: string; slot?: string; keys: Array<Omit<FfdKeyArgs, 'slot'> & { slot?: string }> },
+): unknown {
+  const p = need(s);
+  if (!Array.isArray(args.keys) || args.keys.length === 0) {
+    throw new Error('keys 必须是非空数组');
+  }
+  return write(s, () => {
+    const results: Array<Record<string, unknown>> = [];
+    const perSlotKeys = new Map<string, number[]>();
+    for (let i = 0; i < args.keys.length; i++) {
+      const item = args.keys[i];
+      if (!item || typeof item !== 'object') throw new Error(`keys[${i}] 必须是对象`);
+      const merged: FfdKeyArgs = {
+        ...item,
+        slot: item.slot ?? args.slot ?? '',
+        animation: item.animation ?? args.animation,
+      };
+      try {
+        const r = applyFfdKey(p, merged);
+        results.push(r);
+        perSlotKeys.set(`${String(r.animation)}:${String(r.slot)}`, (r.keys as number[]) ?? []);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`keys[${i}] 失败: ${msg}`);
+      }
+    }
+    return {
+      written: results.length,
+      slots: Object.fromEntries(perSlotKeys),
+    };
+  });
+}
+
+/** 只读采样某网格插槽在指定帧的 FFD 顶点偏移与变形后局部顶点，用于自检。 */
+export function ffdGet(s: StudioState, args: { slot: string; frame?: number; animation?: string }): unknown {
+  const p = need(s);
+  const arm = p.skeleton.armature;
+  const wanted = args.animation ?? p.animation?.name;
+  const anim = (arm.animation ?? []).find((a) => a.name === wanted) ?? (args.animation ? undefined : p.animation);
+  if (!anim) throw new Error(`unknown animation: ${args.animation ?? '(none)'}`);
+  const mesh = resolveFfdMesh(p, args.slot);
+  const at = validateFfdFrame(args.frame ?? p.position, anim);
+  const timeline = ffdTimelineOf(anim, args.slot);
+  const keys = timeline?.frame?.length ? ffdFrameStarts(timeline.frame) : [];
+  const isKey = keys.some((k) => Math.abs(k - at) < 1e-4);
+  const sampled = timeline ? sampleFfd(timeline, at, timeline.offset ?? 0, mesh.floatCount) : null;
+  const round3 = (v: number) => Math.round(v * 1000) / 1000;
+  const offsets = sampled ? Array.from(sampled, round3) : new Array<number>(mesh.floatCount).fill(0);
+  const baseVertices = mesh.display.vertices!.map(round3);
+  const deformedVertices = baseVertices.map((v, i) => round3(v + offsets[i]));
+  const nonZeroVertices: Array<{ index: number; dx: number; dy: number }> = [];
+  for (let v = 0; v < mesh.vertexCount; v++) {
+    const dx = offsets[v * 2], dy = offsets[v * 2 + 1];
+    if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) nonZeroVertices.push({ index: v, dx, dy });
+  }
+  return {
+    slot: args.slot,
+    animation: anim.name,
+    frame: at,
+    duration: anim.duration,
+    vertexCount: mesh.vertexCount,
+    floatCount: mesh.floatCount,
+    weighted: mesh.weighted,
+    hasTimeline: Boolean(timeline),
+    isKey,
+    keys,
+    offsets,
+    baseVertices,
+    deformedVertices,
+    nonZeroVertices,
+  };
 }
 
 /* ---------------- 预览 ---------------- */

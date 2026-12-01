@@ -83,6 +83,7 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | `animation_create` / `animation_update` | 新建（可复制）/ 改时长、循环、改名、删除 |
 | `bone_key` / `bone_keys` | **通道关键帧**（相对绑定姿态的增量：rotate / x,y / scaleX,scaleY；easing = linear / stepped / 数字 / bezier[4]）；批量版只同步一次 |
 | `slot_key` | 插槽颜色键（受击闪红、淡出）/ 附件切换键（眨眼换图，空串 = 隐藏） |
+| `ffd_key` / `ffd_keys` / `ffd_get` | **网格顶点变形（FFD）**关键帧：写入相对绑定网格顶点的局部坐标偏移增量 `[dx0, dy0, ...]`（未加权=父骨骼局部坐标，加权=绑定顶点空间）；不传 `offset` 时长度须严格等于 `vertexCount×2`，传 `offset`（浮点轴起始下标）时仅覆盖连续子区间、其余置 0；`frame` 严格校验 `0..duration`；`ffd_keys` 整批共用一次撤销快照且只同步一次；`ffd_get` 只读采样自检 |
 | `event_key` | 事件帧（导出到 Spine `events`） |
 | `render_frame` | **无头软件光栅**渲染一帧 PNG（与编辑器同一套 `Player.renderItems()` 姿态） |
 | `render_animation` | 整段：`sheet` 联系表 / `frames` PNG 序列 / `gif` / `mp4`（后两者用 ffmpeg） |

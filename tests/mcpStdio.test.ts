@@ -19,7 +19,12 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
       expect(init.protocolVersion).toBe('2025-06-18');
       const list = await mcp.request('tools/list', {});
       const names = list.tools.map((t: { name: string }) => t.name);
-      for (const n of ['project_import', 'image_add', 'mesh_create', 'weights_auto', 'bone_key', 'slot_key', 'render_frame', 'render_animation', 'spine_export', 'editor_url', 'editor_screenshot', 'editor_tabs', 'session_release']) expect(names).toContain(n);
+      for (const n of ['project_import', 'image_add', 'mesh_create', 'weights_auto', 'bone_key', 'slot_key', 'ffd_key', 'ffd_keys', 'ffd_get', 'render_frame', 'render_animation', 'spine_export', 'editor_url', 'editor_screenshot', 'editor_tabs', 'session_release']) expect(names).toContain(n);
+      const ffdKeyTool = list.tools.find((t: { name: string }) => t.name === 'ffd_key');
+      const ffdGetTool = list.tools.find((t: { name: string }) => t.name === 'ffd_get');
+      expect(ffdKeyTool.description).toContain('偏移增量');
+      expect(ffdKeyTool.annotations.readOnlyHint).toBe(false);
+      expect(ffdGetTool.annotations.readOnlyHint).toBe(true);
       await mcp.call('project_new', { name: 'stdio' });
       await mcp.call('bone_create', { name: 'b1', parent: 'root', length: 50 });
       expect(existsSync(join(dir, 'stdio', '.lock'))).toBe(true);
@@ -32,6 +37,36 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
       expect(readFileSync(out).subarray(1, 4).toString()).toBe('PNG');
       const undo = await mcp.call('history_undo', {});
       expect(undo.undone).toBe(true);
+
+      // FFD 端到端：加图 → 转网格 → 错长度显式报错 → 写 FFD → 读自检 → animation_detail → 一次撤销
+      const pngPath = join(dir, 'ear.png');
+      const { encodePng } = await import('../src/tools/png');
+      const rgba = new Uint8Array(32 * 32 * 4).fill(200);
+      const { writeFileSync } = await import('node:fs');
+      writeFileSync(pngPath, encodePng({ width: 32, height: 32, rgba }));
+      await mcp.call('image_add', { file: pngPath, slot: 'ear', bone: 'b1' });
+      await mcp.call('mesh_create', { slot: 'ear', cols: 2, rows: 2 }); // 9 vertices = 18 floats
+      const badLen = await mcp.request('tools/call', { name: 'ffd_key', arguments: { slot: 'ear', frame: 6, vertices: [1, 2, 3, 4] } });
+      expect(badLen.isError).toBe(true);
+      expect(badLen.content[0].text).toContain('18');
+      await mcp.call('ffd_keys', {
+        slot: 'ear',
+        keys: [
+          { frame: 0, offset: 0, vertices: [0, 0] },
+          { frame: 12, offset: 0, vertices: [12, -8] },
+        ],
+      });
+      const ffdDetail = await mcp.call('animation_detail', {});
+      expect(ffdDetail.ffd[0]).toMatchObject({ slot: 'ear', keys: 2 });
+      const mid = await mcp.call('ffd_get', { slot: 'ear', frame: 6 });
+      expect(mid.offsets.slice(0, 2)).toEqual([6, -4]);
+      const undoFfd = await mcp.call('history_undo', {});
+      expect(undoFfd.undone).toBe(true);
+      const afterUndo = await mcp.call('animation_detail', {});
+      expect(afterUndo.ffd).toHaveLength(0);
+      // 内置技能库可检索到 FFD 文档
+      const ffdGuide = await mcp.call('skill_guide', { topic: 'ffd' });
+      expect(ffdGuide.content).toContain('ffd_key');
     } finally { mcp.close(); }
   }, 30000);
 

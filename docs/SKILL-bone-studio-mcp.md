@@ -236,6 +236,12 @@ function solve2BoneIK(rx, ry, tx, ty, L1, L2, bend = 1) {
 - `weights_auto { slot, bones, maxInfluences?, falloff? }`：按**绑定姿态**下顶点到骨骼线段的距离计算权重。所以要在骨骼都放到正确位置**之后**再调；骨骼还堆在原点时算出来的权重没有意义。
 - `bones` 里的每根骨骼都会“拉”顶点。传进一根静止骨骼（如 `root`）会把附近顶点钉住 —— 想要的就是钉住时没问题，否则只传真正驱动这块布料/肉体的骨骼。
 - `weights_set` 精修单个顶点；`weld_joints` 在关节处做贴图延伸或权重平滑；`fit_contour` / `snap_to_reference` 让部件贴合参考图轮廓；`mesh_stretch`、`region_erase` 用于补洞和做重叠。
+- **网格顶点变形动画（FFD）**：`ffd_key` / `ffd_keys` / `ffd_get` 直接给网格打顶点关键帧（骨骼不动、只动局部顶点，例如耳朵/头发/脸颊局部摆动）。
+  - 先用 `mesh_detail { slot }` 查 `vertexCount`（顶点数 `N`）与顶点索引顺序；`ffd_key` 的 `vertices` 是**相对绑定网格顶点的局部坐标偏移增量** `[dx0, dy0, dx1, dy1, ...]`（单位像素，y 向下）：未加权网格在父骨骼局部坐标系，加权网格（经 `weights_auto`）在绑定顶点空间（再随权重骨骼一起变换）。
+  - **省略 `offset`**：`vertices` 长度必须严格等于 `N × 2`（否则显式报错并提示期望长度）。
+  - **显式传 `offset`**：表示从浮点坐标轴下标 `offset`（顶点 `i` 从 `i × 2` 开始）覆盖连续子区间，窗口外分量为 `0`，且 `offset + vertices.length <= N × 2`。
+  - 若该网格需要蒙皮，请先完成 `mesh_create` → `weights_auto`，再写 `ffd_key`（重跑 `mesh_create` 会清理该槽位旧 FFD 轨道）。
+  - 导出说明：DragonBones JSON 与 `.dbbin` 原生保留 FFD 轨道；当前 `spine_export`（Spine 4.x）暂未导出 FFD deform 轨道。
 
 ## 💡 刚体还是网格？
 
@@ -276,8 +282,8 @@ function solve2BoneIK(rx, ry, tx, ty, L1, L2, bend = 1) {
 - `duration` 单位是帧，帧率取工程设置（`project_new` 默认 24fps，可用 `frameRate` 改）。
 - `playTimes: 0` 无限循环，`1` 播一次。编辑器里预览一次性动作时，循环播放更方便观察；交付时按用途设定即可。
 - 关键帧补间 `easing`：`"linear"`、`"stepped"`、数字，或三次贝塞尔 `[x1, y1, x2, y2]`。
-- `bone_keys` 一次写一批关键帧且只同步一次，大量写入时优先用它。
-- 其它时间轴：`slot_key`（颜色/透明度、换图、隐藏）、`draw_order_key`（中途换层）、`event_key`（事件/音效）。
+- `bone_keys` 一次写一批骨骼关键帧且只同步一次；`ffd_keys` 一次写一批网格顶点变形（FFD）关键帧，共用一次撤销快照且只同步一次。
+- 其它时间轴：`slot_key`（颜色/透明度、换图、隐藏）、`ffd_key` / `ffd_keys` / `ffd_get`（网格顶点变形动画，偏移增量语义详见 `mesh` 章节）、`draw_order_key`（中途换层）、`event_key`（事件/音效）。
 
 ## 💡 怎么把动作做“活”
 
