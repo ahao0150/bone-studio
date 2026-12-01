@@ -112,12 +112,36 @@ export interface EditorContextSnapshot {
   workspaceDir?: string;
 }
 
-export interface ChatAttachment {
-  kind: 'image';
-  mimeType: string;
-  data: string;
-  name?: string;
-}
+export type ChatAttachment =
+  | {
+      kind: 'image';
+      mimeType: string;
+      data: string;
+      name?: string;
+      /** 本地磁盘路径或后端暂存路径（可选） */
+      path?: string;
+      size?: number;
+      /** 若由非 PNG/JPEG 格式自动转换（如 image/webp），记录原格式 */
+      convertedFrom?: string;
+    }
+  | {
+      kind: 'text';
+      mimeType?: string;
+      name: string;
+      /** 纯文本内容（大文件可能截断，完整内容经 path 用 read_file 读取） */
+      textContent?: string;
+      truncated?: boolean;
+      path?: string;
+      size?: number;
+    }
+  | {
+      kind: 'file';
+      mimeType?: string;
+      name: string;
+      /** 二进制/设计文件（如 .psd）仅保留路径，引导 AI 用读写/脚本/MCP 工具处理 */
+      path?: string;
+      size?: number;
+    };
 
 export interface ToolCallImage {
   mimeType: string;

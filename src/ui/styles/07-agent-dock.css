@@ -23,6 +23,7 @@
 }
 
 .agent-dock {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -35,6 +36,40 @@
   overflow: hidden;
   user-select: text;
 }
+
+.agent-dock.drag-over {
+  border-color: var(--ai-accent);
+}
+
+.agent-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(18, 22, 30, 0.56);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+.agent-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  padding: 16px 14px;
+  border-radius: var(--radius-md);
+  border: 1.5px dashed var(--ai-accent);
+  background: var(--bg-panel);
+  color: var(--text-bright);
+  text-align: center;
+  box-shadow: var(--shadow-float);
+}
+.agent-drop-card svg { color: var(--ai-accent); }
+.agent-drop-title { font-size: 12.5px; font-weight: 600; }
+.agent-drop-sub { font-size: 10.5px; color: var(--text-dim); line-height: 1.45; }
 
 .agent-dock-head {
   gap: 6px;
@@ -219,6 +254,43 @@
   border-radius: var(--radius-xs);
   border: 1px solid var(--line-strong);
   cursor: zoom-in;
+}
+
+.agent-user-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.agent-user-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--line-soft);
+  color: var(--text-bright);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.agent-user-file-chip svg { flex: none; color: var(--ai-accent); }
+.agent-user-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+.agent-user-file-tag {
+  flex: none;
+  font-size: 9.5px;
+  font-family: var(--mono);
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  color: var(--text-dim);
 }
 
 .agent-assistant-turn {
@@ -723,7 +795,7 @@
 .agent-slash-item:hover { background: var(--accent-bg); color: var(--text-bright); }
 .agent-slash-item code { font-family: var(--mono); color: var(--ai-accent); font-weight: 600; }
 
-.agent-attach-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-attach-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .agent-attach-thumb {
   position: relative;
   width: 44px;
@@ -733,6 +805,19 @@
   border: 1px solid var(--line-strong);
 }
 .agent-attach-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.agent-attach-badge {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  line-height: 1.35;
+  pointer-events: none;
+}
 .agent-attach-thumb button {
   position: absolute;
   top: 1px;
@@ -745,6 +830,171 @@
   background: rgba(0, 0, 0, 0.65);
   color: #fff;
   cursor: pointer;
+}
+.agent-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 210px;
+  height: 28px;
+  padding: 0 5px 0 7px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-strong);
+  color: var(--text-bright);
+  font-size: 11px;
+}
+.agent-attach-chip-ico { flex: none; color: var(--ai-accent); }
+.agent-attach-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-attach-chip-tag {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+}
+.agent-attach-chip-rm {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.agent-attach-chip-rm:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+.agent-attach-loading {
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 2px 6px;
+}
+
+/* ---------- @ 引用菜单（骨骼 / 插槽 / 动画） ---------- */
+.agent-mention-pop {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% - 4px);
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  background: var(--glass-bg);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+}
+.agent-mention-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-panel-alt);
+}
+.agent-mention-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  font-size: 11px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.agent-mention-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+.agent-mention-tab.active {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+  color: var(--text-bright);
+}
+.agent-mention-count {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-mute);
+}
+.agent-mention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  max-height: 204px;
+  overflow-y: auto;
+}
+.agent-mention-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.agent-mention-item:hover,
+.agent-mention-item.active {
+  background: var(--accent-bg);
+  color: var(--text-bright);
+}
+.agent-mention-ico { flex: none; }
+.agent-mention-ico.kind-bone { color: var(--accent-soft); }
+.agent-mention-ico.kind-slot { color: var(--ai-accent); }
+.agent-mention-ico.kind-animation { color: var(--ok); }
+.agent-mention-kind {
+  flex: none;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+}
+.agent-mention-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.agent-mention-detail {
+  margin-left: auto;
+  flex: 0 1 auto;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--text-mute);
+}
+.agent-mention-empty {
+  padding: 12px 10px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-mute);
+}
+.agent-at-btn {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 12px;
 }
 
 .agent-composer-box {

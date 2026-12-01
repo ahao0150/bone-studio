@@ -9,9 +9,12 @@ function cleanSessionId(raw: string): string {
 }
 
 export function deriveSessionTitle(messages: ChatMessage[], fallback = '新对话'): string {
-  const firstUser = messages.find((m) => m.role === 'user' && m.text.trim());
+  const firstUser = messages.find((m) => m.role === 'user' && (m.text.trim() || (m.attachments?.length ?? 0) > 0));
   if (!firstUser) return fallback;
-  const line = firstUser.text.trim().replace(/\s+/g, ' ');
+  const raw = firstUser.text.trim()
+    || (firstUser.attachments?.[0]?.name ? `附件: ${firstUser.attachments[0].name}` : '');
+  if (!raw) return fallback;
+  const line = raw.replace(/\s+/g, ' ');
   return line.length > 26 ? `${line.slice(0, 26)}…` : line;
 }
 

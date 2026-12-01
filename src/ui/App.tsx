@@ -1213,10 +1213,8 @@ export function App() {
           }))}
           activeDocId={activeDocId}
           onActivateDoc={(id) => {
-            if (id === '__welcome') {
-              setWelcomeActive(true);
-              return;
-            }
+            setError(null);
+            if (id === '__welcome') { setWelcomeActive(true); return; }
             activateDocument(id);
           }}
           onCloseDoc={closeDocumentById}
@@ -1318,6 +1316,7 @@ export function App() {
           animationName={currentAnimation}
           armatureName={player?.skeleton.armature.name ?? ''}
           error={error}
+          onDismissError={() => setError(null)}
           onFit={() => setFitToken((value) => value + 1)}
           onOpenFiles={openFileDialog}
           onOpenFolder={openFolderDialog}
@@ -1498,7 +1497,9 @@ export function App() {
           )}
         </div>
       </div>
-      {agentPluginEnabled && agentDock.open && <AgentDockSlot dock={agentDock} editorContext={agentEditorCtx} />}
+      {agentPluginEnabled && agentDock.open && (
+        <AgentDockSlot dock={agentDock} editorContext={agentEditorCtx} player={player} showWelcome={showWelcome} modelVersion={modelVersion} />
+      )}
       </div>
 
       {!showWelcome && showTimeline && editMode === 'animation' && (
@@ -1630,6 +1631,8 @@ export function App() {
         onCopyDisplay={stageMenuActions.onCopyDisplay} onPasteDisplay={stageMenuActions.onPasteDisplay}
         onSwitchDisplay={stageMenuActions.onSwitchDisplay} onDeleteDisplay={stageMenuActions.onDeleteDisplay}
         onSelectAllSlots={stageMenuActions.onSelectAllSlots} onInvertSlotSelection={stageMenuActions.onInvertSlotSelection}
+        agentPluginEnabled={agentPluginEnabled}
+        onAddSlotToAiChat={agentPluginEnabled ? (slot) => agentDock.addSlotsToChat(selectedSlots.has(slot) && selectedSlots.size > 1 ? [...selectedSlots] : [slot]) : undefined}
       />
       {!showWelcome && (
       <StatusBar>

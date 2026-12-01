@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { extname, isAbsolute, resolve } from 'node:path';
+import { extname, isAbsolute, join, resolve } from 'node:path';
+import { sanitizeAttachmentFileName } from './attachments';
 import { AgentConfigStore, BUILTIN_MCP_ID, PROVIDER_TEMPLATES } from './configStore';
 import { McpHub, type McpRuntimeResolver } from './mcpHub';
 import { AgentRuntime } from './runtime';
@@ -93,16 +94,43 @@ function readJsonBody(req: IncomingMessage, limit = 16 * 1024 * 1024): Promise<R
   });
 }
 
+function readRawBody(req: IncomingMessage, limit = 50 * 1024 * 1024): Promise<Buffer> {
+  return new Promise((done, fail) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on('data', (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buf.length;
+      if (size > limit) {
+        tooLarge = true;
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        fail(new Error('附件体积超过 50 MB 限制'));
+        return;
+      }
+      done(Buffer.concat(chunks));
+    });
+    req.on('error', fail);
+  });
+}
+
 export function createAgentRouter(options: AgentRouterOptions): AgentRouterHandle {
   const configStore = new AgentConfigStore(options.dataDir);
   const sessionStore = new AgentSessionStore(options.dataDir);
   const mcpHub = new McpHub(options.resolver);
+  const attachmentsDir = join(options.dataDir, 'attachments');
   const runtime = new AgentRuntime({
     configStore,
     sessionStore,
     mcpHub,
     getDefaultWorkspaceRoot: options.getDefaultWorkspaceRoot,
     getSkillDocPath: () => defaultSkillOverviewPath(options.resolver.getAppRoot()),
+    attachmentsDir,
   });
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse, urlPath: string): Promise<boolean> => {
@@ -110,6 +138,21 @@ export function createAgentRouter(options: AgentRouterOptions): AgentRouterHandl
     const method = (req.method ?? 'GET').toUpperCase();
 
     try {
+      if (urlPath === '/api/agent/attachments/stage' && method === 'POST') {
+        const parsedUrl = new URL(req.url ?? urlPath, 'http://127.0.0.1');
+        const rawName = (parsedUrl.searchParams.get('name') ?? 'attachment').trim() || 'attachment';
+        const buf = await readRawBody(req, 50 * 1024 * 1024);
+        mkdirSync(attachmentsDir, { recursive: true });
+        const safeName = sanitizeAttachmentFileName(rawName);
+        const absPath = join(
+          attachmentsDir,
+          `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}_${safeName}`,
+        );
+        writeFileSync(absPath, buf);
+        sendJson(res, 200, { ok: true, path: absPath, name: rawName, size: buf.length });
+        return true;
+      }
+
       if (urlPath === '/api/agent/image' && method === 'GET') {
         const parsedUrl = new URL(req.url ?? urlPath, 'http://127.0.0.1');
         const rawPath = parsedUrl.searchParams.get('path') ?? '';
@@ -280,7 +323,7 @@ export function createAgentRouter(options: AgentRouterOptions): AgentRouterHandl
         const prompt = typeof body.prompt === 'string' ? body.prompt : '';
         const attachments = Array.isArray(body.attachments) ? (body.attachments as ChatAttachment[]) : [];
         if (!prompt.trim() && attachments.length === 0) {
-          sendJson(res, 400, { error: '请输入内容或附加图片' });
+          sendJson(res, 400, { error: '请输入内容或添加附件' });
           return true;
         }
         const result = await runtime.sendChat({

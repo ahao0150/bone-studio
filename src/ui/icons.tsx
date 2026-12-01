@@ -171,6 +171,7 @@ const PATHS: Record<string, { d: string; fill?: boolean }[]> = {
   check: [{ d: 'M5 12.5l4.5 4.5L19 7' }],
   shield: [{ d: 'M12 3l7 3v5c0 4.8-3 8.8-7 10-4-1.2-7-5.2-7-10V6l7-3z' }],
   paperclip: [{ d: 'M21.4 11.1l-9.2 9.2a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5' }],
+  file: [{ d: 'M6 3.5h8l4 4V20.5H6z' }, { d: 'M14 3.5v4h4' }],
 };
 
 export type IconName = keyof typeof PATHS | string;

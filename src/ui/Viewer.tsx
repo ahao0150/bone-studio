@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './icons';
 import { StageView, type StageStats } from './StageView';
@@ -187,6 +187,7 @@ export interface ViewerProps {
   animationName: string;
   armatureName: string;
   error: string | null;
+  onDismissError?: () => void;
   onOpenFiles: () => void;
   onOpenFolder?: () => void;
   onImportData?: () => void;
@@ -201,9 +202,16 @@ export function Viewer(props: ViewerProps) {
     documents, activeDocId, onActivateDoc, onCloseDoc, onCloseOtherDocs, onCloseAllDocs, onRevealDoc, transformBar, meshEditorBar,
     samples, recents, onNewProject, onLoadRecent, selectedBone, onSelectBone, onSelectSlot, scale, onScaleChange,
     fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, onImageFileDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats, duration, position,
-    frameRate, error, onOpenFiles, onLoadSample, onFit,
+    frameRate, error, onDismissError, onOpenFiles, onLoadSample, onFit,
   } = props;
   const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const dismissErrorRef = useRef(onDismissError);
+  dismissErrorRef.current = onDismissError;
+  useEffect(() => {
+    if (!error) return;
+    const timer = window.setTimeout(() => { dismissErrorRef.current?.(); }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [error]);
   useEffect(() => {
     if (!tabMenu) return;
     const onKey = (event: KeyboardEvent) => {
@@ -304,7 +312,23 @@ export function Viewer(props: ViewerProps) {
           document.body,
         )}
       </div>
-      {error && <div className="load-error" role="alert">{error}</div>}
+      {error && (
+        <div className="load-error" data-load-error="" role="alert">
+          <span className="load-error-text">{error}</span>
+          {onDismissError && (
+            <button
+              type="button"
+              className="load-error-close"
+              data-load-error-close=""
+              title="关闭提示"
+              aria-label="关闭提示"
+              onClick={onDismissError}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          )}
+        </div>
+      )}
       <div className="viewer">
         {!showingWelcome && props.collabBanner}
         {!showingWelcome && !sheetMode && stageFilter && onStageFilterToggle && (

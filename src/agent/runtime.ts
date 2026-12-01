@@ -1,9 +1,15 @@
-import { existsSync, statSync } from 'node:fs';
-import { basename, extname, isAbsolute, resolve } from 'node:path';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from '@mariozechner/pi-agent-core';
 import { completeSimple, type ImageContent, type Message, type Model, type TextContent, type ToolResultMessage } from '@mariozechner/pi-ai';
 import { ASK_USER_TOOL_NAME, askUserToolMeta, buildAskAnswerText, createAskUserTool, type AskUserRequest } from './askTool';
-import { createLocalTools, type LocalToolMeta } from './localTools';
+import {
+  buildAttachmentLlmBlocks,
+  MAX_STORED_TEXT_CHARS,
+  normalizeVisionImageMime,
+  sanitizeAttachmentFileName,
+} from './attachments';
+import { createLocalTools, isPathInside, resolveToolPath, type LocalToolMeta } from './localTools';
 import { type ExposedMcpTool, McpHub } from './mcpHub';
 import { AgentConfigStore } from './configStore';
 import { AgentSessionStore, deriveSessionTitle } from './sessionStore';
@@ -31,6 +37,8 @@ export interface AgentRuntimeOptions {
   mcpHub: McpHub;
   getDefaultWorkspaceRoot: () => string;
   getSkillDocPath?: () => string | undefined;
+  /** 浏览器端上传的非图片附件暂存目录（用于引导 AI 通过 read_file/脚本按路径读取） */
+  attachmentsDir?: string;
 }
 
 interface ActiveRunState {
@@ -96,13 +104,11 @@ function chatHistoryToLlmMessages(messages: ChatMessage[], supportsImage: boolea
   for (const m of messages) {
     if (m.role === 'user') {
       const blocks: (TextContent | ImageContent)[] = [];
-      if (m.text.trim()) blocks.push({ type: 'text', text: m.text });
-      if (supportsImage && Array.isArray(m.attachments)) {
-        for (const att of m.attachments) {
-          if (att.kind === 'image' && att.data && att.mimeType) {
-            blocks.push({ type: 'image', data: att.data, mimeType: att.mimeType });
-          }
-        }
+      const { textNotes, images } = buildAttachmentLlmBlocks(m.attachments, supportsImage);
+      const combinedText = [m.text.trim(), ...textNotes].filter(Boolean).join('\n\n');
+      if (combinedText) blocks.push({ type: 'text', text: combinedText });
+      for (const img of images) {
+        blocks.push({ type: 'image', data: img.data, mimeType: img.mimeType });
       }
       if (blocks.length === 0) blocks.push({ type: 'text', text: '(空消息)' });
       out.push({
@@ -450,13 +456,64 @@ export class AgentRuntime {
       ...exposedMcp.map((m) => m.tool),
     ];
 
+    const normalizedAttachments: ChatAttachment[] = attachments.map((att): ChatAttachment => {
+      if (att.kind === 'image') {
+        const normMime = normalizeVisionImageMime(att.mimeType);
+        return {
+          ...att,
+          mimeType: normMime ?? att.mimeType,
+        };
+      }
+      if (att.kind === 'text') {
+        let stagedPath = att.path?.trim() || undefined;
+        const rawText = typeof att.textContent === 'string' ? att.textContent : '';
+        if (!stagedPath && rawText && this.options.attachmentsDir) {
+          try {
+            mkdirSync(this.options.attachmentsDir, { recursive: true });
+            const safeName = sanitizeAttachmentFileName(att.name || 'attachment.txt');
+            const outPath = join(
+              this.options.attachmentsDir,
+              `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}_${safeName}`,
+            );
+            writeFileSync(outPath, rawText, 'utf8');
+            stagedPath = outPath;
+          } catch {
+            /* 写入暂存失败时继续走纯文本内联 */
+          }
+        }
+        const overStored = rawText.length > MAX_STORED_TEXT_CHARS;
+        return {
+          ...att,
+          path: stagedPath,
+          textContent: overStored ? rawText.slice(0, MAX_STORED_TEXT_CHARS) : rawText || undefined,
+          truncated: Boolean(att.truncated) || overStored || undefined,
+        };
+      }
+      return {
+        ...att,
+        path: att.path?.trim() || undefined,
+      };
+    });
+
+    const normalizeKey = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
+    const attachedPathKeys = new Set<string>();
+    const collectAttachedPaths = (list?: ChatAttachment[]) => {
+      for (const item of list ?? []) {
+        if (item.path && item.path.trim()) {
+          attachedPathKeys.add(normalizeKey(item.path.trim()));
+        }
+      }
+    };
+    for (const hm of session.messages) collectAttachedPaths(hm.attachments);
+    collectAttachedPaths(normalizedAttachments);
+
     const historyMessages = [...session.messages];
     const userMsg: ChatMessage = {
       id: `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       role: 'user',
       createdAt: Date.now(),
       text: prompt,
-      attachments: attachments.length > 0 ? attachments : undefined,
+      attachments: normalizedAttachments.length > 0 ? normalizedAttachments : undefined,
     };
     session.messages.push(userMsg);
     session.profileId = profile.id;
@@ -661,7 +718,16 @@ export class AgentRuntime {
         const localInfo: LocalToolMeta | undefined = localMeta.get(toolCall.name);
         const mcpInfo = mcpByName.get(toolCall.name);
         const isReadOnly = localInfo ? localInfo.isReadOnly : Boolean(mcpInfo?.readOnlyHint);
-        const outOfWorkspace = localInfo ? localInfo.isOutsideWorkspace(argsObj) : false;
+        let outOfWorkspace = localInfo ? localInfo.isOutsideWorkspace(argsObj) : false;
+        if (outOfWorkspace && toolCall.name === 'read_file' && typeof argsObj.path === 'string' && argsObj.path.trim()) {
+          const targetAbs = resolveToolPath(workspaceRoot, argsObj.path);
+          const inAttachmentsDir = Boolean(
+            this.options.attachmentsDir && isPathInside(this.options.attachmentsDir, targetAbs),
+          );
+          if (inAttachmentsDir || attachedPathKeys.has(normalizeKey(targetAbs))) {
+            outOfWorkspace = false;
+          }
+        }
 
         let needApproval = false;
         if (mode === 'ask') {
@@ -846,15 +912,12 @@ export class AgentRuntime {
       }
     });
 
-    const piImages: ImageContent[] = profile.supportsImage
-      ? attachments
-          .filter((a) => a.kind === 'image' && a.data && a.mimeType)
-          .map((a) => ({ type: 'image', data: a.data, mimeType: a.mimeType }))
-      : [];
+    const { textNotes, images: piImages } = buildAttachmentLlmBlocks(normalizedAttachments, profile.supportsImage);
+    const llmPrompt = [prompt.trim(), ...textNotes].filter(Boolean).join('\n\n') || '请查看附带内容并协助处理。';
 
     void (async () => {
       try {
-        await agent.prompt(prompt.trim() || '请查看附带图片并协助处理。', piImages.length > 0 ? piImages : undefined);
+        await agent.prompt(llmPrompt, piImages.length > 0 ? piImages : undefined);
         await agent.waitForIdle();
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

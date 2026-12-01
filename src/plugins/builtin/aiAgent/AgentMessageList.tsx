@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { formatAttachmentSize, getAttachmentExtLabel } from '../../../agent/attachments';
 import type {
   ApprovalDecision,
+  ChatAttachment,
   ChatMessage,
   MessagePart,
   PendingApproval,
@@ -405,23 +407,54 @@ export function AgentMessageList({
               >
                 {msg.role === 'user' ? (
                   <div className="agent-user-bubble">
-                    {msg.attachments && msg.attachments.length > 0 && (
-                      <div className="agent-user-images">
-                        {msg.attachments.map((att, idx) => {
-                          const src = `data:${att.mimeType};base64,${att.data}`;
-                          return (
-                            <img
-                              key={idx}
-                              src={src}
-                              alt={att.name ?? '附件图片'}
-                              className="agent-user-img"
-                              onClick={() => setLightboxSrc(src)}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-                    <div className="agent-user-text">{msg.text}</div>
+                    {(() => {
+                      const imgAtts = (msg.attachments ?? []).filter(
+                        (a): a is Extract<ChatAttachment, { kind: 'image' }> => a.kind === 'image' && Boolean(a.data),
+                      );
+                      const fileAtts = (msg.attachments ?? []).filter(
+                        (a): a is Extract<ChatAttachment, { kind: 'text' | 'file' }> => a.kind === 'text' || a.kind === 'file',
+                      );
+                      return (
+                        <>
+                          {imgAtts.length > 0 && (
+                            <div className="agent-user-images">
+                              {imgAtts.map((att, idx) => {
+                                const src = `data:${att.mimeType};base64,${att.data}`;
+                                return (
+                                  <img
+                                    key={idx}
+                                    src={src}
+                                    alt={att.name ?? '附件图片'}
+                                    title={att.path ? `${att.name ?? '附件图片'}\n${att.path}` : (att.name ?? '附件图片')}
+                                    className="agent-user-img"
+                                    onClick={() => setLightboxSrc(src)}
+                                  />
+                                );
+                              })}
+                            </div>
+                          )}
+                          {fileAtts.length > 0 && (
+                            <div className="agent-user-files">
+                              {fileAtts.map((att, idx) => (
+                                <span
+                                  key={idx}
+                                  className={`agent-user-file-chip kind-${att.kind}`}
+                                  data-agent-user-file={att.kind}
+                                  title={[att.name, formatAttachmentSize(att.size), att.path ?? ''].filter(Boolean).join('\n')}
+                                >
+                                  <Icon name="file" size={11} />
+                                  <span className="agent-user-file-name">{att.name}</span>
+                                  <span className="agent-user-file-tag">
+                                    {att.kind === 'text' ? '文本' : getAttachmentExtLabel(att.name)}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                    {msg.text && <div className="agent-user-text">{msg.text}</div>}
                   </div>
                 ) : (
                   <div className="agent-assistant-turn">

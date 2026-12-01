@@ -63,6 +63,8 @@ export interface AppContextMenusProps {
   onDeleteDisplay: (slot: string) => void;
   onSelectAllSlots: () => void;
   onInvertSlotSelection: () => void;
+  agentPluginEnabled?: boolean;
+  onAddSlotToAiChat?: (slot: string) => void;
 }
 
 export function AppContextMenus(props: AppContextMenusProps) {
@@ -123,6 +125,15 @@ export function AppContextMenus(props: AppContextMenusProps) {
         <div className="stage-menu-backdrop" onClick={onClose} onContextMenu={onClose} />
         <div className="stage-menu" data-stage-slot-menu={slot} ref={stageMenuRef} style={stageMenuStyle}>
           <div className="stage-menu-scroll">
+            {props.agentPluginEnabled && props.onAddSlotToAiChat && (
+              <>
+                <button
+                  data-stage-action="addSlotToAiChat"
+                  onClick={() => { onClose(); props.onAddSlotToAiChat?.(slot); }}
+                >添加到 AI 对话</button>
+                <hr />
+              </>
+            )}
             <button data-stage-action="deleteSlot" onClick={() => { onClose(); props.onDeleteSlot(slot); }}>删除插槽</button>
             <hr />
             <button data-stage-action="bringForward" onClick={() => { onClose(); props.onReorderSlot(slot, 'forward'); }}>移到上一层</button>

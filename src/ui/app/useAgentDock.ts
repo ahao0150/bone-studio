@@ -13,6 +13,7 @@ import type {
   PendingAsk,
   ProviderTemplate,
 } from '../../agent/types';
+import { formatSlotMentionTokens } from '../../plugins/builtin/aiAgent/AgentMentionMenu';
 import { applyStreamEventToMessages } from '../../plugins/builtin/aiAgent/streamParts';
 import { useStoredSize } from '../Sash';
 
@@ -58,6 +59,8 @@ export function useAgentDock(params: UseAgentDockParams) {
   const [chatError, setChatError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'models' | 'mcp' | 'prompt'>('models');
+  const [pendingDraft, setPendingDraft] = useState<{ text: string; seq: number } | null>(null);
+  const draftSeqRef = useRef(0);
   const loadedOnceRef = useRef(false);
   const pendingDeltasRef = useRef<AgentStreamEvent[]>([]);
   const rafIdRef = useRef<number | null>(null);
@@ -423,6 +426,24 @@ export function useAgentDock(params: UseAgentDockParams) {
     }
   }, [flash]);
 
+  const consumePendingDraft = useCallback(() => {
+    setPendingDraft(null);
+  }, []);
+
+  const addSlotsToChat = useCallback((slots: string[]) => {
+    if (!enabled) return;
+    const unique = slots.filter((s, idx, arr) => Boolean(s.trim()) && arr.indexOf(s) === idx);
+    if (unique.length === 0) return;
+    const tokens = formatSlotMentionTokens(unique);
+    if (!tokens) return;
+    setOpen(true);
+    setPendingDraft((prev) => ({
+      text: prev ? `${prev.text} ${tokens}` : tokens,
+      seq: ++draftSeqRef.current,
+    }));
+    flash(unique.length === 1 ? `已将插槽「${unique[0]}」添加到 AI 对话` : `已将 ${unique.length} 个插槽添加到 AI 对话`);
+  }, [enabled, flash, setOpen]);
+
   return {
     open,
     setOpen,
@@ -439,6 +460,9 @@ export function useAgentDock(params: UseAgentDockParams) {
     pendingAsk,
     chatError,
     setChatError,
+    pendingDraft,
+    consumePendingDraft,
+    addSlotsToChat,
     settingsOpen,
     setSettingsOpen,
     settingsTab,

@@ -1,8 +1,47 @@
+import { useMemo } from 'react';
 import type { EditorContextSnapshot } from '../../agent/types';
 import type { Player } from '../../core/player';
 import { AgentDock } from '../../plugins/builtin/aiAgent/AgentDock';
+import type { AgentMentionItem } from '../../plugins/builtin/aiAgent/AgentMentionMenu';
 import { Sash } from '../Sash';
 import type { useAgentDock } from './useAgentDock';
+
+export function buildAgentMentionCatalog(player: Player | null, showWelcome: boolean): AgentMentionItem[] {
+  if (showWelcome || !player) return [];
+  const armature = player.skeleton.armature;
+  const skin = player.skeleton.currentSkin();
+  const items: AgentMentionItem[] = [];
+
+  for (const bone of armature.bone ?? []) {
+    items.push({
+      kind: 'bone',
+      name: bone.name,
+      detail: bone.parent ? `父: ${bone.parent}` : '根骨骼',
+    });
+  }
+
+  for (const slot of armature.slot ?? []) {
+    const skinSlot = skin?.slot.find((s) => s.name === slot.name);
+    const disp = skinSlot?.display?.[slot.displayIndex ?? 0];
+    const dispName = disp?.name || disp?.path || '';
+    const detailParts = [slot.parent ? `属: ${slot.parent}` : '', dispName].filter(Boolean);
+    items.push({
+      kind: 'slot',
+      name: slot.name,
+      detail: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
+    });
+  }
+
+  for (const anim of armature.animation ?? []) {
+    items.push({
+      kind: 'animation',
+      name: anim.name,
+      detail: typeof anim.duration === 'number' ? `${anim.duration} 帧` : undefined,
+    });
+  }
+
+  return items;
+}
 
 export function buildAgentEditorContext(params: {
   showWelcome: boolean;
@@ -35,10 +74,21 @@ export function buildAgentEditorContext(params: {
 export function AgentDockSlot({
   dock,
   editorContext,
+  player,
+  showWelcome,
+  modelVersion,
 }: {
   dock: ReturnType<typeof useAgentDock>;
   editorContext: EditorContextSnapshot;
+  player: Player | null;
+  showWelcome: boolean;
+  modelVersion: number;
 }) {
+  const mentionItems = useMemo(
+    () => buildAgentMentionCatalog(player, showWelcome),
+    [player, showWelcome, modelVersion],
+  );
+
   return (
     <>
       <Sash
@@ -64,6 +114,9 @@ export function AgentDockSlot({
         pendingAsk={dock.pendingAsk}
         chatError={dock.chatError}
         editorContext={editorContext}
+        mentionItems={mentionItems}
+        pendingDraft={dock.pendingDraft}
+        onConsumePendingDraft={dock.consumePendingDraft}
         settingsOpen={dock.settingsOpen}
         settingsTab={dock.settingsTab}
         onOpenSettings={(tab = 'models') => {

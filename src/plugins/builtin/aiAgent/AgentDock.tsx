@@ -1,4 +1,14 @@
-import { useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
+import { formatAttachmentSize, getAttachmentExtLabel } from '../../../agent/attachments';
 import type {
   AgentConfig,
   AgentSessionSummary,
@@ -13,9 +23,21 @@ import type {
   PermissionMode,
   ProviderTemplate,
 } from '../../../agent/types';
+import { hasFileTransfer } from '../../../ui/folderFiles';
 import { Icon } from '../../../ui/icons';
+import {
+  AgentMentionMenu,
+  filterMentionItems,
+  findMentionTrigger,
+  formatMentionToken,
+  type AgentMentionItem,
+  type AgentMentionTab,
+} from './AgentMentionMenu';
 import { AgentMessageList } from './AgentMessageList';
 import { AgentSettingsDrawer } from './AgentSettingsDrawer';
+import { prepareChatAttachment, snapshotFilesWithPaths, type DroppedFileInput } from './attachmentClient';
+
+const MAX_ATTACHMENTS = 8;
 
 const SLASH_COMMANDS = [
   { cmd: '/rig', label: '自动拆件与骨骼绑定', text: '请分析当前工程图片素材并规划合理的骨骼父子层级与插槽绑定。' },
@@ -37,6 +59,9 @@ export interface AgentDockProps {
   pendingAsk: PendingAsk | null;
   chatError: string | null;
   editorContext: EditorContextSnapshot;
+  mentionItems?: AgentMentionItem[];
+  pendingDraft?: { text: string; seq: number } | null;
+  onConsumePendingDraft?: () => void;
   settingsOpen: boolean;
   settingsTab: 'models' | 'mcp' | 'prompt';
   onOpenSettings: (tab?: 'models' | 'mcp' | 'prompt') => void;
@@ -56,24 +81,10 @@ export interface AgentDockProps {
   onRefreshMcp: () => Promise<void>;
 }
 
-async function fileToAttachment(file: File): Promise<ChatAttachment | null> {
-  if (!file.type.startsWith('image/')) return null;
-  return await new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const raw = typeof reader.result === 'string' ? reader.result : '';
-      const comma = raw.indexOf(',');
-      if (comma < 0) { resolve(null); return; }
-      resolve({
-        kind: 'image',
-        mimeType: file.type || 'image/png',
-        data: raw.slice(comma + 1),
-        name: file.name,
-      });
-    };
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
+function isFileDragEvent(dt: DataTransfer | null | undefined): boolean {
+  if (!dt) return false;
+  if (hasFileTransfer(dt)) return true;
+  return Array.from(dt.types ?? []).includes('Files');
 }
 
 export function AgentDock(props: AgentDockProps) {
@@ -90,6 +101,9 @@ export function AgentDock(props: AgentDockProps) {
     pendingAsk,
     chatError,
     editorContext,
+    mentionItems = [],
+    pendingDraft,
+    onConsumePendingDraft,
     settingsOpen,
     settingsTab,
     onOpenSettings,
@@ -110,36 +124,180 @@ export function AgentDock(props: AgentDockProps) {
   } = props;
 
   const [input, setInput] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachingCount, setAttachingCount] = useState(0);
+  const [dragActive, setDragActive] = useState(false);
+  const [mentionTab, setMentionTab] = useState<AgentMentionTab>('all');
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [dismissedAtStart, setDismissedAtStart] = useState<number | null>(null);
+  const dragDepthRef = useRef(0);
+  const consumedDraftSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const activeProfile = config?.profiles.find((p) => p.id === config.activeProfileId) ?? config?.profiles[0];
   const hasApiKey = Boolean(activeProfile && (activeProfile.hasApiKey || activeProfile.provider === 'ollama'));
   const mcpConnectedCount = mcpServers.filter((s) => s.status === 'connected').length;
   const showSlash = input.startsWith('/') && !input.includes('\n') && input.length <= 16;
 
+  const mentionTrigger = useMemo(
+    () => (showSlash ? null : findMentionTrigger(input, cursorPos)),
+    [input, cursorPos, showSlash],
+  );
+  const showMention = Boolean(mentionTrigger && dismissedAtStart !== mentionTrigger.start);
+  const filteredMentions = useMemo(
+    () => (showMention && mentionTrigger ? filterMentionItems(mentionItems, mentionTab, mentionTrigger.query) : []),
+    [showMention, mentionTrigger, mentionItems, mentionTab],
+  );
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mentionTrigger?.query, mentionTrigger?.start, mentionTab]);
+
+  useEffect(() => {
+    if (!mentionTrigger) {
+      setDismissedAtStart(null);
+      setMentionTab('all');
+    } else if (dismissedAtStart !== null && dismissedAtStart !== mentionTrigger.start) {
+      setDismissedAtStart(null);
+    }
+  }, [mentionTrigger, dismissedAtStart]);
+
+  useEffect(() => {
+    if (!pendingDraft?.text) return;
+    if (consumedDraftSeqRef.current === pendingDraft.seq) return;
+    consumedDraftSeqRef.current = pendingDraft.seq;
+    const snippet = pendingDraft.text.trim();
+    if (!snippet) {
+      onConsumePendingDraft?.();
+      return;
+    }
+    let nextCursor = 0;
+    setInput((prev) => {
+      const sep = prev.length > 0 && !/\s$/.test(prev) ? ' ' : '';
+      const next = `${prev}${sep}${snippet} `;
+      nextCursor = next.length;
+      return next;
+    });
+    setDismissedAtStart(null);
+    onConsumePendingDraft?.();
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const pos = nextCursor || el.value.length;
+      el.setSelectionRange(pos, pos);
+      setCursorPos(pos);
+    });
+  }, [pendingDraft, onConsumePendingDraft]);
+
+  const addFileInputs = useCallback(async (items: DroppedFileInput[]) => {
+    if (items.length === 0) return;
+    setAttachingCount((c) => c + items.length);
+    try {
+      const prepared = await Promise.all(items.map((item) => prepareChatAttachment(item)));
+      if (prepared.length > 0) {
+        setAttachments((prev) => [...prev, ...prepared].slice(-MAX_ATTACHMENTS));
+      }
+    } finally {
+      setAttachingCount((c) => Math.max(0, c - items.length));
+      textareaRef.current?.focus();
+    }
+  }, []);
+
+  const pickMention = useCallback((item: AgentMentionItem) => {
+    if (!mentionTrigger) return;
+    const token = `${formatMentionToken(item)} `;
+    const nextValue = `${input.slice(0, mentionTrigger.start)}${token}${input.slice(mentionTrigger.end)}`;
+    const nextPos = mentionTrigger.start + token.length;
+    setInput(nextValue);
+    setCursorPos(nextPos);
+    setDismissedAtStart(null);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextPos, nextPos);
+    });
+  }, [input, mentionTrigger]);
+
+  const openMentionTrigger = useCallback(() => {
+    const el = textareaRef.current;
+    const start = el ? el.selectionStart : input.length;
+    const end = el ? el.selectionEnd : input.length;
+    const before = input.slice(0, start);
+    const needSpace = before.length > 0 && !/[\s,，、(\[（:：;；]$/.test(before);
+    const insert = needSpace ? ' @' : '@';
+    const nextValue = `${before}${insert}${input.slice(end)}`;
+    const nextPos = start + insert.length;
+    setInput(nextValue);
+    setCursorPos(nextPos);
+    setDismissedAtStart(null);
+    setMentionTab('all');
+    window.requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(nextPos, nextPos);
+    });
+  }, [input]);
+
   const handleSubmit = async () => {
     const trimmed = input.trim();
     if (trimmed === '/clear') {
       setInput('');
+      setCursorPos(0);
       setAttachments([]);
       await onCreateSession();
       return;
     }
     if (!trimmed && attachments.length === 0) return;
-    if (isRunning) return;
+    if (isRunning || attachingCount > 0) return;
     const sentPrompt = trimmed;
     const sentFiles = [...attachments];
     setInput('');
+    setCursorPos(0);
     setAttachments([]);
     const ok = await onSendMessage(sentPrompt, sentFiles);
     if (!ok) {
       setInput(sentPrompt);
+      setCursorPos(sentPrompt.length);
       setAttachments(sentFiles);
     }
   };
 
   const onKeyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (showMention && !ev.nativeEvent.isComposing) {
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        if (filteredMentions.length > 0) {
+          setMentionIndex((i) => (i + 1) % filteredMentions.length);
+        }
+        return;
+      }
+      if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (filteredMentions.length > 0) {
+          setMentionIndex((i) => (i - 1 + filteredMentions.length) % filteredMentions.length);
+        }
+        return;
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        if (mentionTrigger) setDismissedAtStart(mentionTrigger.start);
+        return;
+      }
+      if ((ev.key === 'Enter' && !ev.shiftKey) || ev.key === 'Tab') {
+        if (filteredMentions.length > 0) {
+          ev.preventDefault();
+          const chosen = filteredMentions[Math.min(mentionIndex, filteredMentions.length - 1)];
+          if (chosen) pickMention(chosen);
+          return;
+        }
+      }
+    }
+
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
       ev.preventDefault();
       void handleSubmit();
@@ -147,23 +305,78 @@ export function AgentDock(props: AgentDockProps) {
   };
 
   const onPaste = (ev: ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = Array.from(ev.clipboardData?.items ?? []);
-    const imgItem = items.find((i) => i.type.startsWith('image/'));
-    if (!imgItem) return;
-    const file = imgItem.getAsFile();
-    if (!file) return;
+    const dt = ev.clipboardData;
+    if (!dt) return;
+    const rawFiles: File[] = [];
+    if (dt.files && dt.files.length > 0) {
+      rawFiles.push(...Array.from(dt.files));
+    } else {
+      for (const item of Array.from(dt.items ?? [])) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) rawFiles.push(f);
+        }
+      }
+    }
+    if (rawFiles.length === 0) return;
     ev.preventDefault();
-    void fileToAttachment(file).then((att) => {
-      if (att) setAttachments((prev) => [...prev.slice(-3), att]);
-    });
+    void addFileInputs(snapshotFilesWithPaths(rawFiles));
+  };
+
+  const onDockDragEnter = (ev: DragEvent<HTMLElement>) => {
+    if (!isFileDragEvent(ev.dataTransfer)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  };
+
+  const onDockDragOver = (ev: DragEvent<HTMLElement>) => {
+    if (!isFileDragEvent(ev.dataTransfer)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.dataTransfer.dropEffect = 'copy';
+  };
+
+  const onDockDragLeave = (ev: DragEvent<HTMLElement>) => {
+    if (!isFileDragEvent(ev.dataTransfer)) return;
+    ev.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragActive(false);
+  };
+
+  const onDockDrop = (ev: DragEvent<HTMLElement>) => {
+    if (!isFileDragEvent(ev.dataTransfer)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    const items = snapshotFilesWithPaths(ev.dataTransfer.files);
+    if (items.length > 0) {
+      void addFileInputs(items);
+    }
   };
 
   return (
     <aside
-      className="agent-dock"
+      className={`agent-dock${dragActive ? ' drag-over' : ''}`}
       data-agent-dock=""
       style={{ width }}
+      onDragEnter={onDockDragEnter}
+      onDragOver={onDockDragOver}
+      onDragLeave={onDockDragLeave}
+      onDrop={onDockDrop}
     >
+      {dragActive && (
+        <div className="agent-drop-overlay" data-agent-drop-overlay="">
+          <div className="agent-drop-card">
+            <Icon name="paperclip" size={20} />
+            <div className="agent-drop-title">松开即可添加到 AI 对话</div>
+            <div className="agent-drop-sub">WebP 等图片自动转 PNG · HTML/TXT 转纯文本 · PSD 等保留路径</div>
+          </div>
+        </div>
+      )}
+
       <div className="panel-head agent-dock-head">
         <Icon name="sparkle" size={13} className="agent-head-icon" />
         <span className="panel-title">AI 助手</span>
@@ -269,9 +482,11 @@ export function AgentDock(props: AgentDockProps) {
                 onClick={() => {
                   if (cmd.cmd === '/clear') {
                     setInput('');
+                    setCursorPos(0);
                     void onCreateSession();
                   } else {
                     setInput(cmd.text);
+                    setCursorPos(cmd.text.length);
                   }
                 }}
               >
@@ -282,31 +497,96 @@ export function AgentDock(props: AgentDockProps) {
           </div>
         )}
 
-        {attachments.length > 0 && (
-          <div className="agent-attach-strip">
+        {showMention && (
+          <AgentMentionMenu
+            allItems={mentionItems}
+            filteredItems={filteredMentions}
+            activeTab={mentionTab}
+            activeIndex={mentionIndex}
+            hasProject={Boolean(editorContext.projectName || mentionItems.length > 0)}
+            onSelectTab={setMentionTab}
+            onHoverIndex={setMentionIndex}
+            onPick={pickMention}
+          />
+        )}
+
+        {(attachments.length > 0 || attachingCount > 0) && (
+          <div className="agent-attach-strip" data-agent-attach-strip="">
             {attachments.map((att, idx) => (
-              <div key={idx} className="agent-attach-thumb">
-                <img src={`data:${att.mimeType};base64,${att.data}`} alt={att.name ?? '附图'} />
-                <button
-                  type="button"
-                  title="移除图片"
-                  onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+              att.kind === 'image' ? (
+                <div
+                  key={idx}
+                  className="agent-attach-thumb"
+                  data-agent-attach-item="image"
+                  data-agent-attach-mime={att.mimeType}
+                  data-agent-attach-name={att.name ?? ''}
+                  data-agent-attach-converted={att.convertedFrom || undefined}
+                  title={[
+                    att.name ?? '附图',
+                    att.convertedFrom ? `已自动从 ${att.convertedFrom} 转为 ${att.mimeType}` : att.mimeType,
+                    att.path ? `路径: ${att.path}` : '',
+                  ].filter(Boolean).join('\n')}
                 >
-                  <Icon name="x" size={10} />
-                </button>
-              </div>
+                  <img src={`data:${att.mimeType};base64,${att.data}`} alt={att.name ?? '附图'} />
+                  {att.convertedFrom && <span className="agent-attach-badge">PNG</span>}
+                  <button
+                    type="button"
+                    title="移除图片"
+                    onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Icon name="x" size={10} />
+                  </button>
+                </div>
+              ) : (
+                <div
+                  key={idx}
+                  className={`agent-attach-chip kind-${att.kind}`}
+                  data-agent-attach-item={att.kind}
+                  data-agent-attach-name={att.name}
+                  data-agent-attach-path={att.path || undefined}
+                  title={[
+                    att.name,
+                    att.kind === 'text' ? '纯文本附件（AI 将按需读取或编辑）' : '路径附件（引导 AI 用工具读取）',
+                    formatAttachmentSize(att.size),
+                    att.path ? `路径: ${att.path}` : '',
+                  ].filter(Boolean).join('\n')}
+                >
+                  <Icon name="file" size={12} className="agent-attach-chip-ico" />
+                  <span className="agent-attach-chip-name">{att.name}</span>
+                  <span className="agent-attach-chip-tag">
+                    {att.kind === 'text' ? '文本' : getAttachmentExtLabel(att.name)}
+                  </span>
+                  <button
+                    type="button"
+                    className="agent-attach-chip-rm"
+                    title="移除附件"
+                    onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Icon name="x" size={10} />
+                  </button>
+                </div>
+              )
             ))}
+            {attachingCount > 0 && (
+              <div className="agent-attach-loading">正在处理附件…</div>
+            )}
           </div>
         )}
 
         <div className="agent-composer-box">
           <textarea
+            ref={textareaRef}
             className="agent-textarea"
             data-agent-input=""
             rows={3}
-            placeholder="输入需求，支持 / 快捷指令、粘贴参考图（Enter 发送，Shift+Enter 换行）"
+            placeholder="输入需求，支持 @ 引用骨骼/插槽/动画、/ 快捷指令、拖入或粘贴图片与文件（Enter 发送，Shift+Enter 换行）"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setCursorPos(e.target.selectionStart ?? e.target.value.length);
+            }}
+            onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
+            onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? 0)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
           />
@@ -336,25 +616,32 @@ export function AgentDock(props: AgentDockProps) {
               <option value="auto">全自动</option>
             </select>
             <span className="spacer" />
+            <button
+              type="button"
+              className="head-btn agent-at-btn"
+              data-agent-mention-btn=""
+              title="引用当前工程的骨骼、插槽或动画 (@)"
+              onClick={openMentionTrigger}
+            >
+              @
+            </button>
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
               multiple
+              data-agent-file-input=""
               style={{ display: 'none' }}
               onChange={(e) => {
-                const files = Array.from(e.target.files ?? []);
-                void Promise.all(files.map(fileToAttachment)).then((list) => {
-                  const valid = list.filter((x): x is ChatAttachment => x !== null);
-                  if (valid.length > 0) setAttachments((prev) => [...prev, ...valid].slice(-4));
-                });
+                const items = e.target.files ? snapshotFilesWithPaths(e.target.files) : [];
+                if (items.length > 0) void addFileInputs(items);
                 e.target.value = '';
               }}
             />
             <button
               type="button"
               className="head-btn"
-              title="附加图片"
+              data-agent-attach-btn=""
+              title="附加图片或文件（支持 WebP 自动转 PNG、TXT/HTML 纯文本、PSD 路径）"
               onClick={() => fileInputRef.current?.click()}
             >
               <Icon name="paperclip" size={13} />
@@ -374,7 +661,7 @@ export function AgentDock(props: AgentDockProps) {
                 type="button"
                 className="btn btn-primary agent-send-btn"
                 data-agent-send=""
-                disabled={!input.trim() && attachments.length === 0}
+                disabled={attachingCount > 0 || (!input.trim() && attachments.length === 0)}
                 onClick={() => { void handleSubmit(); }}
               >
                 <Icon name="send" size={12} />
