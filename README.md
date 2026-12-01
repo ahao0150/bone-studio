@@ -3,7 +3,7 @@
 Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能导入 Spine 4.1 / 4.2。舞台、时间轴和曲线都在一个窗口里；需要时可以把当前工程交给 AI，通过内置 MCP 接着改。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.3-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.3)
+[![Release](https://img.shields.io/badge/release-v1.0.4-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.4)
 
 > 本项目是独立实现，与 DragonBones、Egret 及其维护方没有关联，也没有得到背书。
 > 仓库里没有官方源码、官方运行时、官方示例或反编译产物。
@@ -11,15 +11,15 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 ## 下载
 
-**BoneStudio 1.0.3 · Windows 64 位**
+**BoneStudio 1.0.4 · Windows 64 位**
 
-[下载 BoneStudio-Setup-1.0.3-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.3/BoneStudio-Setup-1.0.3-x64.exe)
+[下载 BoneStudio-Setup-1.0.4-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.4/BoneStudio-Setup-1.0.4-x64.exe)
 
 | | |
 |---|---|
 | 系统 | Windows 10 / 11，64 位 |
-| 安装包 | `BoneStudio-Setup-1.0.3-x64.exe`（116.1 MB） |
-| SHA256 | `46656b0e3bfd90d683487a6c89e807c0a4a7d1ecc71d7e85316a20b482553d7e` |
+| 安装包 | `BoneStudio-Setup-1.0.4-x64.exe`（116.1 MB） |
+| SHA256 | `321caf708b9ec99dfd36add405fd0cf93948182c6096d917ab4e2b1958dde47a` |
 
 安装时可以改目录。装完后桌面和开始菜单都会有 BoneStudio。打开软件后，用菜单 **帮助 → 关于** 核对版本，也可以在那里检查 GitHub 上有没有更新。
 
@@ -66,13 +66,13 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 ![AI · MCP 服务中心：一键接入 Cursor、Claude Code 和 Codex CLI](docs/screenshot-desktop-mcp.png)
 
-桌面版自己带 MCP，不需要再装一套 Node。欢迎页进入 **AI · MCP 中心**，当前引擎提供 65 个工具，可以一键写入：
+桌面版自己带 MCP 2.0，不需要再装一套 Node，也不用单独安装 Skill——骨骼动画的操作指南（坐标约定、绑定、动画、预览、导出流程）直接内置在服务里，接上就能用。欢迎页进入 **AI · MCP 中心**，当前引擎提供 66 个工具，可以一键写入：
 
-- Cursor（`~/.cursor/mcp.json` 和对应 Skill）
+- Cursor（`~/.cursor/mcp.json`）
 - Claude Code
 - Codex CLI
 
-接上之后，代理能新建工程、摆骨骼、打关键帧、换皮、渲染单帧或联系表，并导出 DragonBones / Spine。工具和参数见 [`docs/MCP.md`](docs/MCP.md)。
+接上之后，代理能新建工程、摆骨骼、打关键帧、换皮、把图片转成网格，渲染单帧或联系表，并导出 DragonBones / Spine。工具和参数见 [`docs/MCP.md`](docs/MCP.md)。
 
 ![AI 正在协作的工程标签会被锁定，舞台上显示当前工具](docs/screenshot-ai-tab-collab.png)
 
@@ -92,6 +92,7 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 - 父子变换，以及平移、旋转、缩放、反射的继承
 - 采样：线性、二次缓动、贝塞尔、阶梯
 - 图片、网格、CPU 线性混合蒙皮、FFD 变形、Surface 骨骼
+- 图片和 4 角网格互相转换，网格编辑随时开关，改过的 UV 保留
 - 单骨瞄准，双骨 IK（含膝肘弯曲方向）
 - 两点画骨；删除时子骨骼和槽位自动重挂；改父级时保持绑定姿态，并拒绝成环
 - 关键帧多选、重定时、复制粘贴
