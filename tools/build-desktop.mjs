@@ -37,22 +37,52 @@ console.log('[build-desktop] 3/4 打包桌面内嵌服务 (dist-desktop/local-se
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 const require = createRequire(join(ROOT, 'package.json'));
-const viteBin = join(dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
-const ssrBuild = spawnSync(process.execPath, [
-  viteBin, 'build',
-  '--ssr', 'src/desktop/localServer.ts',
-  '--outDir', 'dist-desktop',
-  '--emptyOutDir', 'false',
-], { cwd: ROOT, stdio: 'inherit' });
-if (ssrBuild.status !== 0) process.exit(ssrBuild.status || 1);
-
-// 明确重命名为 .mjs（vite ssr 产物在 package.json type=module 下为 localServer.js，这里统一成 local-server.mjs）
-const builtJs = join(OUT, 'localServer.js');
+const esbuild = require('esbuild');
 const targetMjs = join(OUT, 'local-server.mjs');
-if (existsSync(builtJs)) {
-  copyFileSync(builtJs, targetMjs);
-  rmSync(builtJs, { force: true });
-}
+const stubUnusedPiAiPlugin = {
+  name: 'stub-unused-pi-ai-providers',
+  setup(build) {
+    build.onResolve({ filter: /^\.\/(azure-openai-responses|google-vertex|mistral|openai-codex-responses|amazon-bedrock)\.js$/ }, (args) => {
+      if (args.importer.replace(/\\/g, '/').includes('@mariozechner/pi-ai/dist/providers')) {
+        return { path: args.path, namespace: 'stub-unused-pi-ai' };
+      }
+      return undefined;
+    });
+    build.onLoad({ filter: /.*/, namespace: 'stub-unused-pi-ai' }, (args) => {
+      const name = args.path.replace(/^\.\//, '');
+      const warnFn = `() => { throw new Error('Provider module ${name} is not bundled in desktop build'); }`;
+      return {
+        contents: `export const streamAzureOpenAIResponses = ${warnFn};
+export const streamSimpleAzureOpenAIResponses = ${warnFn};
+export const streamGoogleVertex = ${warnFn};
+export const streamSimpleGoogleVertex = ${warnFn};
+export const streamMistral = ${warnFn};
+export const streamSimpleMistral = ${warnFn};
+export const streamOpenAICodexResponses = ${warnFn};
+export const streamSimpleOpenAICodexResponses = ${warnFn};
+export const streamBedrock = ${warnFn};
+export const streamSimpleBedrock = ${warnFn};
+export default {};`,
+        loader: 'js',
+      };
+    });
+  },
+};
+
+await esbuild.build({
+  entryPoints: [join(ROOT, 'src', 'desktop', 'localServer.ts')],
+  outfile: targetMjs,
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node20',
+  legalComments: 'none',
+  plugins: [stubUnusedPiAiPlugin],
+  // 兼容少数仍调用 CJS require(...) 的依赖包
+  banner: {
+    js: "import { createRequire as __bsCreateRequire } from 'node:module';\nconst require = __bsCreateRequire(import.meta.url);",
+  },
+});
 if (!existsSync(targetMjs)) {
   console.error('[build-desktop] 缺少产物:', targetMjs);
   process.exit(1);

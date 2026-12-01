@@ -44,6 +44,9 @@
     "predev": "node tools/build-mcp.mjs --if-stale"
   },
   "dependencies": {
+    "@mariozechner/pi-agent-core": "^0.73.0",
+    "@mariozechner/pi-ai": "^0.73.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "pixi.js": "^8.6.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

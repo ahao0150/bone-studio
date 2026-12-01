@@ -7,7 +7,9 @@ import { applyAiCommands, planAiCommands } from '../../ai/pluginApi';
 import { registerBuiltinCapabilities } from '../../ai/capabilities';
 import { activatePlugin, deactivatePlugin, type PluginActivation } from '../../plugins/loader';
 import {
-  installPlugin, parseManifest, readPlugins, removePlugin, setPluginEnabled,
+  BUILTIN_AI_AGENT_PLUGIN_ID,
+  installPlugin, isBuiltinPlugin, parseManifest, readAllPlugins, removePlugin,
+  setBuiltinPluginEnabled, setPluginEnabled,
   type PluginManifest,
 } from '../../plugins/registry';
 
@@ -18,13 +20,14 @@ export interface UsePluginManagerParams {
   flash: (message: string, duration?: number) => void;
   setNotice: (message: string | null) => void;
   setModelVersion: (updater: (value: number) => number) => void;
+  onBuiltinToggle?: (id: string, enabled: boolean) => void;
 }
 
 const idFromName = (name: string) => name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
 
 export function usePluginManager(params: UsePluginManagerParams) {
-  const { playerRef, pushHistory, refresh, flash, setNotice, setModelVersion } = params;
-  const [plugins, setPlugins] = useState<PluginManifest[]>(() => readPlugins(window.localStorage));
+  const { playerRef, pushHistory, refresh, flash, setNotice, setModelVersion, onBuiltinToggle } = params;
+  const [plugins, setPlugins] = useState<PluginManifest[]>(() => readAllPlugins(window.localStorage));
   const [showPlugins, setShowPlugins] = useState(false);
   /** 插件运行期状态：能力 id（卸载时要摘掉）+ 单文件插件的 blob URL */
   const pluginRuntime = useRef(new Map<string, PluginActivation>());
@@ -51,7 +54,8 @@ export function usePluginManager(params: UsePluginManagerParams) {
         if (!manifest) { setNotice('插件源码无效：文件是空的'); return; }
       }
       unloadPlugin(manifest.id);
-      setPlugins(installPlugin(window.localStorage, manifest));
+      installPlugin(window.localStorage, manifest);
+      setPlugins(readAllPlugins(window.localStorage));
       flash(`已安装插件「${manifest.name}」`);
     } catch {
       setNotice('插件清单无效：不是合法的 JSON');
@@ -64,21 +68,35 @@ export function usePluginManager(params: UsePluginManagerParams) {
     const manifest = parseManifest({ id: name, name, entry: url });
     if (!manifest) { setNotice('插件 URL 无效'); return; }
     unloadPlugin(manifest.id);
-    setPlugins(installPlugin(window.localStorage, manifest));
+    installPlugin(window.localStorage, manifest);
+    setPlugins(readAllPlugins(window.localStorage));
     flash(`已安装插件「${manifest.name}」`);
   }, [flash, setNotice, unloadPlugin]);
 
   const togglePlugin = useCallback((id: string, enabled: boolean) => {
     if (!assertWritable('togglePlugin')) return;
+    if (isBuiltinPlugin(id)) {
+      setBuiltinPluginEnabled(window.localStorage, id, enabled);
+      setPlugins(readAllPlugins(window.localStorage));
+      onBuiltinToggle?.(id, enabled);
+      flash(enabled ? '已启用内置「AI 对话助手」' : '已禁用内置「AI 对话助手」');
+      return;
+    }
     if (!enabled) unloadPlugin(id);
-    setPlugins(setPluginEnabled(window.localStorage, id, enabled));
+    setPluginEnabled(window.localStorage, id, enabled);
+    setPlugins(readAllPlugins(window.localStorage));
     flash(enabled ? `已启用插件「${id}」` : `已禁用插件「${id}」`);
-  }, [flash, unloadPlugin]);
+  }, [flash, onBuiltinToggle, unloadPlugin]);
 
   const dropPlugin = useCallback((id: string) => {
     if (!assertWritable('dropPlugin')) return;
+    if (isBuiltinPlugin(id)) {
+      flash('内置插件不可卸载，可点击「禁用」关闭');
+      return;
+    }
     unloadPlugin(id);
-    setPlugins(removePlugin(window.localStorage, id));
+    removePlugin(window.localStorage, id);
+    setPlugins(readAllPlugins(window.localStorage));
     flash(`已卸载插件「${id}」`);
   }, [flash, unloadPlugin]);
 
@@ -120,8 +138,11 @@ export function usePluginManager(params: UsePluginManagerParams) {
     flash(applied > 0 ? `插件「${plugin.name}」：应用 ${applied} 条命令` : `插件「${plugin.name}」：规划出 ${planned} 条但没有可应用的命令`);
   }, [flash, playerRef, pushHistory, refresh, setModelVersion, setNotice]);
 
+  const agentPluginEnabled = plugins.find((p) => p.id === BUILTIN_AI_AGENT_PLUGIN_ID)?.enabled !== false;
+
   return {
     plugins,
+    agentPluginEnabled,
     showPlugins,
     setShowPlugins,
     installPluginFile,

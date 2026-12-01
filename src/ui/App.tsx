@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Player } from '../core/player';
 import type { DbTextureAtlasData } from '../core/types';
 import { readCovers } from '../core/project/covers';
@@ -20,7 +20,11 @@ import { SheetPanel, SheetProperties, SheetToolbar } from './SheetPanel';
 import { SheetFrameBar } from './SheetFrameBar';
 import { SymbolLibraryTree } from './SymbolLibraryTree';
 import { DrawOrderPanel } from './DrawOrderPanel';
-import { fitStageMenu } from './stageMenuFit';
+import { useStageMenuStyle } from './app/useStageMenuFit';
+import { useAgentDock } from './app/useAgentDock';
+import { AgentDockSlot, buildAgentEditorContext } from './app/AgentDockSlot';
+import type { EditorContextSnapshot } from '../agent/types';
+import { BUILTIN_AI_AGENT_PLUGIN_ID } from '../plugins/registry';
 import { findConflict, labelOf, readHotkeys, writeHotkeys } from '../core/hotkeys';
 import { isDesktopEdge } from '../core/browserEnv';
 import { readLocale, setLocale, writeLocale, type Locale } from '../i18n';
@@ -131,37 +135,7 @@ export function App() {
   const [stageMenu, setStageMenu] = useState<{ x: number; y: number; bone: string | null; slot: string | null } | null>(null);
   /** 菜单壳（量自然尺寸用；键盘/鼠标命中的 `.stage-menu` 都是它） */
   const stageMenuRef = useRef<HTMLDivElement | null>(null);
-  /** 菜单按 `.viewer` 夹取后的落位（spec §113）；`key` 不匹配说明是上一个菜单的旧值，不套用 */
-  const [stageMenuFit, setStageMenuFit] = useState<{ key: string; left: number; top: number; maxHeight: number } | null>(null);
-  /**
-   * 舞台右键菜单落位（spec §113）：按舞台容器 `.viewer` 夹取 —— 下方放不下就整体上移贴底，
-   * 仍放不下用 maxHeight 交给内层 `.stage-menu-scroll` 出滚动条，避免被视口 / 容器裁掉。
-   * 量的是**自然尺寸**（此刻还没应用 maxHeight），`useLayoutEffect` 在 paint 前跑完，不会闪。
-   */
-  useLayoutEffect(() => {
-    if (!stageMenu) { setStageMenuFit(null); return; }
-    const menu = stageMenuRef.current;
-    const viewer = document.querySelector('.viewer');
-    if (!menu || !viewer) return;
-    const fit = fitStageMenu(
-      { x: stageMenu.x, y: stageMenu.y },
-      { width: menu.offsetWidth, height: menu.offsetHeight },
-      viewer.getBoundingClientRect(),
-    );
-    setStageMenuFit({
-      key: `${stageMenu.x}:${stageMenu.y}:${stageMenu.bone ?? ''}:${stageMenu.slot ?? ''}`,
-      ...fit,
-    });
-  }, [stageMenu]);
-  /** 当前菜单可套用的落位（只在 key 匹配时生效，避免上一个菜单的尺寸残留） */
-  const stageMenuFitNow = stageMenu && stageMenuFit
-    && stageMenuFit.key === `${stageMenu.x}:${stageMenu.y}:${stageMenu.bone ?? ''}:${stageMenu.slot ?? ''}`
-    ? stageMenuFit : null;
-  const stageMenuStyle: CSSProperties = {
-    left: stageMenuFitNow ? stageMenuFitNow.left : stageMenu?.x,
-    top: stageMenuFitNow ? stageMenuFitNow.top : stageMenu?.y,
-    maxHeight: stageMenuFitNow ? stageMenuFitNow.maxHeight : undefined,
-  };
+  const stageMenuStyle = useStageMenuStyle(stageMenu, stageMenuRef);
   /** 「转换为元件...」（官方 MenuItem-convertToSymbol）：先记住目标插槽，再弹元件列表 */
   const [symbolPicker, setSymbolPicker] = useState<{ slot: string; index: number } | null>(null);
   /** 「选择性粘贴」对话框（官方 SelectivePaste.selectPasteContents「选择粘贴内容」） */
@@ -416,7 +390,7 @@ export function App() {
   }, [applyBoneTransform, flash, pushHistory, refresh, selectedBone]);
 
   const {
-    plugins, showPlugins, setShowPlugins,
+    plugins, agentPluginEnabled, showPlugins, setShowPlugins,
     installPluginFile, installPluginFromUrl, togglePlugin, dropPlugin, runPlugin,
   } = usePluginManager({ playerRef, pushHistory, refresh, flash, setNotice, setModelVersion });
 
@@ -606,6 +580,8 @@ export function App() {
 
   const desktopWs = useDesktopWorkspace({ refreshAiProjects, setAiProjects, setNotice, setPromptAsk, flash });
   useEffect(() => { void desktopWs.pullWorkspaceProjects(); }, [aiProjects, desktopWs.pullWorkspaceProjects]);
+  const agentCtxRef = useRef<EditorContextSnapshot>({});
+  const agentDock = useAgentDock({ enabled: agentPluginEnabled, getEditorContext: () => agentCtxRef.current, flash });
 
   useEffect(() => {
     const bridge = getDesktopBridge();
@@ -786,9 +762,21 @@ export function App() {
     selectAnimation, toggleStageFilterKey, setShowGuides,
     fitView: () => setFitToken((value) => value + 1), resetZoom: () => setScale(1),
     setShowLeft, setShowRight, setShowTimeline,
-    onShowAiPanel: () => setShowAiPanel(true), onHelpTopic: setHelpTopic,
+    onShowAiPanel: () => setShowAiPanel(true),
+    agentPluginEnabled,
+    agentOpen: agentDock.open,
+    onToggleAgent: () => agentDock.setOpen((prev) => !prev),
+    onOpenAgentSettings: () => { agentDock.setOpen(true); agentDock.setSettingsTab('models'); agentDock.setSettingsOpen(true); },
+    onHelpTopic: setHelpTopic,
     onShowPlugins: () => setShowPlugins(true),
   });
+
+  const agentEditorCtx = buildAgentEditorContext({
+    showWelcome, docName, fallbackName: projectNameRef.current || '',
+    collabKey: documents.find((d) => d.id === activeDocId)?.collabKey,
+    player, editMode, currentAnimation, position, selectedBone, selectedSlot, workspaceDir: desktopWs.workspaceDir,
+  });
+  agentCtxRef.current = agentEditorCtx;
 
   useAppHotkeys({
     playerRef, showWelcome, editMode, editModeRef, tool, focusArea, hotkeys,
@@ -920,6 +908,9 @@ export function App() {
             boneCount={boneCount}
             mcpReady={desktopWs.mcpReady}
             activeAgentCount={Math.max(aiCollab.activeAgentCount, desktopWs.activeAgentCount)}
+            agentPluginEnabled={agentPluginEnabled}
+            agentOpen={agentDock.open}
+            onToggleAgent={() => agentDock.setOpen((prev) => !prev)}
             availableUpdate={desktopWs.availableUpdate}
             onOpenUpdates={() => setHelpTopic('updates')}
             onOpenAiPanel={() => setShowAiPanel(true)}
@@ -936,6 +927,7 @@ export function App() {
         )}
       />
 
+      <div className="workspace-shell">
       <div
         className={`workspace${showWelcome ? ' welcome' : ''}${sheetEditing && !showWelcome ? ' mode-sheet' : ''}${showLeft ? '' : ' no-left'}${showRight ? '' : ' no-right'}`}
         style={{
@@ -1506,6 +1498,8 @@ export function App() {
           )}
         </div>
       </div>
+      {agentPluginEnabled && agentDock.open && <AgentDockSlot dock={agentDock} editorContext={agentEditorCtx} />}
+      </div>
 
       {!showWelcome && showTimeline && editMode === 'animation' && (
         <TimelineDock
@@ -1679,7 +1673,9 @@ export function App() {
         showPlugins={showPlugins} plugins={plugins}
         onInstallPluginFile={(file) => { void installPluginFile(file); }} onInstallPluginFromUrl={installPluginFromUrl}
         onTogglePlugin={togglePlugin} onRemovePlugin={dropPlugin}
-        onRunPlugin={(plugin) => { void runPlugin(plugin); }} onClosePlugins={() => setShowPlugins(false)}
+        onRunPlugin={(plugin) => { void runPlugin(plugin); }}
+        onOpenPluginPanel={(plugin) => { if (plugin.id === BUILTIN_AI_AGENT_PLUGIN_ID) agentDock.setOpen(true); }}
+        onClosePlugins={() => setShowPlugins(false)}
         helpTopic={helpTopic} onHelpTopic={setHelpTopic}
         availableUpdate={desktopWs.availableUpdate}
         showAiPanel={showAiPanel} onCloseAiPanel={() => setShowAiPanel(false)}

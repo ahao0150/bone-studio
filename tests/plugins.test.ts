@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PLUGINS_KEY, installPlugin, parseManifest, pluginRunnable,
-  readPlugins, removePlugin, setPluginEnabled, writePlugins,
+  BUILTIN_AI_AGENT_PLUGIN_ID, PLUGINS_KEY, installPlugin, isBuiltinPluginEnabled, parseManifest, pluginRunnable,
+  readAllPlugins, readPlugins, removePlugin, setBuiltinPluginEnabled, setPluginEnabled, writePlugins,
 } from '../src/plugins/registry';
 import { activatePlugin, deactivatePlugin } from '../src/plugins/loader';
 import { findAiCapability } from '../src/ai/pluginApi';
@@ -128,5 +128,23 @@ describe('插件加载器（ESM 模块 → activate(api)）', () => {
       { id: 't.none', name: 't', entry: moduleUrl('export function activate() {}') },
       () => {},
     )).rejects.toThrow(/没有注册任何能力/);
+  });
+});
+
+describe('内置默认集成插件（AI 对话助手）', () => {
+  it('defaults to enabled and toggles separately without polluting user readPlugins', () => {
+    const storage = memStorage();
+    expect(readPlugins(storage)).toEqual([]);
+    expect(isBuiltinPluginEnabled(storage, BUILTIN_AI_AGENT_PLUGIN_ID)).toBe(true);
+
+    const all = readAllPlugins(storage);
+    const agent = all.find((p) => p.id === BUILTIN_AI_AGENT_PLUGIN_ID);
+    expect(agent?.builtin).toBe(true);
+    expect(agent?.kind).toBe('panel');
+    expect(agent?.enabled).toBe(true);
+
+    setBuiltinPluginEnabled(storage, BUILTIN_AI_AGENT_PLUGIN_ID, false);
+    expect(isBuiltinPluginEnabled(storage, BUILTIN_AI_AGENT_PLUGIN_ID)).toBe(false);
+    expect(readPlugins(storage)).toEqual([]);
   });
 });

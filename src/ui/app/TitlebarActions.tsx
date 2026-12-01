@@ -11,6 +11,9 @@ export interface TitlebarActionsProps {
   boneCount: number;
   mcpReady: boolean;
   activeAgentCount: number;
+  agentPluginEnabled?: boolean;
+  agentOpen?: boolean;
+  onToggleAgent?: () => void;
   availableUpdate?: UpdateCheckResult | null;
   onOpenUpdates?: () => void;
   onOpenAiPanel: () => void;
@@ -26,6 +29,9 @@ export function TitlebarActions({
   boneCount,
   mcpReady,
   activeAgentCount,
+  agentPluginEnabled = false,
+  agentOpen = false,
+  onToggleAgent,
   availableUpdate,
   onOpenUpdates,
   onOpenAiPanel,
@@ -97,6 +103,18 @@ export function TitlebarActions({
         <span>AI · MCP</span>
         {activeAgentCount > 0 && <span className="ai-pill-count">{activeAgentCount}</span>}
       </button>
+      {agentPluginEnabled && onToggleAgent && (
+        <button
+          type="button"
+          className={`agent-nav-pill${agentOpen ? ' on' : ''}`}
+          data-titlebar-agent=""
+          title={agentOpen ? '收起右侧 AI 对话面板' : '打开右侧 AI 对话面板'}
+          onClick={onToggleAgent}
+        >
+          <Icon name="panelRight" size={12} />
+          <span>AI 对话</span>
+        </button>
+      )}
       {bridge && (
         <div className="win-controls" data-win-controls="">
           <button

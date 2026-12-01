@@ -31,7 +31,7 @@ export function useStoredSize(key: string, initial: number): [number, (value: nu
 }
 
 export function Sash({
-  axis, value, min, max, step = 1, onChange, className, title,
+  axis, value, min, max, step = 1, invert = false, onChange, className, title,
 }: {
   axis: 'x' | 'y';
   /** current size in px (or any unit the caller clamps consistently) */
@@ -39,6 +39,8 @@ export function Sash({
   min: number;
   max: number;
   step?: number;
+  /** 左边界拖拽右栏时置 true（向左拖变宽） */
+  invert?: boolean;
   onChange: (value: number) => void;
   className?: string;
   title?: string;
@@ -55,7 +57,8 @@ export function Sash({
     const start = origin.current;
     if (!start) return;
     const pointer = axis === 'x' ? event.clientX : event.clientY;
-    const raw = start.value + (pointer - start.pointer);
+    const delta = invert ? start.pointer - pointer : pointer - start.pointer;
+    const raw = start.value + delta;
     onChange(clamp(Math.round(raw / step) * step));
   };
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {

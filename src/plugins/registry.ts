@@ -29,10 +29,30 @@ export interface PluginManifest {
   capabilities?: string[];
   /** 缺省 = 启用（安装时按 id 覆盖并保留原状态） */
   enabled?: boolean;
+  /** 是否为软件内置默认集成插件 */
+  builtin?: boolean;
+  /** capability = 命令能力插件；panel = 内置停靠面板插件 */
+  kind?: 'capability' | 'panel';
 }
 
 export const PLUGINS_KEY = 'bonestudio.plugins';
+export const BUILTIN_PLUGIN_STATES_KEY = 'bonestudio.plugins.builtin';
+export const BUILTIN_AI_AGENT_PLUGIN_ID = 'bonestudio.builtin.ai-agent';
 const MAX_PLUGINS = 64;
+
+export const BUILTIN_PLUGINS: PluginManifest[] = [
+  {
+    id: BUILTIN_AI_AGENT_PLUGIN_ID,
+    name: 'AI 对话助手（内置）',
+    version: '1.0.0',
+    author: 'BoneStudio',
+    description: '内置多模型 AI Agent 停靠面板：支持 MCP 服务、系统提示词预设、工作区文件读写与终端执行，默认启用。',
+    capabilities: ['chat', 'mcp', 'fs', 'terminal'],
+    enabled: true,
+    builtin: true,
+    kind: 'panel',
+  },
+];
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'> | null | undefined;
 
@@ -119,4 +139,52 @@ export function removePlugin(storage: Storage, id: string): PluginManifest[] {
 /** 这个插件在当前环境能不能跑：启用 + 有入口（`entry` URL 或 `source` 源码）。 */
 export function pluginRunnable(manifest: PluginManifest): boolean {
   return manifest.enabled !== false && Boolean(manifest.entry || manifest.source);
+}
+
+export function isBuiltinPlugin(id: string): boolean {
+  return BUILTIN_PLUGINS.some((p) => p.id === id);
+}
+
+export function readBuiltinPluginStates(storage: Storage): Record<string, boolean> {
+  const raw = storage?.getItem(BUILTIN_PLUGIN_STATES_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'boolean') out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function isBuiltinPluginEnabled(storage: Storage, id: string): boolean {
+  const states = readBuiltinPluginStates(storage);
+  if (typeof states[id] === 'boolean') return states[id];
+  const found = BUILTIN_PLUGINS.find((p) => p.id === id);
+  return found ? found.enabled !== false : false;
+}
+
+export function setBuiltinPluginEnabled(storage: Storage, id: string, enabled: boolean): void {
+  const next = { ...readBuiltinPluginStates(storage), [id]: enabled };
+  try {
+    storage?.setItem(BUILTIN_PLUGIN_STATES_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function readBuiltinPlugins(storage: Storage): PluginManifest[] {
+  const states = readBuiltinPluginStates(storage);
+  return BUILTIN_PLUGINS.map((p) => ({
+    ...p,
+    enabled: typeof states[p.id] === 'boolean' ? states[p.id] : p.enabled !== false,
+  }));
+}
+
+export function readAllPlugins(storage: Storage): PluginManifest[] {
+  return [...readBuiltinPlugins(storage), ...readPlugins(storage)];
 }

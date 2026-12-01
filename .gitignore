@@ -24,6 +24,7 @@ projects/**/.lock*
 # 本地验证/构建临时目录（AI 工程验证工作区、esbuild 临时目录）
 .verify-projects/
 .build-tmp/
+.agent-data/
 
 # 项目内技能：只在本机生效，不入库
 .dsh/skills/

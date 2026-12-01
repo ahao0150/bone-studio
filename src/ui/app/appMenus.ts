@@ -62,6 +62,10 @@ export interface AppMenuContext {
   setShowRight: (value: boolean) => void;
   setShowTimeline: (value: boolean) => void;
   onShowAiPanel: () => void;
+  agentPluginEnabled?: boolean;
+  agentOpen?: boolean;
+  onToggleAgent?: () => void;
+  onOpenAgentSettings?: () => void;
   onHelpTopic: (topic: HelpTopic) => void;
   onShowPlugins: () => void;
 }
@@ -176,11 +180,26 @@ export function buildAppMenus(ctx: AppMenuContext): MenuDef[] {
           disabled: ctx.showWelcome || ctx.editMode !== 'animation',
           onSelect: () => ctx.setShowTimeline(!ctx.showTimeline),
         },
+        ...(ctx.agentPluginEnabled && ctx.onToggleAgent
+          ? [
+              { kind: 'sep' as const },
+              { label: 'AI 对话面板', checked: Boolean(ctx.agentOpen), onSelect: ctx.onToggleAgent },
+            ]
+          : []),
       ],
     },
     {
       label: 'AI',
       items: [
+        ...(ctx.agentPluginEnabled && ctx.onToggleAgent
+          ? [
+              { label: 'AI 对话面板', checked: Boolean(ctx.agentOpen), onSelect: ctx.onToggleAgent },
+              ...(ctx.onOpenAgentSettings
+                ? [{ label: 'AI Agent 模型与系统提示词设置…', onSelect: ctx.onOpenAgentSettings }]
+                : []),
+              { kind: 'sep' as const },
+            ]
+          : []),
         { label: 'MCP 服务…', onSelect: ctx.onShowAiPanel },
       ],
     },

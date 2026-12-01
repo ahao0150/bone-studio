@@ -18,13 +18,14 @@ export interface PluginDialogProps {
   onToggle: (id: string, enabled: boolean) => void;
   onRemove: (id: string) => void;
   onRun: (plugin: PluginManifest) => void;
+  onOpenPanel?: (plugin: PluginManifest) => void;
   onClose: () => void;
 }
 
-const COLUMNS = 'minmax(0, 1fr) 62px 84px 66px 168px';
+const COLUMNS = 'minmax(0, 1fr) 62px 88px 66px 176px';
 
 export function PluginDialog({
-  plugins, onInstallFile, onInstallUrl, onToggle, onRemove, onRun, onClose,
+  plugins, onInstallFile, onInstallUrl, onToggle, onRemove, onRun, onOpenPanel, onClose,
 }: PluginDialogProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState('');
@@ -103,16 +104,32 @@ export function PluginDialog({
                 style={{ gridTemplateColumns: COLUMNS }}
                 title={plugin.description ?? plugin.entry ?? ''}
               >
-                <span>{plugin.name}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{plugin.name}</span>
+                  {plugin.builtin && <span className="agent-badge-builtin">内置</span>}
+                </span>
                 <span className="muted">{plugin.version ?? '-'}</span>
                 <span className="muted">{plugin.author ?? '-'}</span>
                 <span className="muted" data-plugin-status={plugin.id}>{plugin.enabled === false ? '已禁用' : '已启用'}</span>
                 <span className="row" style={{ gap: 4 }}>
-                  <button className="chip" data-plugin-run={plugin.id} disabled={plugin.enabled === false} onClick={() => onRun(plugin)}>运行</button>
+                  {plugin.kind === 'panel' ? (
+                    <button
+                      className="chip"
+                      data-plugin-open-panel={plugin.id}
+                      disabled={plugin.enabled === false}
+                      onClick={() => { onOpenPanel?.(plugin); onClose(); }}
+                    >
+                      打开面板
+                    </button>
+                  ) : (
+                    <button className="chip" data-plugin-run={plugin.id} disabled={plugin.enabled === false} onClick={() => onRun(plugin)}>运行</button>
+                  )}
                   <button className="chip" data-plugin-toggle={plugin.id} onClick={() => onToggle(plugin.id, plugin.enabled === false)}>
                     {plugin.enabled === false ? '开启' : '禁用'}
                   </button>
-                  <button className="chip" data-plugin-remove={plugin.id} onClick={() => onRemove(plugin.id)}>卸载</button>
+                  {!plugin.builtin && (
+                    <button className="chip" data-plugin-remove={plugin.id} onClick={() => onRemove(plugin.id)}>卸载</button>
+                  )}
                 </span>
               </div>
             ))}

@@ -61,6 +61,7 @@ export interface AppDialogsProps {
   onTogglePlugin: (id: string, enabled: boolean) => void;
   onRemovePlugin: (id: string) => void;
   onRunPlugin: (plugin: PluginManifest) => void;
+  onOpenPluginPanel?: (plugin: PluginManifest) => void;
   onClosePlugins: () => void;
   helpTopic: HelpTopic | null;
   onHelpTopic: (topic: HelpTopic | null) => void;
@@ -268,6 +269,7 @@ export function AppDialogs(props: AppDialogsProps) {
           onToggle={props.onTogglePlugin}
           onRemove={props.onRemovePlugin}
           onRun={props.onRunPlugin}
+          onOpenPanel={props.onOpenPluginPanel}
           onClose={props.onClosePlugins}
         />
       )}

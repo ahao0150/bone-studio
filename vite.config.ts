@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { mcpInfoPlugin } from './tools/mcpInfoPlugin';
 import { livePlugin } from './tools/livePlugin';
 import { projectAdminPlugin } from './tools/projectAdminPlugin';
+import { agentPlugin } from './tools/agentPlugin';
 import { resolveProjectsDir, resolveSamplesDir } from './tools/mcpInfoCore';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -106,13 +107,14 @@ export default defineConfig({
   },
   // 相对资源路径：Web 静态托管与桌面 `file://` 加载都能用（桌面外壳见 tools/desktop/main.cjs）。
   base: './',
-  plugins: [react(), localSamplesPlugin(), localPluginsPlugin(), staticDirPlugin('bone-studio-ai-projects', '/aiprojects', aiProjectsRoot), mcpInfoPlugin(projectsInfo), livePlugin(aiProjectsRoot), projectAdminPlugin({ projectsRoot: aiProjectsRoot, samplesRoot })],
+  plugins: [react(), localSamplesPlugin(), localPluginsPlugin(), staticDirPlugin('bone-studio-ai-projects', '/aiprojects', aiProjectsRoot), mcpInfoPlugin(projectsInfo), livePlugin(aiProjectsRoot), projectAdminPlugin({ projectsRoot: aiProjectsRoot, samplesRoot }), agentPlugin({ projectsRoot: aiProjectsRoot })],
   server: {
+    host: '127.0.0.1',
     port: 5178,
     strictPort: false,
     watch: {
-      // 忽略编辑工具/构建产生的临时目录：watch 到被锁的临时文件会 EBUSY，未捕获异常会带崩 dev server
-      ignored: ['**/.*.tmpdir/**', '**/*.tmp', '**/.build-tmp/**', '**/.verify-projects/**'],
+      // 忽略编辑工具/构建/打包产物产生的临时与锁定目录：watch 到被锁的文件会 EBUSY，未捕获异常会带崩 dev server
+      ignored: ['**/.*.tmpdir/**', '**/*.tmp', '**/.build-tmp/**', '**/.verify-projects/**', '**/.agent-data/**', '**/release/**', '**/dist/**', '**/dist-mcp/**', '**/dist-desktop/**', '**/work/**'],
     },
   },
   /**

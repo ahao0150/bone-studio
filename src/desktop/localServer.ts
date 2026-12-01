@@ -27,6 +27,7 @@ import {
 } from '../core/project/settings';
 import { readExternalProjectFromDisk, writeDbprojPackageToDisk } from './dbprojDisk';
 import { installMcpForClient, resolveMcpRuntime, runMcpSelfCheck, type McpClientId, type McpSelfCheckResult } from './mcpInstaller';
+import { createAgentRouter } from '../agent/httpRoutes';
 
 export interface DesktopServerOptions {
   distDir: string;
@@ -328,6 +329,18 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
     broadcast,
     broadcastAgents: () => broadcast('agents', aggregateState()),
     getClientCount: () => clients.size,
+  });
+
+  const agentRouter = createAgentRouter({
+    dataDir: join(options.userDataDir, 'agent-data'),
+    resolver: {
+      getMcpServerPath: () => options.mcpServerPath,
+      getProjectsDir: () => workspaceDir,
+      getAppRoot: () => options.appRoot,
+      getExecPath: () => options.execPath,
+      isPackaged: () => options.isPackaged,
+    },
+    getDefaultWorkspaceRoot: () => workspaceDir,
   });
 
   const workspaceProjectsPayload = (now = Date.now()) => {
@@ -800,6 +813,11 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
         return;
       }
 
+      // ---- 内置 AI Agent 路由 ----
+      if (await agentRouter.handleRequest(req, res, urlPath)) {
+        return;
+      }
+
       // ---- 实时监控 & 缩略图 ----
       if (urlPath === '/api/agents' && method === 'GET') {
         sendJson(res, 200, aggregateState());
@@ -990,6 +1008,7 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
       clearInterval(tick);
       clearWatcherTimers();
       collab.dispose();
+      await agentRouter.dispose();
       for (const w of watchers) { try { w.close(); } catch { /* ignore */ } }
       watchers = [];
       for (const c of clients) { try { c.end(); } catch { /* ignore */ } }

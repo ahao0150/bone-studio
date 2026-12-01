@@ -217,6 +217,7 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
         if (event.key === 'Escape') target.blur();
         return;
       }
+      if (target?.closest('.agent-dock')) return;
       const key = event.key.toLowerCase();
       const meta = event.ctrlKey || event.metaKey;
       const shift = event.shiftKey;
