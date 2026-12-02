@@ -35,6 +35,7 @@ export function parseTextureAtlas(raw: DbTextureAtlasData): TextureAtlas {
     frameY: s.frameY ?? 0,
     frameWidth: s.frameWidth ?? s.width,
     frameHeight: s.frameHeight ?? s.height,
+    rotate: s.rotate,
   }));
   const byName = new Map<string, TextureRegion>();
   for (const r of regions) if (!byName.has(r.name)) byName.set(r.name, r);

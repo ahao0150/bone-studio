@@ -75,6 +75,21 @@ export interface RenderStageFrameContext {  player: Player;
 const PROBE_INTERVAL_MS = 200;
 let probeBuiltAt = 0;
 let probeSnapshot: Record<string, unknown> | null = null;
+const boneChildrenCache = new WeakMap<object, Map<number, number[]>>();
+
+function getBoneChildren(skeleton: Player['skeleton']): Map<number, number[]> {
+  let cached = boneChildrenCache.get(skeleton);
+  if (cached) return cached;
+  cached = new Map<number, number[]>();
+  skeleton.bones.forEach((bone, boneIndex) => {
+    if (bone.parent < 0) return;
+    const list = cached!.get(bone.parent);
+    if (list) list.push(boneIndex);
+    else cached!.set(bone.parent, [boneIndex]);
+  });
+  boneChildrenCache.set(skeleton, cached);
+  return cached;
+}
 
 export function renderStageFrame(ctx: RenderStageFrameContext): number {
   const {
@@ -203,13 +218,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
     for (const extra of selectedIdx) if (!seeds.includes(extra)) seeds.push(extra);
     const links: Array<{ joint: number; parent: number }> = [];
     const seen = new Set<number>();
-    const childrenOf = new Map<number, number[]>();
-    bones.forEach((bone, boneIndex) => {
-      if (bone.parent < 0) return;
-      const list = childrenOf.get(bone.parent);
-      if (list) list.push(boneIndex);
-      else childrenOf.set(bone.parent, [boneIndex]);
-    });
+    const childrenOf = seeds.length > 0 ? getBoneChildren(player.skeleton) : null;
     const addChain = (seed: number) => {
       let cursor = seed;
       while (cursor >= 0 && !seen.has(cursor)) {
@@ -221,7 +230,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       const stack = [seed];
       while (stack.length > 0) {
         const node = stack.pop() as number;
-        for (const child of childrenOf.get(node) ?? []) {
+        for (const child of childrenOf?.get(node) ?? []) {
           if (seen.has(child)) continue;
           seen.add(child);
           links.push({ joint: child, parent: node });

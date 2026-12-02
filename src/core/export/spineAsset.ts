@@ -1,4 +1,5 @@
 import type { DbArmatureData, DbSkeletonData, DbTextureAtlasData } from '../types';
+import { ensureSpineAnimationsBaked } from '../import/spineConvert';
 import { decodeSpineSource, spineProjectionRevision, type SpineVersion } from '../import/spineSource';
 import { serializeSpineAtlas } from './atlas';
 import { exportSpine4, serializeSpine4Atlas, type Spine4Options } from './spine4';
@@ -73,14 +74,37 @@ function toSpine38(json: Record<string, unknown>): void {
 }
 
 function atlasForVersion(texture: DbTextureAtlasData, version: SpineVersion): string {
-  if (version !== '3.8') return serializeSpine4Atlas(texture);
-  return serializeSpineAtlas({
-    width: texture.width ?? 0, height: texture.height ?? 0,
-    placements: texture.SubTexture.map((region) => ({
-      ...region, frameX: -(region.frameX ?? 0),
-      frameY: (region.frameHeight ?? region.height) - region.height + (region.frameY ?? 0),
-    })),
-  }, texture.imagePath);
+  const hasRotated = texture.SubTexture.some((r) => Boolean(r.rotate));
+  if (version !== '3.8') {
+    if (!hasRotated) return serializeSpine4Atlas(texture);
+    const lines = [texture.imagePath, `size:${texture.width ?? 0},${texture.height ?? 0}`, 'filter:Linear,Linear'];
+    for (const r of texture.SubTexture) {
+      lines.push(r.name);
+      lines.push(`bounds:${r.x},${r.y},${r.width},${r.height}`);
+      if (r.rotate) lines.push(`rotate:${r.rotate}`);
+    }
+    return `${lines.join('\n')}\n`;
+  }
+  if (!hasRotated) {
+    return serializeSpineAtlas({
+      width: texture.width ?? 0, height: texture.height ?? 0,
+      placements: texture.SubTexture.map((region) => ({
+        ...region, frameX: -(region.frameX ?? 0),
+        frameY: (region.frameHeight ?? region.height) - region.height + (region.frameY ?? 0),
+      })),
+    }, texture.imagePath);
+  }
+  const lines = ['', texture.imagePath, `size: ${texture.width ?? 0},${texture.height ?? 0}`, 'format: RGBA8888', 'filter: Linear,Linear', 'repeat: none'];
+  for (const r of texture.SubTexture) {
+    lines.push(r.name);
+    lines.push(`  rotate: ${r.rotate === 90 ? 'true' : (r.rotate ? String(r.rotate) : 'false')}`);
+    lines.push(`  xy: ${r.x}, ${r.y}`);
+    lines.push(`  size: ${r.width}, ${r.height}`);
+    lines.push(`  orig: ${r.frameWidth ?? r.width}, ${r.frameHeight ?? r.height}`);
+    lines.push(`  offset: 0, 0`);
+    lines.push('  index: -1');
+  }
+  return `${lines.join('\n')}\n`;
 }
 
 function originalAtlas(armature: DbArmatureData, texture: DbTextureAtlasData, version: SpineVersion): string {
@@ -99,15 +123,16 @@ export function exportSpineAsset(doc: DbSkeletonData, options: ExportOptions = {
   const source = armature.spineSource;
   const version = options.version ?? source?.version ?? '4.2';
   const unchanged = source && source.revision === spineProjectionRevision(armature);
-  if (source && unchanged && version === source.version) {
+  if (source && (unchanged || source.edited) && version === source.version) {
     const input = decodeSpineSource(source);
     const atlas = options.texture ? originalAtlas(armature, options.texture, version) : '';
     return input instanceof Uint8Array
-      ? { version, atlas, original: true, extension: 'skel', bytes: input }
-      : { version, atlas, original: true, extension: 'json', json: input as Record<string, unknown> };
+      ? { version, atlas, original: !source.edited, extension: 'skel', bytes: input }
+      : { version, atlas, original: !source.edited, extension: 'json', json: input as Record<string, unknown> };
   }
   if (source?.features.length) throw new Error(`此元件的 Spine 专有数据需要以源版本 ${source.version} 导出，且需保留导入时的骨架数据。`);
   if (version === '4.0') throw new Error('Spine 4.0 仅支持按源文件导出，请选择 4.1 或 4.2');
+  if (source?.baked === false) ensureSpineAnimationsBaked(armature);
   const patches = { '3.8': '3.8.99', '4.3': '4.3.13' } as const;
   const result = exportSpine4(doc, {
     ...options, armature: armature.name, version: version === '4.1' ? '4.1' : '4.2',

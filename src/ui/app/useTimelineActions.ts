@@ -35,6 +35,12 @@ import {
   type TrackClipboard, type TrackKeyRef,
 } from '../../core/trackKeyEdit';
 import { bindOrder, drawOrder, namesToOrder, removeZOrderKeyframe, setZOrderKeyframe, zOrderKeyed } from '../../core/zorderEdit';
+import {
+  clippingDeformKeyFrames, readClippingVerticesAtFrame, readSequenceKeyAtFrame, readSpineConstraintAtFrame,
+  removeClippingDeformKeyframe, removeSequenceKeyframe, removeSpineConstraintKeyframe,
+  sequenceKeyFrames, setClippingDeformKeyframe, setSequenceKeyframe, setSpineConstraintKeyframe,
+  spineConstraintKeyFrames, type SpineConstraintKind,
+} from '../../core/import/spineEdit';
 import type { ConfirmRequest } from '../ConfirmDialog';
 import type { BoneRow } from '../panels';
 
@@ -156,6 +162,40 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
       changed = zOrderKeyed(current, at)
         ? removeZOrderKeyframe(current, at)
         : setZOrderKeyframe(current, namesToOrder(bindOrder(current), drawOrder(current)));
+    } else if (trackId.startsWith('spine-clip-')) {
+      const [skin, slot, att] = trackId.slice('spine-clip-'.length).split('::');
+      const arm = current.skeleton.armature;
+      if (skin && slot && att) {
+        const keyed = clippingDeformKeyFrames(arm, current.animation.name, skin, slot, att).includes(at);
+        changed = keyed
+          ? removeClippingDeformKeyframe(arm, current.animation.name, skin, slot, att, at)
+          : setClippingDeformKeyframe(arm, current.animation.name, skin, slot, att, at, readClippingVerticesAtFrame(arm, current.animation.name, skin, slot, att, at));
+        if (changed) current.invalidateSpinePreview();
+      }
+    } else if (trackId.startsWith('spine-seq-')) {
+      const [skin, slot, att] = trackId.slice('spine-seq-'.length).split('::');
+      const arm = current.skeleton.armature;
+      if (skin && slot && att) {
+        const keyed = sequenceKeyFrames(arm, current.animation.name, skin, slot, att).includes(at);
+        changed = keyed
+          ? removeSequenceKeyframe(arm, current.animation.name, skin, slot, att, at)
+          : setSequenceKeyframe(arm, current.animation.name, skin, slot, att, at, readSequenceKeyAtFrame(arm, current.animation.name, skin, slot, att, at));
+        if (changed) current.invalidateSpinePreview();
+      }
+    } else if (trackId.startsWith('spine-')) {
+      const arm = current.skeleton.armature;
+      for (const ckind of ['transform', 'path', 'physics', 'slider'] as SpineConstraintKind[]) {
+        const prefix = `spine-${ckind}-`;
+        if (!trackId.startsWith(prefix)) continue;
+        const cname = trackId.slice(prefix.length);
+        const sub = channelId && channelId.includes('::') ? channelId.split('::')[1] : undefined;
+        const keyed = spineConstraintKeyFrames(arm, current.animation.name, ckind, cname, sub).includes(at);
+        changed = keyed
+          ? removeSpineConstraintKeyframe(arm, current.animation.name, ckind, cname, at, sub)
+          : setSpineConstraintKeyframe(arm, current.animation.name, ckind, cname, at, readSpineConstraintAtFrame(arm, current.animation.name, ckind, cname, at), sub);
+        if (changed) current.invalidateSpinePreview();
+        break;
+      }
     }
     if (!changed) { flash('这一帧没有可打 / 可删的键'); return; }
     current.applyPose();
@@ -186,6 +226,29 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
       }
     } else if (trackId === 'zorder') {
       if (removeZOrderKeyframe(current, at)) removed += 1;
+    } else if (trackId.startsWith('spine-clip-')) {
+      const [skin, slot, att] = trackId.slice('spine-clip-'.length).split('::');
+      if (skin && slot && att && removeClippingDeformKeyframe(current.skeleton.armature, current.animation.name, skin, slot, att, at)) {
+        current.invalidateSpinePreview();
+        removed += 1;
+      }
+    } else if (trackId.startsWith('spine-seq-')) {
+      const [skin, slot, att] = trackId.slice('spine-seq-'.length).split('::');
+      if (skin && slot && att && removeSequenceKeyframe(current.skeleton.armature, current.animation.name, skin, slot, att, at)) {
+        current.invalidateSpinePreview();
+        removed += 1;
+      }
+    } else if (trackId.startsWith('spine-')) {
+      for (const ckind of ['transform', 'path', 'physics', 'slider'] as SpineConstraintKind[]) {
+        const prefix = `spine-${ckind}-`;
+        if (!trackId.startsWith(prefix)) continue;
+        const cname = trackId.slice(prefix.length);
+        if (removeSpineConstraintKeyframe(current.skeleton.armature, current.animation.name, ckind, cname, at)) {
+          current.invalidateSpinePreview();
+          removed += 1;
+        }
+        break;
+      }
     }
     if (removed === 0) {
       setNotice(`这一帧上没有可删的键（${trackId}）`);
@@ -539,7 +602,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
 
   const curveState = useMemo(
     () => readKeyCurve(player, curveTarget?.bone ?? null, curveTarget?.frame ?? 0),
-    [player, curveTarget, modelVersion, position],
+    [player, currentAnimation, curveTarget, modelVersion, position],
   );
 
   const applyCurvePreset = useCallback((preset: CurvePresetName) => {
@@ -681,8 +744,8 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     refresh();
   }, [playerRef, pushHistory, refresh, setModelVersion]);
 
-  const boneTree = player?.boneTree() ?? [];
-  const keyMap = useMemo(() => keyFrameMap(player), [player, position, modelVersion]);
+  const boneTree = useMemo(() => player?.boneTree() ?? [], [player, currentAnimation, modelVersion]);
+  const keyMap = useMemo(() => keyFrameMap(player), [player, currentAnimation, modelVersion]);
   const rows: BoneRow[] = useMemo(() => boneTree.map((bone) => ({
     name: bone.name,
     depth: bone.depth,
@@ -690,9 +753,10 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     parent: player?.skeleton.bones[player.skeleton.bones[bone.index].parent]?.name ?? '',
     keys: keyMap.get(bone.name) ?? [],
     channels: boneChannelKeys(player, bone.name),
-  })), [boneTree, keyMap, player]);
+  })), [boneTree, keyMap, player, currentAnimation, modelVersion]);
 
-  const extraTrackRows = useMemo(() => extraTracks(player, Math.round(position)), [player, position, modelVersion]);
+  const trackKeyFrame = player?.playing ? -1 : Math.round(position);
+  const extraTrackRows = useMemo(() => extraTracks(player, trackKeyFrame), [player, currentAnimation, trackKeyFrame, modelVersion]);
 
   const animationKeyFrames = useMemo(() => {
     if (!player) return [];
@@ -701,7 +765,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
       for (const ref of keyMap.get(timeline.name) ?? []) frames.add(Math.round(ref.frame));
     }
     return [...frames].sort((a, b) => a - b);
-  }, [player, keyMap, modelVersion]);
+  }, [player, currentAnimation, keyMap, modelVersion]);
 
   const unlockedRows = useMemo(() => {
     if (!selectedBone || !timelineFilter) return rows;

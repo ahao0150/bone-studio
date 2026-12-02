@@ -4,3 +4,4 @@ export { LibraryTable } from './panels/LibraryTable';
 export { InfoPanel } from './panels/InfoPanel';
 export { PreviewPanel } from './panels/PreviewPanel';
 export { PropertiesPanel } from './panels/PropertiesPanel';
+export { SpineFeaturePanel } from './panels/SpineFeaturePanel';

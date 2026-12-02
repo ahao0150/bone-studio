@@ -226,10 +226,10 @@ export function useAiCollab({
     };
   }, [activeDocId, agentsSnap, documents, lockMap, showWelcome]);
 
-  const spinePreviewOnly = !showWelcome && Boolean(player?.skeleton.armature.spineSource?.features.length);
-  const allowPreviewProjectIO = spinePreviewOnly && !activeLock;
-  const previewArmature = allowPreviewProjectIO ? player?.skeleton.armature.name : undefined;
-  const readonlyMode = Boolean(activeLock) || spinePreviewOnly;
+  const spinePreviewOnly = false;
+  const allowPreviewProjectIO = false;
+  const previewArmature = undefined;
+  const readonlyMode = Boolean(activeLock);
   const activeAgentCount = useMemo(
     () => (agentsSnap ? (agentsSnap.counts.active ?? 0) + (agentsSnap.counts.idle ?? 0) : 0),
     [agentsSnap],

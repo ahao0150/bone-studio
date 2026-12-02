@@ -14,6 +14,10 @@ import {
 import { eventsAt, eventActionsAt, appendEventActions, removeEventFrame } from './eventEdit';
 import { removeIkKeyframe } from './ikKeyEdit';
 import { removeZOrderKeyframe } from './zorderEdit';
+import {
+  removeClippingDeformKeyframe, removeSequenceKeyframe, removeSpineConstraintKeyframe,
+  type SpineConstraintKind,
+} from './import/spineEdit';
 
 export interface TrackKeyRef { channel: string; frame: number }
 
@@ -23,7 +27,7 @@ type ActionRecord = Record<string, unknown>;
 export interface TrackClipItem { channel: string; offset: number; color?: SlotColor; index?: number; actions?: ActionRecord[] }
 export interface TrackClipboard { base: number; span: number; items: TrackClipItem[]; skipped: number }
 
-interface Parsed { kind: 'color' | 'display' | 'ik' | 'events' | 'zorder'; name: string }
+interface Parsed { kind: 'color' | 'display' | 'ik' | 'events' | 'zorder' | 'spineConstraint' | 'spineClip' | 'spineSequence'; name: string; sub?: string; ckind?: SpineConstraintKind }
 
 function parse(channel: string): Parsed | null {
   if (channel === 'events') return { kind: 'events', name: '' };
@@ -31,6 +35,18 @@ function parse(channel: string): Parsed | null {
   if (channel.startsWith('slot-')) {
     if (channel.endsWith('-color')) return { kind: 'color', name: channel.slice(5, -6) };
     if (channel.endsWith('-display')) return { kind: 'display', name: channel.slice(5, -8) };
+  }
+  if (channel.startsWith('spine-clip-')) return { kind: 'spineClip', name: channel.slice('spine-clip-'.length) };
+  if (channel.startsWith('spine-seq-')) return { kind: 'spineSequence', name: channel.slice('spine-seq-'.length) };
+  for (const ckind of ['transform', 'path', 'physics', 'slider'] as const) {
+    const prefix = `spine-${ckind}-`;
+    if (channel.startsWith(prefix)) {
+      const rest = channel.slice(prefix.length);
+      const sep = rest.indexOf('::');
+      return sep >= 0
+        ? { kind: 'spineConstraint', ckind, name: rest.slice(0, sep), sub: rest.slice(sep + 2) }
+        : { kind: 'spineConstraint', ckind, name: rest };
+    }
   }
   // IK 轨道不拆通道：选区 id 就是轨道 id `ik-<约束名>`
   if (channel.startsWith('ik-')) return { kind: 'ik', name: channel.slice(3) };
@@ -111,6 +127,23 @@ export function deleteTrackKeys(player: Player, refs: TrackKeyRef[]): number {
         removed += 1;
         guard += 1;
       }
+    } else if (parsed.kind === 'spineConstraint' && parsed.ckind && player.animation) {
+      if (removeSpineConstraintKeyframe(player.skeleton.armature, player.animation.name, parsed.ckind, parsed.name, at, parsed.sub)) {
+        player.invalidateSpinePreview();
+        removed += 1;
+      }
+    } else if (parsed.kind === 'spineClip' && player.animation) {
+      const [skin, slot, att] = parsed.name.split('::');
+      if (skin && slot && att && removeClippingDeformKeyframe(player.skeleton.armature, player.animation.name, skin, slot, att, at)) {
+        player.invalidateSpinePreview();
+        removed += 1;
+      }
+    } else if (parsed.kind === 'spineSequence' && player.animation) {
+      const [skin, slot, att] = parsed.name.split('::');
+      if (skin && slot && att && removeSequenceKeyframe(player.skeleton.armature, player.animation.name, skin, slot, att, at)) {
+        player.invalidateSpinePreview();
+        removed += 1;
+      }
     } else if (removeZOrderKeyframe(player, at)) removed += 1;
   }
   return removed;
@@ -123,7 +156,7 @@ export function copyTrackKeys(player: Player, refs: TrackKeyRef[]): TrackClipboa
   const picked: Array<{ ref: TrackKeyRef; parsed: Parsed }> = [];
   for (const ref of refs) {
     const parsed = parse(ref.channel);
-    if (!parsed || parsed.kind === 'ik' || parsed.kind === 'zorder') { skipped += 1; continue; }
+    if (!parsed || parsed.kind === 'ik' || parsed.kind === 'zorder' || parsed.kind === 'spineConstraint' || parsed.kind === 'spineClip' || parsed.kind === 'spineSequence') { skipped += 1; continue; }
     picked.push({ ref, parsed });
   }
   if (picked.length === 0) return skipped > 0 ? { base: 0, span: 0, items, skipped } : null;

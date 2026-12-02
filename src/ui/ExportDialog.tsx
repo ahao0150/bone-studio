@@ -21,7 +21,7 @@ export function ExportDialog({
   onExport: (request: ExportRequest) => Promise<boolean>;
   onClose: () => void;
   dragonBonesIssues?: string[];
-  spineSource?: { version: string; required: boolean; unchanged: boolean; format: 'json' | 'skel' };
+  spineSource?: { version: string; required: boolean; unchanged: boolean; edited?: boolean; format: 'json' | 'skel' };
 }) {
   const [selectedType, setType] = useState<ExportDataType>(spineSource ? 'spine' : 'dbjson');
   const type = dragonBonesIssues.length ? 'spine' : selectedType;
@@ -41,7 +41,7 @@ export function ExportDialog({
   const variants = def.versions?.slice() ?? [];
   if (type === 'spine' && sourceVersion && !variants.some((entry) => entry.id === sourceVersion)) variants.push({ id: sourceVersion, label: sourceVersion });
   const request: ExportRequest = { type, name: name.trim(), data, texture: hasTexture && texture, zip: def.zip && zip, toDirectory, version };
-  const sourceFormat = type === 'spine' && spineSource?.unchanged && version === spineSource.version ? spineSource.format : 'json';
+  const sourceFormat = type === 'spine' && spineSource?.unchanged && !spineSource?.edited && version === spineSource.version ? spineSource.format : 'json';
   const files = exportFileNames(request, hasTexture, sourceFormat);
   const staleSource = type === 'spine' && spineSource?.required && !spineSource.unchanged;
   const canExport = !busy && !staleSource && request.name.length > 0 && files.length > 0;

@@ -37,6 +37,12 @@ export interface SpineSource {
   regions: Array<{ path: string; width: number; height: number; alias?: string }>;
   /** 判断普通元件是否可重用保留的源数据。元件改名不影响 Spine 文件内容。 */
   revision: string;
+  /** 是否已完成 DragonBones 帧烘焙（false 表示打开时走原生运行时直驱，跳过耗时逐帧烘焙）。 */
+  baked?: boolean;
+  /** 用户是否在编辑器里修改过 Spine 专有特性或源 JSON。 */
+  edited?: boolean;
+  /** 每次编辑 Spine 专有特性时递增，驱动原生运行时热刷新。 */
+  editVersion?: number;
 }
 
 function readBinaryString(bytes: Uint8Array, start: number): { end: number; text: string } | null {
@@ -93,6 +99,20 @@ export function spineProjectionRevision(armature: DbArmatureData): string {
   return `${json.length}-${(hash >>> 0).toString(16)}`;
 }
 
+let lazyBaker: ((armature: DbArmatureData) => boolean) | null = null;
+export function registerLazySpineBaker(fn: (armature: DbArmatureData) => boolean): void {
+  lazyBaker = fn;
+}
+
+export function materializeSpineForDragonBones(doc: DbSkeletonData): void {
+  if (!lazyBaker) return;
+  for (const armature of doc.armature) {
+    if (armature.spineSource && armature.spineSource.baked === false && !armature.spineSource.features.length) {
+      lazyBaker(armature);
+    }
+  }
+}
+
 export function dragonBonesExportIssues(doc: DbSkeletonData): string[] {
   return doc.armature.flatMap((armature) => {
     const features = armature.spineSource?.features;
@@ -103,6 +123,7 @@ export function dragonBonesExportIssues(doc: DbSkeletonData): string[] {
 export function assertDragonBonesExport(doc: DbSkeletonData): void {
   const issues = dragonBonesExportIssues(doc);
   if (issues.length) throw new Error(`DragonBones 无法保留 ${issues.join('；')}。请导出 Spine。`);
+  materializeSpineForDragonBones(doc);
 }
 
 export function serializeDragonBonesExport(doc: DbSkeletonData): string {

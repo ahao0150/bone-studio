@@ -103,7 +103,54 @@ export async function importSpineFiles(
     return pngFiles.find((f) => baseName(f.name) === b) ?? pngFiles.find((f) => baseName(f.name).replace(/\.(png|jpe?g|webp)$/i, '') === b);
   };
 
-  // 3) 逐张贴图还原
+  // 2.5) 快速路径：单页、非 PMA、无裁剪偏移的完整图集直接零拷贝复用原 PNG，跳过整张 PNG 解码与重打包
+  const firstAtlas = atlases[0];
+  const singlePage = firstAtlas && firstAtlas.pages.length === 1 ? firstAtlas.pages[0] : null;
+  const singlePng = singlePage ? (findPng(singlePage.imagePath) ?? (pngFiles.length === 1 ? pngFiles[0] : undefined)) : undefined;
+  const allCoveredBySingle = Boolean(
+    singlePage && singlePng && !singlePage.pma && textures.length > 0 && textures.every((path) => {
+      const hit = pageOf.get(path);
+      if (!hit || hit.page !== singlePage) return false;
+      const r = hit.region;
+      return (r.frameX ?? 0) === 0 && (r.frameY ?? 0) === 0 && (r.frameWidth || r.width) === r.width && (r.frameHeight || r.height) === r.height;
+    }),
+  );
+  if (allCoveredBySingle && singlePage && singlePng) {
+    const texture: DbTextureAtlasData = {
+      name,
+      imagePath: singlePage.imagePath || `${name}_tex.png`,
+      width: singlePage.width || undefined,
+      height: singlePage.height || undefined,
+      SubTexture: textures.map((path) => {
+        const r = pageOf.get(path)!.region;
+        return {
+          name: path,
+          x: r.x,
+          y: r.y,
+          width: r.width,
+          height: r.height,
+          ...(r.rotate ? { rotate: r.rotate } : {}),
+        };
+      }),
+    };
+    const imageUrl = URL.createObjectURL(singlePng);
+    try {
+      const result = convertLoadedSpine(runtime, input, (path) => {
+        const r = pageOf.get(path)?.region;
+        return r ? { width: r.frameWidth || r.width, height: r.frameHeight || r.height } : undefined;
+      }, { name, fps: options.fps, onProgress: options.onProgress });
+      return {
+        name, skeleton: result.ske, texture, imageUrl,
+        regions: textures.length, animations: result.animations, frames: result.frames,
+        warnings: [...warnings, ...result.warnings],
+      };
+    } catch (error) {
+      URL.revokeObjectURL(imageUrl);
+      throw error;
+    }
+  }
+
+  // 3) 逐张贴图还原（多页 / PMA / 带透明裁切 / 散图回退重打包）
   const images: Array<{ name: string; img: RasterImage }> = [];
   const missing: string[] = [];
   for (const path of textures) {

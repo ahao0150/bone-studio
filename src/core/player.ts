@@ -3,6 +3,7 @@ import { parseSkeletonData, type SkeletonDoc } from './parse/ske';
 import { parseTextureAtlas, type TextureAtlas } from './parse/texture';
 import { Skeleton, type RenderItem } from './runtime/skeleton';
 import type { SpinePreview } from './import/spinePreview';
+import { createSpinePreviewSync } from './import/spinePreview';
 import type { SpineSource } from './import/spineSource';
 
 export interface PlayerEvents {
@@ -37,7 +38,8 @@ export class Player {
    */
   loopOverride: boolean | null = null;
   events: PlayerEvents = {};
-  private readonly spinePreviews = new WeakMap<SpineSource, { preview?: SpinePreview; ready: Promise<void> }>();
+  private readonly spinePreviews = new WeakMap<SpineSource, { preview?: SpinePreview; ready: Promise<void>; editVersion: number }>();
+  private lastNativePoseKey = '';
 
   constructor(skeletonJson: unknown, textureJson?: DbTextureAtlasData | null, events?: PlayerEvents) {
     this.doc = parseSkeletonData(skeletonJson);
@@ -53,27 +55,58 @@ export class Player {
     return this.setupPose ? null : this.animation;
   }
 
+  private usesNativeSpine(source: SpineSource | undefined): source is SpineSource {
+    if (!source) return false;
+    return source.features.length > 0 || source.baked === false || Boolean(source.edited);
+  }
+
   /** 按当前模式把姿态写进运行时骨架（含编辑期临时姿态，见 `poseOverrides`）。 */
   applyPose(): void {
-    // 临时姿态挂在 Player 上（`rebuildSkeleton` / `setArmature` 会换 Skeleton 实例），每次重新挂上。
     this.skeleton.localOverrides = this.poseOverrides;
-    this.skeleton.update(this.poseAnimation(), this.position);
     const preview = this.spinePreview();
     if (preview) {
-      preview.sample(this.poseAnimation()?.name ?? null, this.position, this.duration, this.frameRate, this.skeleton.skinName);
-      preview.sync(this.skeleton);
+      const animName = this.poseAnimation()?.name ?? null;
+      const editVer = this.skeleton.armature.spineSource?.editVersion ?? 0;
+      const poseKey = `${animName ?? ''}|${this.position}|${this.skeleton.skinName ?? ''}|${editVer}`;
+      if (poseKey !== this.lastNativePoseKey) {
+        preview.sample(animName, this.position, this.duration, this.frameRate, this.skeleton.skinName);
+        preview.sync(this.skeleton);
+        this.lastNativePoseKey = poseKey;
+      }
+      return;
     }
+    this.lastNativePoseKey = '';
+    this.skeleton.update(this.poseAnimation(), this.position);
+  }
+
+  /** 编辑 Spine 专有数据后立即失效并热重建原生运行时。 */
+  invalidateSpinePreview(): void {
+    const source = this.skeleton.armature.spineSource;
+    if (source) this.spinePreviews.delete(source);
+    this.lastNativePoseKey = '';
+    this.applyPose();
   }
 
   private spinePreviewEntry() {
     const source = this.skeleton.armature.spineSource;
-    if (!source?.features.length) return undefined;
+    if (!this.usesNativeSpine(source)) return undefined;
+    const editVersion = source.editVersion ?? 0;
     const cached = this.spinePreviews.get(source);
-    if (cached) return cached;
-    const entry: { preview?: SpinePreview; ready: Promise<void> } = {
+    if (cached && cached.editVersion === editVersion) return cached;
+    const syncPreview = createSpinePreviewSync(source);
+    if (syncPreview) {
+      const entry = { preview: syncPreview, ready: Promise.resolve(), editVersion };
+      this.spinePreviews.set(source, entry);
+      return entry;
+    }
+    const entry: { preview?: SpinePreview; ready: Promise<void>; editVersion: number } = {
+      editVersion,
       ready: import('./import/spinePreview').then(({ createSpinePreview }) => createSpinePreview(source)).then((preview) => {
         entry.preview = preview;
-        if (this.skeleton.armature.spineSource === source) this.applyPose();
+        if (this.skeleton.armature.spineSource === source) {
+          this.lastNativePoseKey = '';
+          this.applyPose();
+        }
       }).catch((error: unknown) => { this.events.onSpinePreviewError?.(error); }),
     };
     this.spinePreviews.set(source, entry);
@@ -337,7 +370,8 @@ export class Player {
     const animation = this.poseAnimation();
     if (preview) {
       preview.sample(animation?.name ?? null, frame, this.duration, this.frameRate, this.skeleton.skinName);
-      return preview.render(this.atlas);
+      this.lastNativePoseKey = '';
+      return preview.render(this.atlas, false);
     }
     this.skeleton.update(animation, frame);
     return this.skeleton.getRenderItems(this.atlas, animation, frame);
@@ -345,8 +379,8 @@ export class Player {
 
   boneTree(): Array<{ name: string; depth: number; index: number; hasTimeline: boolean }> {
     const out: Array<{ name: string; depth: number; index: number; hasTimeline: boolean }> = [];
-    const byName = new Map(this.skeleton.bones.map((b, i) => [b.name, i]));
     const children = new Map<number, number[]>();
+    const keyedBones = new Set((this.animation?.bone ?? []).map((t) => t.name));
     this.skeleton.bones.forEach((bone, i) => {
       const list = children.get(bone.parent) ?? [];
       list.push(i);
@@ -358,12 +392,11 @@ export class Player {
         name: bone.name,
         depth,
         index,
-        hasTimeline: Boolean(this.animation?.bone?.some((t) => t.name === bone.name)),
+        hasTimeline: keyedBones.has(bone.name),
       });
       for (const child of children.get(index) ?? []) walk(child, depth + 1);
     };
     for (const root of children.get(-1) ?? []) walk(root, 0);
-    void byName;
     return out;
   }
 }

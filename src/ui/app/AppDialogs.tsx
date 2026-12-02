@@ -95,7 +95,8 @@ export interface AppDialogsProps {
 function spineExportSource(armature: DbArmatureData) {
   const source = armature.spineSource;
   if (!source) return undefined;
-  return { version: source.version, format: source.format, required: source.features.length > 0, unchanged: source.revision === spineProjectionRevision(armature) };
+  const unchanged = source.revision === spineProjectionRevision(armature) || Boolean(source.edited);
+  return { version: source.version, format: source.format, required: source.features.length > 0, unchanged, edited: Boolean(source.edited) };
 }
 
 export function AppDialogs(props: AppDialogsProps) {

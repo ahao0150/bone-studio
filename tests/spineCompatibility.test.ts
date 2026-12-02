@@ -13,6 +13,12 @@ import { bindDbprojTextureAtlas, unwrapProjectSkeleton, wrapSkeletonAsProject } 
 import type { DbTextureAtlasData } from '../src/core/types';
 import { importSpineDir } from '../src/tools/pipelineImport';
 import { nodeSpineModule } from '../src/tools/spineModules';
+import {
+  addSpineConstraint, clippingDeformKeyFrames, listSpineClippings, listSpineConstraints, listSpineSequences,
+  patchSpineConstraintSetup, sequenceKeyFrames, setClippingDeformKeyframe, setSequenceKeyframe,
+  setSpineConstraintKeyframe, spineConstraintKeyFrames, upsertSlotClipping, upsertSlotSequence,
+} from '../src/core/import/spineEdit';
+import { extraTracks } from '../src/core/timelineTracks';
 
 const versions = ['3.8', '4.2', '4.3'] as const;
 const size = { width: 20, height: 20 };
@@ -150,6 +156,107 @@ describe('Spine 3.8 / 4.2 / 4.3 资源兼容', () => {
     await player.prepareSpinePreview();
     player.seek(12);
     expect(player.renderItems()[0].positions[0]).toBeCloseTo(10);
+  });
+
+  it.each(['3.8', '4.2', '4.3'] as const)('%s 支持编辑变换约束并打关键帧，按版本导出再重新导入验证且拦截龙骨导出', async (version) => {
+    const input = {
+      skeleton: { spine: `${version}.23`, width: 40, height: 40 },
+      bones: [{ name: 'root' }, { name: 'driver', parent: 'root', x: 50 }, { name: 'follower', parent: 'root', x: 0 }],
+      slots: [{ name: 'image', bone: 'follower', attachment: 'first' }],
+      skins: version === '3.8'
+        ? { default: { image: { first: { ...size, path: 'first' } } } }
+        : [{ name: 'default', attachments: { image: { first: { ...size, path: 'first' } } } }],
+      animations: { move: { bones: { driver: { translate: [{}, { time: 1, x: 40 }] } } } },
+    };
+    const doc = importJson(input);
+    expect(doc.armature[0].spineSource?.baked).toBe(false);
+    const player = new Player(doc, texture);
+    await player.prepareSpinePreview();
+    const arm = player.skeleton.armature;
+    expect(addSpineConstraint(arm, 'transform', { name: 'follow_x', bone: 'follower', target: 'driver' })).toBe(true);
+    expect(patchSpineConstraintSetup(arm, 'transform', 'follow_x', { mixX: 0, mixY: 0, mixRotate: 0, mixScaleX: 0, mixScaleY: 0, mixShearY: 0 })).toBe(true);
+    expect(setSpineConstraintKeyframe(arm, 'move', 'transform', 'follow_x', 0, { mixX: 0, mixY: 0, mixRotate: 0 })).toBe(true);
+    expect(setSpineConstraintKeyframe(arm, 'move', 'transform', 'follow_x', 12, { mixX: 1, mixY: 1, mixRotate: 0 })).toBe(true);
+    player.invalidateSpinePreview();
+
+    expect(listSpineConstraints(arm)).toHaveLength(1);
+    expect(spineConstraintKeyFrames(arm, 'move', 'transform', 'follow_x')).toEqual([0, 12]);
+    expect(extraTracks(player, 12).some((t) => t.id === 'spine-transform-follow_x' && t.keyed)).toBe(true);
+    // 龙骨导出必须拦截
+    expect(() => encodeDbbin(player.doc.raw)).toThrow(/变换约束/);
+    expect(() => serializeDragonBonesExport(player.doc.raw)).toThrow(/请导出 Spine/);
+
+    player.seek(12);
+    const editedX = player.skeleton.bones[2].world[4];
+    expect(editedX).toBeGreaterThan(60);
+
+    // 按对应版本导出 Spine JSON 并重新导入验证
+    const exported = exportSpineAsset(player.doc.raw, { version, texture });
+    expect(exported.extension).toBe('json');
+    if (exported.extension !== 'json') throw new Error('预期导出 JSON');
+    const reimportedDoc = importJson(exported.json);
+    expect(listSpineConstraints(reimportedDoc.armature[0])).toHaveLength(1);
+    const rePlayer = new Player(reimportedDoc, texture);
+    await rePlayer.prepareSpinePreview();
+    rePlayer.seek(12);
+    expect(rePlayer.skeleton.bones[2].world[4]).toBeCloseTo(editedX, 2);
+  });
+
+  it('4.2 / 4.3 支持编辑裁剪顶点与图像序列并打关键帧，导出重导一致且保留龙骨拦截', async () => {
+    const input = {
+      skeleton: { spine: '4.3.13' },
+      bones: [{ name: 'root' }],
+      slots: [
+        { name: 'mask', bone: 'root' },
+        { name: 'image', bone: 'root', attachment: 'pic' },
+      ],
+      skins: [{ name: 'default', attachments: {
+        image: { pic: { ...size, path: 'pic' } },
+      } }],
+      animations: { play: { bones: { root: { translate: [{}, { time: 1, x: 0 }] } } } },
+    };
+    const doc = importJson(input);
+    const atlas = { ...texture, SubTexture: texture.SubTexture.slice(0, 2).map((r, i) => ({ ...r, name: `pic${i + 1}` })) };
+    const player = new Player(doc, atlas);
+    await player.prepareSpinePreview();
+    const arm = player.skeleton.armature;
+    // 添加并编辑裁剪 + 变形关键帧
+    expect(upsertSlotClipping(arm, 'mask', { end: 'image', convex: true, vertices: [-10, -10, 0, -10, 0, 10, -10, 10] })).toBe(true);
+    expect(setClippingDeformKeyframe(arm, 'play', 'default', 'mask', 'mask_clip', 0, [-10, -10, 0, -10, 0, 10, -10, 10])).toBe(true);
+    expect(setClippingDeformKeyframe(arm, 'play', 'default', 'mask', 'mask_clip', 12, [-10, -10, 5, -10, 5, 10, -10, 10])).toBe(true);
+    // 启用并编辑图像序列 + 关键帧
+    expect(upsertSlotSequence(arm, 'image', 'pic', { count: 2, start: 1, digits: 1, setup: 0 })).toBe(true);
+    expect(setSequenceKeyframe(arm, 'play', 'default', 'image', 'pic', 0, { mode: 'hold', index: 0, delay: 0.25 })).toBe(true);
+    expect(setSequenceKeyframe(arm, 'play', 'default', 'image', 'pic', 12, { mode: 'hold', index: 1, delay: 0.25 })).toBe(true);
+    // 注册序列图集路径以便导出 atlas
+    arm.spineSource!.regions = [
+      { path: 'pic1', ...size },
+      { path: 'pic2', ...size },
+    ];
+    player.invalidateSpinePreview();
+    await player.prepareSpinePreview();
+
+    expect(listSpineClippings(arm)).toHaveLength(1);
+    expect(listSpineSequences(arm)).toHaveLength(1);
+    expect(clippingDeformKeyFrames(arm, 'play', 'default', 'mask', 'mask_clip')).toEqual([0, 12]);
+    expect(sequenceKeyFrames(arm, 'play', 'default', 'image', 'pic')).toEqual([0, 12]);
+    expect(() => encodeDbbin(player.doc.raw)).toThrow(/请导出 Spine/);
+
+    player.seek(12);
+    const items = player.renderItems();
+    expect(items).toHaveLength(1);
+    expect(items[0].region.name).toBe('pic2');
+    expect(Math.max(...Array.from(items[0].positions).filter((_, i) => i % 2 === 0))).toBeCloseTo(5, 2);
+
+    // 导出 4.3 并重新导入验证
+    const exported = exportSpineAsset(player.doc.raw, { version: '4.3', texture: atlas });
+    if (exported.extension !== 'json') throw new Error('预期导出 JSON');
+    const rePlayer = new Player(importJson(exported.json), atlas);
+    await rePlayer.prepareSpinePreview();
+    rePlayer.seek(12);
+    const reItems = rePlayer.renderItems();
+    expect(reItems[0].region.name).toBe('pic2');
+    expect(Math.max(...Array.from(reItems[0].positions).filter((_, i) => i % 2 === 0))).toBeCloseTo(5, 2);
   });
 });
 

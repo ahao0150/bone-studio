@@ -58,6 +58,36 @@ function deformProgress(runtime: SpineRuntime, track: RuntimeTimeline, frame: nu
   return runtime.version === '3.8' ? curve.call(track, frame, ratio) : curve.call(track, time, frame);
 }
 
+export function extractLightweightSpineAnimations(runtime: SpineRuntime, fps: number): { animation: DbAnimationData[]; frames: number } {
+  const { data } = runtime;
+  let frames = 0;
+  const animation = data.animations.map((anim): DbAnimationData => {
+    const end = Math.max(1, Math.round(anim.duration * fps));
+    frames += end + 1;
+    const result: DbAnimationData = {
+      name: anim.name,
+      duration: end,
+      playTimes: /idle|walk|run/i.test(anim.name) ? 0 : 1,
+      bone: [],
+      slot: [],
+    };
+    const events = new Map<number, unknown[]>([[0, []]]);
+    for (const track of anim.timelines) {
+      for (const event of track.events ?? []) {
+        const at = Math.min(end, Math.round(event.time * fps));
+        const list = events.get(at) ?? [];
+        list.push({ type: 10, name: event.data.name });
+        events.set(at, list);
+      }
+    }
+    if ([...events.values()].some((list) => list.length)) {
+      result.frame = frameList(events, end).map(({ duration, value }) => ({ duration, actions: value }));
+    }
+    return result;
+  });
+  return { animation, frames };
+}
+
 export function bakeSpineAnimations(runtime: SpineRuntime, layout: SpineLayout, fps: number, onProgress?: (done: number, total: number) => void) {
   const { data } = runtime;
   const skeleton = runtime.create();

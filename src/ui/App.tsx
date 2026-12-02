@@ -6,7 +6,7 @@ import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_ASSET, isImageFile } from './fileTyp
 import { FOLDER_INPUT_ATTRS, collectDroppedFiles, hasFileTransfer } from './folderFiles';
 import { addBoneBetween } from '../core/boneEdit';
 import { HeadButton, MenuBar, Panel, StatusBar, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
-import { InfoPanel, ProjectBrowser, PropertiesPanel } from './panels';
+import { InfoPanel, ProjectBrowser, PropertiesPanel, SpineFeaturePanel } from './panels';
 import { StageFrameCounter, StageStatsMetrics } from './app/StageHudViews';
 import { TimelineDock } from './TimelineDock';
 import { addEventFrame, eventsAt, removeEventFrame, updateEventParams } from '../core/eventEdit';
@@ -731,7 +731,6 @@ export function App() {
       changeEditMode('animation');
     }
     current.setAnimation(name);
-    setModelVersion((value) => value + 1);
     refresh();
   }, [changeEditMode, refresh]);
 
@@ -978,6 +977,7 @@ export function App() {
                 onPatch={(position, patch) => runEventEdit((current) => updateEventParams(current, current.position, position, patch))}
               />
             ) : selectedSlot ? (
+              <>
               <SlotPanel
                 player={player}
                 slotName={selectedSlot}
@@ -1026,6 +1026,22 @@ export function App() {
                 ffdKeyed={Boolean(player?.animation && selectedSlot && ffdKeyAt(player.animation, selectedSlot, player.position))}
                 onToggleFfdKey={toggleFfdKey}
               />
+              {player?.skeleton.armature.spineSource && (
+                <SpineFeaturePanel
+                  player={player}
+                  animationMode={editMode === 'animation'}
+                  frame={player.position}
+                  selectedSlot={selectedSlot}
+                  selectedTrack={selectedTrack}
+                  onBeforeMutate={pushHistory}
+                  onMutate={(label) => {
+                    setModelVersion((v) => v + 1);
+                    refresh();
+                    flash(label);
+                  }}
+                />
+              )}
+              </>
             ) : (
             <>
             {selectedBone && boneTween?.exact && (
@@ -1067,6 +1083,21 @@ export function App() {
               transformSpace={transformSpace}
               onTransformSpace={setTransformSpace}
             />
+            {player?.skeleton.armature.spineSource && (
+              <SpineFeaturePanel
+                player={player}
+                animationMode={editMode === 'animation'}
+                frame={player.position}
+                selectedSlot={null}
+                selectedTrack={selectedTrack}
+                onBeforeMutate={pushHistory}
+                onMutate={(label) => {
+                  setModelVersion((v) => v + 1);
+                  refresh();
+                  flash(label);
+                }}
+              />
+            )}
             </>
             )}
           </Panel>

@@ -26,7 +26,10 @@ const CHANNELS: Array<{ name: BoneChannelName; label: string; icon: string }> = 
   { name: 'scale', label: '缩放', icon: 'scale' },
 ];
 
-const TRACK_KIND: Record<ExtraTrack['kind'], KeyKind> = { slot: 'slot', ik: 'ik', event: 'event', zOrder: 'zOrder' };
+const TRACK_KIND: Record<ExtraTrack['kind'], KeyKind> = {
+  slot: 'slot', ik: 'ik', event: 'event', zOrder: 'zOrder',
+  spineConstraint: 'ik', spineClip: 'slot', spineSequence: 'displayIndex',
+};
 
 function channelKind(track: ExtraTrack, channel: TrackChannel): KeyKind {
   if (track.kind === 'slot') return channel.id.endsWith('-color') ? 'color' : 'displayIndex';
@@ -108,7 +111,14 @@ export function buildLanes(rows: BoneRow[], tracks: ExtraTrack[], openBones: Set
     });
     for (const track of slotsOf.get(row.name) ?? []) pushTrack(out, track, 1, openTracks);
   }
-  const order = (track: ExtraTrack) => (track.kind === 'slot' ? 0 : track.kind === 'ik' ? 1 : track.kind === 'zOrder' ? 2 : 3);
+  const order = (track: ExtraTrack) => (
+    track.kind === 'slot' ? 0
+      : track.kind === 'ik' ? 1
+        : track.kind === 'spineConstraint' ? 2
+          : track.kind === 'spineClip' ? 3
+            : track.kind === 'spineSequence' ? 4
+              : track.kind === 'zOrder' ? 5 : 6
+  );
   for (const track of [...rest].sort((a, b) => order(a) - order(b))) pushTrack(out, track, 0, openTracks);
   return out;
 }

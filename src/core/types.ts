@@ -316,6 +316,8 @@ export interface DbSubTexture {
   frameY?: number;
   frameWidth?: number;
   frameHeight?: number;
+  /** Spine 原生图集区域旋转角度（0/90/180/270），支持零重打包直读单页图集 */
+  rotate?: number;
 }
 
 export interface DbTextureAtlasData {

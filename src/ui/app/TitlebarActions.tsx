@@ -80,9 +80,9 @@ export function TitlebarActions({
       {!showWelcome && player && !sheetEditing && (
         <span className="muted" style={{ padding: '0 6px' }}>{`${boneCount} 骨骼`}</span>
       )}
-      {!showWelcome && !!spine?.features.length && (
-        <span className="muted" data-spine-preview="" title="支持播放、切换皮肤、保存和按源版本导出">
-          {`Spine ${spine.version} 原生预览`}
+      {!showWelcome && !!spine && (
+        <span className="muted" data-spine-preview="" title="原生 Spine 运行时驱动，支持编辑约束、裁剪、图像序列并按对应版本导出">
+          {`Spine ${spine.version} 原生${spine.features.length ? '编辑' : '直驱'}`}
         </span>
       )}
       {availableUpdate?.hasUpdate && availableUpdate.latestVersion && onOpenUpdates && (

@@ -457,7 +457,7 @@ export function useSlotAndOrderActions({
     setHiddenBones(new Set(current.skeleton.bones.map((entry) => entry.name)));
   }, [playerRef, setHiddenBones, setHiddenSlots, setLockedSlots]);
 
-  const values = useMemo(() => readBoneTransform(player, selectedBone), [player, selectedBone, position, modelVersion, keyMap]);
+  const values = useMemo(() => readBoneTransform(player, selectedBone), [player, currentAnimation, selectedBone, position, modelVersion, keyMap]);
   const slotPose = useMemo(() => (
     editMode === 'armature' && selectedSlot && slotPoseEditable(player, selectedSlot)
       ? readSlotDisplayTransform(player, selectedSlot)
@@ -468,7 +468,7 @@ export function useSlotAndOrderActions({
       ? vertexWeightByBone(player.skeleton.armature, selectedSlot, weightVertex)
       : null
   ), [player, selectedSlot, weightVertex, modelVersion]);
-  const selectedKeys = useMemo(() => keyFrames(player, selectedBone ?? ''), [player, selectedBone, modelVersion, keyMap]);
+  const selectedKeys = useMemo(() => keyFrames(player, selectedBone ?? ''), [player, currentAnimation, selectedBone, modelVersion, keyMap]);
   const keyAtFrame = selectedKeys.some((ref) => Math.abs(ref.frame - position) < 0.5);
   const ikEntry = useMemo(() => (
     player && selectedBone ? ikRoleOf(player.skeleton.armature, selectedBone) : null
@@ -481,11 +481,11 @@ export function useSlotAndOrderActions({
       rotate: boneChannelKeyAt(player, selectedBone, 'rotate', position),
       scale: boneChannelKeyAt(player, selectedBone, 'scale', position),
     };
-  }, [player, selectedBone, position, modelVersion]);
+  }, [player, currentAnimation, selectedBone, position, modelVersion]);
   const ikKeyed = useMemo(() => {
     if (!player || !ikEntry) return false;
     return ikKeyAt(player.animation, ikEntry.constraint.name, position);
-  }, [player, ikEntry, position, modelVersion]);
+  }, [player, currentAnimation, ikEntry, position, modelVersion]);
   const ikView = useMemo(() => {
     if (!player || !ikEntry) return null;
     const { constraint, role } = ikEntry;
@@ -498,7 +498,7 @@ export function useSlotAndOrderActions({
       weight: sampled?.weight ?? constraint.weight ?? 1,
       bendPositive: sampled ? sampled.bendPositive : parseBoolean(constraint.bendPositive, true),
     };
-  }, [player, ikEntry, position, modelVersion, editMode]);
+  }, [player, currentAnimation, ikEntry, position, modelVersion, editMode]);
   const boneCount = player?.skeleton.bones.length ?? 0;
   const docName = player ? `${player.skeleton.armature.name || 'armature'} · ${currentAnimation || 'static'}` : '未命名文档';
 
