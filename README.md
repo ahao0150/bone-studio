@@ -3,7 +3,7 @@
 Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能打开 Spine 3.8、4.2、4.3 的 JSON 或 `.skel` 骨架。舞台、时间轴和曲线都在一个窗口里，兼容工程可通过内置 MCP 继续编辑。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.6-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.6)
+[![Release](https://img.shields.io/badge/release-v1.0.7-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.7)
 
 > 本项目是独立实现，与 DragonBones、Egret 及其维护方没有关联，也没有得到背书。
 > 仓库里没有官方源码、官方运行时、官方示例或反编译产物。
@@ -11,15 +11,15 @@ Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集
 
 ## 下载
 
-**BoneStudio 1.0.6 · Windows 64 位**
+**BoneStudio 1.0.7 · Windows 64 位**
 
-[下载 BoneStudio-Setup-1.0.6-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.6/BoneStudio-Setup-1.0.6-x64.exe)
+[下载 BoneStudio-Setup-1.0.7-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.7/BoneStudio-Setup-1.0.7-x64.exe)
 
 | | |
 |---|---|
 | 系统 | Windows 10 / 11，64 位 |
-| 安装包 | `BoneStudio-Setup-1.0.6-x64.exe`（116.7 MB） |
-| SHA256 | `c44fce9159a9eb602d0cfff1e155cb22c8ee1950fd8a736383fe14fca22d1333` |
+| 安装包 | `BoneStudio-Setup-1.0.7-x64.exe`（117.3 MB） |
+| SHA256 | `2927e45d7e206e7835b1e7bac08f912b66a0e8fe7bceeeff200f634cb72ad7ee` |
 
 安装时可以改目录。装完后桌面和开始菜单都会有 BoneStudio。打开软件后，用菜单 **帮助 → 关于** 核对版本，也可以在那里检查 GitHub 上有没有更新。
 
@@ -89,7 +89,7 @@ Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集
 - 打开 DragonBones 5.x 的 `*_ske.json`、`*_tex.json` 和 `.dbbin`
 - 打开 `.dbproj`，并带上库里的贴图
 - 打开 Spine 3.8、4.2、4.3 资源时，可同时选择 `.atlas` 和贴图页。舞台支持骨骼动画、皮肤、换装、带权网格和变形。
-- 常规 Spine 元件可继续编辑。含裁剪、双色着色、图像序列、变换、路径、物理或滑块约束等专有特性的元件进入原生预览，可播放、切换皮肤、保存工程及按源版本导出。
+- 常规 Spine 元件可继续编辑。Spine 专有的变换、路径、物理、滑块约束可以新建、改参数、在时间轴上打关键帧；裁剪和图像序列能挂到槽位上编辑起始、模式与帧。双色着色这类还不能改的特性仍以原生预览呈现，可播放、切换皮肤、保存工程及按源版本导出。
 - 工程里的任一元件含 DragonBones 无法保留的特性时，导出窗口会禁用 DragonBones JSON 和二进制，并列出原因、默认选择 Spine。Spine 按当前元件导出。
 
 **骨架和动画**
