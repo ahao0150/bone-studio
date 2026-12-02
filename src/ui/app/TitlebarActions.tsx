@@ -40,6 +40,7 @@ export function TitlebarActions({
   onCloseWindow,
 }: TitlebarActionsProps) {
   const bridge = getDesktopBridge();
+  const spine = player?.skeleton.armature.spineSource;
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -78,6 +79,11 @@ export function TitlebarActions({
       )}
       {!showWelcome && player && !sheetEditing && (
         <span className="muted" style={{ padding: '0 6px' }}>{`${boneCount} 骨骼`}</span>
+      )}
+      {!showWelcome && !!spine?.features.length && (
+        <span className="muted" data-spine-preview="" title="支持播放、切换皮肤、保存和按源版本导出">
+          {`Spine ${spine.version} 原生预览`}
+        </span>
       )}
       {availableUpdate?.hasUpdate && availableUpdate.latestVersion && onOpenUpdates && (
         <button

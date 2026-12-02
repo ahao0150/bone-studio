@@ -13,8 +13,11 @@ import { tmpdir } from 'node:os';
 import { Player } from '../core/player';
 import { serializeSkeletonData } from '../core/parse/ske';
 import { packAtlas, serializeTextureAtlas } from '../core/export/atlas';
-import { exportSpine4 } from '../core/export/spine4';
+import { exportSpineAsset } from '../core/export/spineAsset';
 import { serializeSpineSkeleton } from '../core/export/spine';
+import { serializeDragonBonesExport, type SpineVersion } from '../core/import/spineSource';
+import { readSpineRuntime } from '../core/import/spineRuntime';
+import type { SpineJson } from '../core/import/spineCommon';
 import { addAnimation, cloneAnimation, removeAnimation, setAnimationDuration } from '../core/animEdit';
 import { addSlot, setSlotColorKeyframe, setSlotDisplayKeyframe } from '../core/slotEdit';
 import { addEventFrame } from '../core/eventEdit';
@@ -31,6 +34,7 @@ import type { DbAnimationData, DbArmatureData, DbBoneTimeline, DbDisplayData, Db
 import { blitRaster, cropRaster, decodePng, encodePng, type RasterImage } from '../tools/png';
 import { importCharacter } from '../tools/pipelineImport';
 import { validateSpineExport } from '../tools/spineValidate';
+import { nodeSpineModule } from '../tools/spineModules';
 import { findEditorUrl, loadFromWorkspace, projectsDir, readManifest, requestEditorFocus, requestEditorSync, saveToWorkspace, safeTargetKey } from './workspace';
 import { collabMirrorId, isCollabKey, listActiveLocks, readEditorState } from './session';
 import type { EditorState } from './tools';
@@ -178,7 +182,8 @@ export function projectImport(s: StudioState, args: { path: string; name?: strin
   setProject(s, pkg.name, JSON.parse(JSON.stringify(pkg.ske)), pkg.tex, decodePng(pkg.png));
   s.autoSync = args.sync !== false;
   if (s.autoSync) sync(s);
-  return { ...summary(s), source: pkg.source, from: pkg.from };
+  const spine = pkg.ske.armature[0]?.spineSource;
+  return { ...summary(s), source: pkg.source, from: pkg.from, ...(spine ? { spine: { version: spine.version, format: spine.format, features: spine.features } } : {}) };
 }
 
 export async function projectOpen(
@@ -1402,30 +1407,43 @@ export function renderAnimation(s: StudioState, args: { out: string; animation?:
 
 /* ---------------- 导出 ---------------- */
 
-export function spineExport(s: StudioState, args: { outDir: string; version?: '4.2' | '4.1' | '3.6'; validate?: boolean; name?: string; curves?: 'auto' | 'bezier' | 'bake' }): unknown {
+export function spineExport(s: StudioState, args: { outDir: string; version?: SpineVersion | '3.6'; validate?: boolean; name?: string; curves?: 'auto' | 'bezier' | 'bake' }): unknown {
   const p = need(s);
   const name = args.name ?? s.name ?? 'skeleton';
   const outDir = resolve(args.outDir);
   mkdirSync(outDir, { recursive: true });
   const doc = JSON.parse(serializeSkeletonData(p.doc)) as DbSkeletonData;
-  const version = args.version ?? '4.2';
+  const armature = p.skeleton.armature;
+  const version = args.version ?? armature.spineSource?.version ?? '4.2';
   if (version === '3.6') {
+    if (armature.spineSource?.features.length) throw new Error('请按源版本导出 Spine 专有特性。');
     const legacy = serializeSpineSkeleton(doc, {});
     const file = join(outDir, `${name}.json`);
     writeFileSync(file, JSON.stringify(legacy.spines[0], null, 1));
     return { version, json: file, note: 'legacy 3.6 writer (no weighted meshes, no atlas)' };
   }
   const tex = s.tex ? { ...s.tex, imagePath: `${name}.png` } : null;
-  const r = exportSpine4(doc, { version, texture: tex, images: './', curves: args.curves });
-  const json = join(outDir, `${name}.json`);
-  writeFileSync(json, JSON.stringify(r.json, null, 1));
+  const r = exportSpineAsset(doc, { armature: armature.name, version, texture: tex, images: './', curves: args.curves });
+  const dataPath = join(outDir, `${name}.${r.extension}`);
+  const input = r.extension === 'json' ? r.json as SpineJson : r.bytes;
+  let validation: unknown = null;
+  let spine = r.extension === 'json' ? (r.json.skeleton as { spine: string }).spine : version;
+  if (args.validate !== false && tex) {
+    if (!r.original && r.extension === 'json' && r.version === '4.2') {
+      validation = summarizeValidation(validateSpineExport(r.json, r.atlas, { ...doc, armature: [armature] }, tex));
+    } else {
+      const parsed = readSpineRuntime(nodeSpineModule(r.version), input);
+      spine = parsed.data.version ?? spine;
+      validation = { ok: true, runtime: r.version, bones: parsed.data.bones.length, slots: parsed.data.slots.length, animations: parsed.data.animations.map((an) => an.name) };
+    }
+  }
+  writeFileSync(dataPath, r.extension === 'json' ? JSON.stringify(r.json, null, 1) : r.bytes);
   let atlas: string | null = null, png: string | null = null;
   if (tex && s.page) {
     atlas = join(outDir, `${name}.atlas`); writeFileSync(atlas, r.atlas);
     png = join(outDir, `${name}.png`); writeFileSync(png, encodePng(s.page));
   }
-  const validation = args.validate === false || !tex ? null : summarizeValidation(validateSpineExport(r.json, r.atlas, doc, tex));
-  return { version, spine: (r.json.skeleton as { spine: string }).spine, json, atlas, png, validation };
+  return { version, spine, [r.extension]: dataPath, atlas, png, validation };
 }
 
 function summarizeValidation(v: ReturnType<typeof validateSpineExport>) {
@@ -1434,11 +1452,12 @@ function summarizeValidation(v: ReturnType<typeof validateSpineExport>) {
 
 export function dragonbonesExport(s: StudioState, args: { outDir: string; name?: string }): unknown {
   const p = need(s);
+  const data = serializeDragonBonesExport(p.doc.raw);
   const name = args.name ?? s.name ?? 'skeleton';
   const outDir = resolve(args.outDir);
   mkdirSync(outDir, { recursive: true });
   const ske = join(outDir, `${name}_ske.json`);
-  writeFileSync(ske, serializeSkeletonData(p.doc));
+  writeFileSync(ske, data);
   const out: Record<string, string> = { ske };
   if (s.tex && s.page) {
     out.tex = join(outDir, `${name}_tex.json`); writeFileSync(out.tex, JSON.stringify({ ...s.tex, name, imagePath: `${name}_tex.png` }, null, 1));

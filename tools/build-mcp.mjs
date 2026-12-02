@@ -3,7 +3,7 @@
 //   node tools/build-mcp.mjs --if-stale 仅在缺失/过期时构建（predev 用）
 // 用 process.execPath 直接跑 vite 的 JS 入口：不经过 shell / npx / .cmd，Windows 路径带空格也没问题。
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,5 +20,6 @@ const r = spawnSync(process.execPath, [viteBin, 'build', '--ssr', 'src/mcp/serve
 if (r.status !== 0) { console.error(`[build-mcp] vite build failed (${r.status ?? r.error?.message})`); process.exit(r.status || 1); }
 const fp = sourceFingerprint(root);
 mkdirSync(join(root, 'dist-mcp'), { recursive: true });
+cpSync(join(root, 'public', 'licenses'), join(root, 'dist-mcp', 'licenses'), { recursive: true });
 writeFileSync(join(root, 'dist-mcp', 'build-info.json'), JSON.stringify({ sourceHash: fp.hash, builtAt: new Date().toISOString(), node: process.version, platform: process.platform }, null, 2) + '\n');
 console.log(`[build-mcp] done (${fp.hash})`);

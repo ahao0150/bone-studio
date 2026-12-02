@@ -3,18 +3,22 @@
  * Pipeline importer: turns asset-canvas character packages into BoneStudio projects.
  *
  *   - DragonBones 目录（`*_ske.json` + `*_tex.json` + `*_tex.png`，toDB.js 产物）→ 原样载入
- *   - Spine 目录（`skeleton.json` + `images/*.png`，4.0–4.2）→ 用官方 spine-core 运行时逐帧采样成 DB 关键帧
+ *   - Spine 目录（骨架 JSON / `.skel` + 图集或独立 PNG）→ 保留源数据并建立可编辑的兼容轨道
  *   - 分层数据（`layers.json` = {width,height,layers:[{name,file,left,top,width,height}]}）→ 未绑定的分层工程
  *   - 角色根目录（`chars/<id>`）→ 自动挑 `out/*_dragonbones`，再退到 `out/*_spine`，再退到 `layers.json`
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import * as spine from '@esotericsoftware/spine-core';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { packAtlas, serializeTextureAtlas } from '../core/export/atlas';
 import type { DbSkeletonData, DbTextureAtlasData } from '../core/types';
-import { convertSpineRuntime } from '../core/import/spineConvert';
-import { collectTextureAttachments, r2, synthAtlasText, type SpineJson } from '../core/import/spineCommon';
+import { convertLoadedSpine } from '../core/import/spineConvert';
+import { r2, type SpineJson } from '../core/import/spineCommon';
+import { extractSpineRegion } from '../core/import/spineAtlasImage';
+import { readSpineRuntime } from '../core/import/spineRuntime';
+import { spineInputVersion } from '../core/import/spineSource';
+import { parseSpineAtlas } from '../core/parse/texture';
 import { blitRaster, decodePng, encodePng, type RasterImage } from './png';
+import { nodeSpineModule } from './spineModules';
 
 export interface ImportedPackage {
   name: string;
@@ -52,24 +56,43 @@ export function importDragonBonesDir(dir: string, name?: string): ImportedPackag
   };
 }
 
-/** Spine JSON（4.x）+ images → DB 工程。转换逻辑在 src/core/import/，与浏览器导入共用。 */
-export function importSpineDir(dir: string, name?: string, fps = 24): ImportedPackage {
-  const jsonFile = existsSync(join(dir, 'skeleton.json')) ? 'skeleton.json' : readdirSync(dir).find((f) => f.endsWith('.json') && !/log/i.test(f));
-  if (!jsonFile) throw new Error(`no skeleton json in ${dir}`);
-  const sk = JSON.parse(readFileSync(join(dir, jsonFile), 'utf8')) as SpineJson;
-  const imgDir = join(dir, 'images');
-  const images = new Map<string, RasterImage>();
-  for (const t of collectTextureAttachments(sk)) {
-    const f = join(imgDir, `${t.path}.png`);
-    if (existsSync(f)) images.set(t.path, decodePng(readFileSync(f)));
+export function importSpineDir(dir: string, name?: string, fps = 24, filename?: string): ImportedPackage {
+  const files = readdirSync(dir);
+  const skeleton = filename ?? (files.includes('skeleton.json') ? 'skeleton.json'
+    : files.find((f) => /\.skel$/i.test(f)) ?? files.find((f) => /\.json$/i.test(f) && !/log/i.test(f)));
+  if (!skeleton) throw new Error(`找不到 Spine 骨架：${dir}`);
+  const bytes = readFileSync(join(dir, skeleton));
+  const input = /\.skel$/i.test(skeleton) ? bytes : JSON.parse(bytes.toString('utf8')) as SpineJson;
+  const runtime = readSpineRuntime(nodeSpineModule(spineInputVersion(input)), input);
+  const atlases = files.filter((f) => /\.atlas(?:\.txt)?$/i.test(f)).map((f) => parseSpineAtlas(readFileSync(join(dir, f), 'utf8')));
+  atlases.sort((a, b) => score(b) - score(a));
+  function score(pages: (typeof atlases)[number]) {
+    return new Set(pages.flatMap((page) => page.regions.filter((r) => runtime.paths.has(r.name)).map((r) => r.name))).size;
   }
-  const NAME = name ?? basename(dir).replace(/_spine$/, '');
-  // 每张贴图一页，官方运行时只需要 region 名与尺寸（像素从 images/ 来，不从这张合成图集来）
-  const atlasText = synthAtlasText([...images.entries()].map(([p, img]) => ({ path: p, width: img.width, height: img.height })));
-  const result = convertSpineRuntime(spine, sk, atlasText, { name: NAME, fps });
-  const used = result.textures.filter((p) => images.has(p)).map((p) => ({ name: p, img: images.get(p)! }));
-  const { tex, png } = packImages(NAME, used);
-  return { name: NAME, source: 'spine', from: dir, ske: result.ske, tex, png };
+  const decoded = new Map<string, RasterImage>();
+  const readImage = (path: string) => {
+    const file = resolve(dir, path);
+    const inside = relative(resolve(dir), file);
+    if (!inside || inside.startsWith('..') || resolve(dir, inside) !== file || !existsSync(file)) return undefined;
+    if (!decoded.has(file)) decoded.set(file, decodePng(readFileSync(file)));
+    return decoded.get(file);
+  };
+  const images = new Map<string, RasterImage>();
+  for (const pages of atlases) for (const page of pages) {
+    const raster = readImage(page.imagePath);
+    if (!raster) continue;
+    for (const region of page.regions) if (runtime.paths.has(region.name) && !images.has(region.name)) {
+      images.set(region.name, extractSpineRegion(raster, region, page.pma));
+    }
+  }
+  for (const path of runtime.paths) if (!images.has(path)) {
+    const file = /\.png$/i.test(path) ? path : `${path}.png`;
+    images.set(path, readImage(join('images', file)) ?? readImage(file) ?? { width: 4, height: 4, rgba: new Uint8Array(64) });
+  }
+  const projectName = name ?? basename(dir).replace(/_spine$/, '');
+  const result = convertLoadedSpine(runtime, input, (path) => images.get(path), { name: projectName, fps });
+  const { tex, png } = packImages(projectName, [...images].map(([name, img]) => ({ name, img })));
+  return { name: projectName, source: 'spine', from: dir, ske: result.ske, tex, png };
 }
 
 
@@ -104,11 +127,11 @@ export function importCharacter(path: string, opts: { name?: string; prefer?: 'd
   if (statSync(path).isFile()) {
     if (/layers.*\.json$/i.test(path)) return importLayersJson(path, opts.name);
     if (/_ske\.json$/i.test(path)) return importDragonBonesDir(path.replace(/[^/\\]+$/, ''), opts.name);
-    return importSpineDir(path.replace(/[^/\\]+$/, ''), opts.name);
+    return importSpineDir(dirname(path), opts.name, 24, basename(path));
   }
   const files = readdirSync(path);
   if (files.some((f) => /_ske\.json$/i.test(f))) return importDragonBonesDir(path, opts.name);
-  if (files.includes('skeleton.json')) return importSpineDir(path, opts.name);
+  if (files.includes('skeleton.json') || files.some((f) => /\.skel$/i.test(f))) return importSpineDir(path, opts.name);
   const id = basename(path);
   const out = join(path, 'out');
   const dirs = existsSync(out) ? readdirSync(out).filter((d) => statSync(join(out, d)).isDirectory()) : [];

@@ -17,7 +17,7 @@ import type {
 } from '../types';
 import { Skeleton } from '../runtime/skeleton';
 import { apply, invert, matFromTransform, multiply, type Mat2D } from '../runtime/math';
-import { frameProgress } from '../runtime/animation';
+import { frameProgress, sampleFfd } from '../runtime/animation';
 
 export type SpineTargetVersion = '4.2' | '4.1';
 
@@ -238,6 +238,73 @@ function hullCount(display: DbDisplayData, vertexCount: number): number {
   return vertexCount;
 }
 
+function deformTimelines(anim: DbAnimationData, armature: DbArmatureData, fps: number, bindWorld: Mat2D[]) {
+  const attachments: Record<string, Record<string, Record<string, { deform: Array<Record<string, unknown>> }>>> = Object.create(null);
+  for (const track of anim.ffd ?? []) {
+    if (!track.frame?.length) continue;
+    const si = track.skin ? armature.skin.findIndex((skin) => skin.name === track.skin) : 0;
+    const skin = armature.skin[si];
+    const display = skin?.slot.find((slot) => slot.name === track.slot)?.display.find((d) =>
+      d.vertices?.length && (d.type === 'mesh' || d.type === 2) && (!track.name || track.name === d.name || track.name === d.path));
+    const name = display?.name ?? display?.path;
+    if (!display?.vertices || !name) continue;
+    const weights = display.weights;
+    const bind = new Map<number, Mat2D>();
+    const bp = display.bonePose ?? [];
+    for (let i = 0; i + 6 < bp.length; i += 7) bind.set(bp[i], [bp[i + 1], bp[i + 2], bp[i + 3], bp[i + 4], bp[i + 5], bp[i + 6]]);
+    let valueCount = display.vertices.length;
+    if (weights?.length && display.bindOffsets?.length) {
+      valueCount = 0;
+      for (let i = 0; i < weights.length;) { const count = weights[i]; valueCount += count * 2; i += 1 + count * 2; }
+    }
+    const deltaMatrix = weights?.length ? display.slotPose as Mat2D | undefined : matFromTransform(display.transform);
+    const deltas = (values: ArrayLike<number>): number[] => {
+      if (display.bindOffsets?.length) return Array.from(values, (v, i) => r(i % 2 ? -v : v));
+      const result: number[] = [];
+      let k = 0;
+      for (let i = 0; i < values.length; i += 2) {
+        let x = values[i], y = values[i + 1];
+        if (deltaMatrix) [x, y] = [deltaMatrix[0] * x + deltaMatrix[2] * y, deltaMatrix[1] * x + deltaMatrix[3] * y];
+        if (!weights?.length) { result.push(r(x), r(-y)); continue; }
+        const count = weights[k++];
+        for (let j = 0; j < count; j++) {
+          const boneIndex = weights[k]; k += 2;
+          const m = invert(bind.get(boneIndex) ?? bindWorld[boneIndex]);
+          result.push(r(m[0] * x + m[2] * y), r(-(m[1] * x + m[3] * y)));
+        }
+      }
+      return result;
+    };
+    let at = 0;
+    const keys: Array<Record<string, unknown>> = [];
+    const emit = (frame: number) => {
+      const v = sampleFfd(track, frame, track.offset ?? 0, valueCount);
+      const out = { ...(frame ? { time: r(frame / fps, 7) } : {}), vertices: v ? deltas(v) : [] };
+      keys.push(out);
+      return out;
+    };
+    track.frame.forEach((frame, i) => {
+      const key = emit(at) as Record<string, unknown>;
+      const next = track.frame![i + 1];
+      if (next) {
+        const norm = normalizedCurve(frame);
+        const bake = bakeFor(frame, norm);
+        if (bake || frame.curveSamples?.length) {
+          for (let f = 1; f < frame.duration; f++) emit(at + f);
+        } else {
+          const curve = spine4Curve(norm, at / fps, (at + frame.duration) / fps, [0], [1]);
+          if (curve !== undefined) key.curve = curve;
+        }
+      }
+      at += frame.duration ?? 0;
+    });
+    const slots = attachments[si === 0 ? 'default' : skin.name || `skin${si}`] ??= Object.create(null);
+    const displays = slots[track.slot] ??= Object.create(null);
+    displays[name] = { deform: keys };
+  }
+  return attachments;
+}
+
 export interface Spine4Result {
   json: Record<string, unknown>;
   atlas: string;
@@ -302,6 +369,11 @@ export function buildSpine4Skeleton(armature: DbArmatureData, doc: DbSkeletonDat
   });
 
   const attachment = (slotName: string, display: DbDisplayData): Record<string, unknown> | null => {
+    if (display.type === 'boundingBox' || display.type === 3) {
+      const vertices = (display.vertices ?? []).map((v, i) => r(i % 2 ? -v : v));
+      return vertices.length >= 6 ? { type: 'boundingbox', vertexCount: vertices.length / 2, vertices } : null;
+    }
+    if (display.path === '') return null;
     const path = display.path ?? display.name ?? '';
     const size = regionSize(tex, path);
     const isMesh = display.type === 'mesh' || display.type === 2;
@@ -319,16 +391,18 @@ export function buildSpine4Skeleton(armature: DbArmatureData, doc: DbSkeletonDat
         const bp = display.bonePose ?? [];
         for (let i = 0; i + 6 < bp.length; i += 7) pose.set(bp[i], [bp[i + 1], bp[i + 2], bp[i + 3], bp[i + 4], bp[i + 5], bp[i + 6]]);
         const sp = display.slotPose && display.slotPose.length >= 6 ? display.slotPose as unknown as Mat2D : null;
-        let k = 0;
+        let k = 0, offset = 0;
         for (let v = 0; v < vc; v++) {
           let x = display.vertices[v * 2], y = display.vertices[v * 2 + 1];
           if (sp) [x, y] = apply(sp, x, y);
           const n = display.weights[k++];
+          if (display.bindOffsets?.length) offset++;
           vertices.push(n);
           for (let j = 0; j < n; j++) {
             const bi = display.weights[k++], w = display.weights[k++];
             const bind = pose.get(bi) ?? bindWorld[bi];
-            const [lx, ly] = apply(invert(bind), x, y);
+            const [lx, ly] = display.bindOffsets?.length
+              ? [display.bindOffsets[offset++], display.bindOffsets[offset++]] : apply(invert(bind), x, y);
             vertices.push(spIndex.get(bi) ?? bi, r(lx), r(-ly), r(w, 6));
           }
         }
@@ -402,6 +476,22 @@ export function buildSpine4Skeleton(armature: DbArmatureData, doc: DbSkeletonDat
     const a: Record<string, unknown> = {};
     const bt = boneTimelines(anim, fps); if (Object.keys(bt).length) a.bones = bt;
     const st = slotTimelines(anim, fps, displaysOf); if (Object.keys(st).length) a.slots = st;
+    const deforms = deformTimelines(anim, armature, fps, bindWorld);
+    if (Object.keys(deforms).length) a.attachments = deforms;
+    const ikTracks: Record<string, unknown> = {};
+    for (const track of anim.ik ?? []) if (track.frame?.length) {
+      const setup = armature.ik?.find((constraint) => constraint.name === track.name);
+      if (!setup) continue;
+      const keys = keysOf(track.frame, fps, (f) => [f.weight ?? setup.weight ?? 1, 0]);
+      const encoded = emitKeys(keys, ['mix', 'softness']);
+      let key = 0;
+      ikTracks[track.name] = encoded.map((frame) => {
+        const time = Number(frame.time ?? 0);
+        while (key + 1 < keys.length && keys[key + 1].time <= time + 1e-5) key++;
+        return { ...frame, bendPositive: !(track.frame![key].bendPositive ?? (String(setup.bendPositive ?? true) !== 'false')) };
+      });
+    }
+    if (Object.keys(ikTracks).length) a.ik = ikTracks;
     // drawOrder
     const zf = anim.zOrder?.frame ?? [];
     if (zf.length) {

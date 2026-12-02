@@ -404,7 +404,7 @@ export function bindDbprojTextureAtlas(
             ...dp,
             textureName: cleanTexName,
           };
-          if (matched) {
+          if (matched && !arm.spineSource) {
             if (!(typeof nextDp.width === 'number' && nextDp.width > 0) && matched.width > 0) {
               nextDp.width = matched.width;
             }

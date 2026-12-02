@@ -12,6 +12,8 @@ import { Icon } from '../icons';
 import { AiMcpDialog } from '../AiMcpDialog';
 import { ConfirmDialog, type ConfirmRequest } from '../ConfirmDialog';
 import { ExportDialog } from '../ExportDialog';
+import { dragonBonesExportIssues, spineProjectionRevision } from '../../core/import/spineSource';
+import type { DbArmatureData } from '../../core/types';
 import { HelpDialog, type HelpTopic } from '../HelpDialog';
 import { ImportDataDialog, type ImportDataCommit } from '../ImportDataDialog';
 import { NewProjectDialog, type NewProjectKind } from '../NewProjectDialog';
@@ -88,6 +90,12 @@ export interface AppDialogsProps {
   notice: string | null;
   noticeAction?: NoticeAction | null;
   onCloseNotice: () => void;
+}
+
+function spineExportSource(armature: DbArmatureData) {
+  const source = armature.spineSource;
+  if (!source) return undefined;
+  return { version: source.version, format: source.format, required: source.features.length > 0, unchanged: source.revision === spineProjectionRevision(armature) };
 }
 
 export function AppDialogs(props: AppDialogsProps) {
@@ -298,6 +306,8 @@ export function AppDialogs(props: AppDialogsProps) {
           projectName={props.projectNameFallback || player.doc.name || player.skeleton.armature.name || 'project'}
           atlasUrl={props.atlasUrl}
           hasTexture={props.hasTexture}
+          dragonBonesIssues={dragonBonesExportIssues(player.doc.raw)}
+          spineSource={spineExportSource(player.skeleton.armature)}
           canPickDirectory={directoryPicker() !== null}
           onExport={props.onExport}
           onClose={props.onCloseExport}

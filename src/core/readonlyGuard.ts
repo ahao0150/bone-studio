@@ -10,16 +10,19 @@
  */
 let readonly = false;
 let onBlocked: ((action: string) => void) | null = null;
+let allowProjectIO = false;
+const previewIO = new Set(['runExport', 'saveProject', 'saveProjectAs', 'exportProject']);
 
-export function setReadonly(value: boolean, blocked?: (action: string) => void): void {
+export function setReadonly(value: boolean, blocked?: (action: string) => void, options?: { allowProjectIO?: boolean }): void {
   readonly = value;
+  allowProjectIO = Boolean(value && options?.allowProjectIO);
   onBlocked = blocked ?? onBlocked;
 }
 export function isReadonly(): boolean { return readonly; }
 
 /** 只读时拒绝并通知；返回 true 表示可以写 */
 export function assertWritable(action: string): boolean {
-  if (!readonly) return true;
+  if (!readonly || (allowProjectIO && previewIO.has(action))) return true;
   onBlocked?.(action);
   return false;
 }
@@ -42,7 +45,7 @@ export function allowKey(e: { key: string; ctrlKey?: boolean; metaKey?: boolean;
   if (!readonly) return true;
   const key = e.key.toLowerCase();
   const meta = !!(e.ctrlKey || e.metaKey);
-  if (meta) return ['=', '+', '-', '0'].includes(key);
+  if (meta) return ['=', '+', '-', '0'].includes(key) || (allowProjectIO && ['s', 'e', 'o', 'n', ',', 'tab'].includes(key));
   if (e.altKey) return false;
   return [' ', 't', 'g', 'y', 'u', 'f', 'q', 'h', 'arrowleft', 'arrowright', 'home', 'end', 'escape', 'f1', 'shift', 'control', 'meta', 'alt'].includes(key);
 }

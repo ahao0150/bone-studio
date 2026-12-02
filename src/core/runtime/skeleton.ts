@@ -26,6 +26,7 @@ export interface ImageRenderItem {
   uvs: Float32Array;
   alpha: number;
   tint: number;
+  darkTint?: number;
   /** Pixi v8 blend mode resolved from the slot's DragonBones blend mode */
   blend: string;
 }
@@ -41,6 +42,7 @@ export interface MeshRenderItem {
   triangles: Uint16Array;
   alpha: number;
   tint: number;
+  darkTint?: number;
   /** Pixi v8 blend mode resolved from the slot's DragonBones blend mode */
   blend: string;
 }
@@ -100,7 +102,7 @@ interface AnimationIndex {
   bone: Map<string, DbBoneTimeline>;
   slot: Map<string, DbSlotTimeline>;
   surface: Map<string, DbSurfaceTimeline>;
-  ffd: Map<string, DbFfdTimeline>;
+  ffd: Map<string, DbFfdTimeline[]>;
   /** 建索引时四组 timeline 数组的「身份 + 长度 + 每项身份」快照，见 `structureMatches` */
   stamp: unknown[];
 }
@@ -155,7 +157,11 @@ function animationIndexOf(animation: DbAnimationData): AnimationIndex {
   for (const timeline of animation.bone ?? []) if (!index.bone.has(timeline.name)) index.bone.set(timeline.name, timeline);
   for (const timeline of animation.slot ?? []) if (!index.slot.has(timeline.name)) index.slot.set(timeline.name, timeline);
   for (const timeline of animation.surface ?? []) if (!index.surface.has(timeline.name)) index.surface.set(timeline.name, timeline);
-  for (const timeline of animation.ffd ?? []) if (!index.ffd.has(timeline.slot)) index.ffd.set(timeline.slot, timeline);
+  for (const timeline of animation.ffd ?? []) {
+    const list = index.ffd.get(timeline.slot) ?? [];
+    list.push(timeline);
+    index.ffd.set(timeline.slot, list);
+  }
   index.stamp = structureStamp(animation);
   animationIndexes.set(animation, index);
   return index;
@@ -595,7 +601,10 @@ export class Skeleton {
       const tint = colorToTint(slot.color);
 
       if (display.vertices && display.triangles && display.uvs && display.uvs.length > 0) {
-        const item = this.buildMesh(slot, display, region, alpha, tint, blend, index?.ffd.get(slot.name), position);
+        const ffd = index?.ffd.get(slot.name)?.find((track) =>
+          (!track.name || track.name === display.name || track.name === display.path)
+          && (!track.skin || track.skin === this.skinName || (track.skin === 'default' && !this.skinName)));
+        const item = this.buildMesh(slot, display, region, alpha, tint, blend, ffd, position);
         if (item) { items.push(item); itemSlot.push(slotIndex); }
         continue;
       }

@@ -545,6 +545,7 @@ export function useDocumentWorkspace({
     if (!next.skeleton) return null;
     try {
       const instance = new Player(next.skeleton, next.texture ?? null, {
+        onSpinePreviewError: (error) => setNotice(`Spine 原生预览加载失败：${error instanceof Error ? error.message : String(error)}`),
         onAction: (action) => {
           const item = action as { name?: string; gotoAndPlay?: string };
           const label = item.name ?? item.gotoAndPlay ?? 'action';
@@ -638,7 +639,7 @@ export function useDocumentWorkspace({
     activeDocId, changeEditMode, coverTargetRef, docNeedsSave, docSeq, externalPathRef, history, loop, playerRef, projectNameRef, projectRef,
     pushEventToast, refresh, resetTransientSelection, setActiveDocId, setAtlasUrl, setDocuments,
     setError, setFitToken, setHiddenSlots, setHistoryState, setLockedBones, setLockedSlots,
-    setPlayer, setTextureData, setWelcomeActive, speed, workspaceRef,
+    setNotice, setPlayer, setTextureData, setWelcomeActive, speed, workspaceRef,
   ]);
 
   const restoreAutosave = useCallback(() => {

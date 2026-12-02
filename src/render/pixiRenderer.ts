@@ -1,5 +1,5 @@
 import { syncChildOrder } from './childOrder';
-import { Application, Container, Graphics, Mesh, MeshGeometry, Texture, type Buffer } from 'pixi.js';
+import { Application, ColorMatrixFilter, Container, Graphics, Mesh, MeshGeometry, Texture, type Buffer } from 'pixi.js';
 import type { Quad2D } from '../core/slotOutline';
 import type { RenderItem } from '../core/runtime/skeleton';
 import { boneOverlaySignature, drawBoneOverlayLayer } from './boneOverlay';
@@ -80,6 +80,7 @@ interface SlotMesh {
   vertexCount: number;
   /** 建几何时的三角索引：顶点数不变但三角拓扑变了（图片↔4 角点网格）也要重建 */
   indices: Uint32Array;
+  tintFilter?: ColorMatrixFilter;
 }
 
 function sameIndices(a: Uint32Array, b: ArrayLike<number>): boolean {
@@ -710,6 +711,7 @@ export class StageRenderer {
     let entry = target.get(key);
     if (!entry || entry.vertexCount !== vertexCount || !sameIndices(entry.indices, indices)) {
       if (entry) {
+        entry.tintFilter?.destroy();
         entry.mesh.destroy();
         target.delete(key);
       }
@@ -857,9 +859,22 @@ export class StageRenderer {
       }
       if (this.texture) entry.mesh.texture = this.texture;
       entry.mesh.alpha = item.alpha;
-      entry.mesh.tint = item.tint;
       // official slot 混合模式（语料里 107 处全部是 "add"）
-      entry.mesh.blendMode = item.blend as never;
+      if (item.darkTint) {
+        const filter = entry.tintFilter ??= new ColorMatrixFilter();
+        const channels = (color: number) => [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255];
+        const [r, g, b] = channels(item.tint);
+        const [dr, dg, db] = channels(item.darkTint);
+        filter.matrix = [r - dr, 0, 0, 0, dr, 0, g - dg, 0, 0, dg, 0, 0, b - db, 0, db, 0, 0, 0, 1, 0];
+        filter.blendMode = item.blend as never;
+        entry.mesh.tint = 0xffffff;
+        entry.mesh.blendMode = 'normal';
+        if (!entry.mesh.filters?.length) entry.mesh.filters = [filter];
+      } else {
+        if (entry.mesh.filters?.length) entry.mesh.filters = null;
+        entry.mesh.tint = item.tint;
+        entry.mesh.blendMode = item.blend as never;
+      }
       entry.mesh.visible = true;
       order?.push(entry.mesh);
     }
@@ -878,9 +893,9 @@ export class StageRenderer {
 
   destroy(): void {
     try {
-      for (const entry of this.meshes.values()) entry.mesh.destroy();
+      for (const entry of this.meshes.values()) { entry.tintFilter?.destroy(); entry.mesh.destroy(); }
       this.meshes.clear();
-      for (const entry of this.ghostMeshes.values()) entry.mesh.destroy();
+      for (const entry of this.ghostMeshes.values()) { entry.tintFilter?.destroy(); entry.mesh.destroy(); }
       this.ghostMeshes.clear();
       this.hoverOutlinePrimitives = 0;
       if (this.initialized) {

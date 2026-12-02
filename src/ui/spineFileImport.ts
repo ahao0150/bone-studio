@@ -10,15 +10,21 @@ import type { RasterImage } from '../core/raster';
 import { blitRaster } from '../core/raster';
 import { packAtlas, serializeTextureAtlas } from '../core/export/atlas';
 import { parseSpineAtlas, type SpineAtlasPage, type TextureRegion } from '../core/parse/texture';
-import { collectTextureAttachments, synthAtlasText, type SpineJson } from '../core/import/spineCommon';
-import { extractSpineRegion, regionMapFromPages } from '../core/import/spineAtlasImage';
-import { convertSpineRuntime } from '../core/import/spineConvert';
-import { decodePngInBrowser, encodePngInBrowser, isPngBytes } from './pngBrowser';
+import type { SpineJson } from '../core/import/spineCommon';
+import { extractSpineRegion } from '../core/import/spineAtlasImage';
+import { convertLoadedSpine } from '../core/import/spineConvert';
+import { inspectSpineFeatures } from '../core/import/spineFeatures';
+import { loadSpineModule, readSpineRuntime } from '../core/import/spineRuntime';
+import { SPINE_FEATURES, spineInputVersion, type SpineInput } from '../core/import/spineSource';
+import { isAtlasFile, isImageFile } from './fileTypes';
+import { getRelativePath } from './folderFiles';
+import { decodeImageFileInBrowser, encodePngInBrowser } from './pngBrowser';
 
 export interface SpineImportOptions {
   name?: string;
   fps?: number;
   onProgress?: (done: number, total: number) => void;
+  loaded?: LoadedSpineFile;
 }
 
 export interface SpineImportResult {
@@ -36,48 +42,65 @@ export interface SpineImportResult {
 const EMPTY: RasterImage = { width: 4, height: 4, rgba: new Uint8Array(64) };
 const baseName = (p: string) => p.replace(/^.*[/\\]/, '').toLowerCase();
 
+const inspected = new WeakMap<File, Promise<LoadedSpineFile>>();
+type LoadedSpineFile = { input: SpineInput; runtime: ReturnType<typeof readSpineRuntime>; features: string[] };
+
+export function readSpineFile(file: File, json?: SpineJson): Promise<LoadedSpineFile> {
+  const cached = inspected.get(file);
+  if (cached) return cached;
+  const loading = (async () => {
+    const input = json ?? (/\.skel$/i.test(file.name) ? new Uint8Array(await file.arrayBuffer()) : JSON.parse(await file.text()) as SpineJson);
+    const runtime = readSpineRuntime(await loadSpineModule(spineInputVersion(input)), input);
+    const features = Array.from(inspectSpineFeatures(runtime, input), (key) => SPINE_FEATURES[key]);
+    return { input, runtime, features };
+  })();
+  inspected.set(file, loading);
+  return loading;
+}
+
 export async function importSpineFiles(
-  jsonFile: File,
+  skeletonFile: File,
   extraFiles: File[],
   options: SpineImportOptions = {},
 ): Promise<SpineImportResult> {
-  const sk = JSON.parse(await jsonFile.text()) as SpineJson;
-  const name = options.name ?? jsonFile.name.replace(/\.json$/i, '');
+  const { input, runtime } = options.loaded ?? await readSpineFile(skeletonFile);
+  const name = options.name ?? skeletonFile.name.replace(/\.(json|skel)$/i, '');
   const warnings: string[] = [];
-  const textures = collectTextureAttachments(sk).map((t) => t.path);
+  const textures = [...runtime.paths];
   if (!textures.length) warnings.push('骨架里没有可显示的贴图');
 
   // 1) 选覆盖最多的 .atlas
-  let pages: SpineAtlasPage[] | null = null;
-  let pageOf = new Map<string, { page: SpineAtlasPage; region: TextureRegion }>();
-  let best = 0;
-  for (const file of extraFiles.filter((f) => /\.atlas$/i.test(f.name))) {
-    const parsed = parseSpineAtlas(await file.text());
-    const names = new Set(parsed.flatMap((p) => p.regions.map((r) => r.name)));
-    const score = textures.filter((t) => names.has(t)).length;
-    if (score > best) {
-      best = score;
-      pages = parsed;
-      pageOf = new Map();
-      for (const pg of parsed) for (const r of pg.regions) if (!pageOf.has(r.name)) pageOf.set(r.name, { page: pg, region: r });
-    }
+  const required = new Set(textures);
+  const atlases = await Promise.all(extraFiles.filter((f) => isAtlasFile(f.name)).map(async (file) => {
+    const pages = parseSpineAtlas(await file.text());
+    return { pages, score: new Set(pages.flatMap((p) => p.regions.filter((r) => required.has(r.name)).map((r) => r.name))).size };
+  }));
+  atlases.sort((a, b) => b.score - a.score);
+  const pageOf = new Map<string, { page: SpineAtlasPage; region: TextureRegion }>();
+  for (const { pages } of atlases) for (const page of pages) for (const region of page.regions) {
+    if (required.has(region.name) && !pageOf.has(region.name)) pageOf.set(region.name, { page, region });
   }
-  const regions = pages ? regionMapFromPages(pages) : undefined;
-  if (textures.length && !pages) warnings.push('没有可用的 .atlas，贴图按同名 png 放置');
 
   // 2) PNG 解码缓存（占位/损坏的 png 记为 null）
-  const pngFiles = extraFiles.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name));
+  const pngFiles = extraFiles.filter((f) => isImageFile(f.name));
   const decoded = new Map<File, RasterImage | null>();
   const decode = async (file: File): Promise<RasterImage | null> => {
     if (!decoded.has(file)) {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      decoded.set(file, isPngBytes(bytes) ? await decodePngInBrowser(bytes).catch(() => null) : null);
+      decoded.set(file, await decodeImageFileInBrowser(file).catch(() => null));
     }
     return decoded.get(file) ?? null;
   };
   const findPng = (wanted: string): File | undefined => {
+    const path = wanted.replace(/\\/g, '/').toLowerCase().replace(/^\.\//, '');
+    if (path.includes('/')) {
+      const matching = pngFiles.find((file) => {
+        const candidate = `/${getRelativePath(file).replace(/\\/g, '/').toLowerCase()}`;
+        return candidate.endsWith(`/${path}`) || candidate.replace(/\.(png|jpe?g|webp)$/i, '').endsWith(`/${path}`);
+      });
+      if (matching) return matching;
+    }
     const b = baseName(wanted);
-    return pngFiles.find((f) => baseName(f.name) === b) ?? pngFiles.find((f) => baseName(f.name) === `${b}.png`);
+    return pngFiles.find((f) => baseName(f.name) === b) ?? pngFiles.find((f) => baseName(f.name).replace(/\.(png|jpe?g|webp)$/i, '') === b);
   };
 
   // 3) 逐张贴图还原
@@ -86,10 +109,10 @@ export async function importSpineFiles(
   for (const path of textures) {
     let img: RasterImage | null = null;
     const hit = pageOf.get(path);
-    if (hit && pages) {
-      const pagesWithFile = findPng(hit.page.imagePath) ?? (pages.length === 1 ? pngFiles[0] : undefined);
+    if (hit) {
+      const pagesWithFile = findPng(hit.page.imagePath) ?? (pngFiles.length === 1 ? pngFiles[0] : undefined);
       const pageRaster = pagesWithFile ? await decode(pagesWithFile) : null;
-      if (pageRaster) img = extractSpineRegion(pageRaster, hit.region);
+      if (pageRaster) img = extractSpineRegion(pageRaster, hit.region, hit.page.pma);
     }
     if (!img) {
       const direct = findPng(path);
@@ -116,10 +139,9 @@ export async function importSpineFiles(
 
   try {
     // 5) 动态加载官方运行时并转换
-    const spine = await import('@esotericsoftware/spine-core');
-    const atlasText = synthAtlasText(images.map((i) => ({ path: i.name, width: i.img.width, height: i.img.height })));
-    const result = convertSpineRuntime(spine, sk, atlasText, {
-      name, fps: options.fps ?? 24, regions, onProgress: options.onProgress,
+    const dimensions = new Map(images.map((i) => [i.name, i.img]));
+    const result = convertLoadedSpine(runtime, input, (path) => dimensions.get(path), {
+      name, fps: options.fps, onProgress: options.onProgress,
     });
     return {
       name, skeleton: result.ske, texture, imageUrl,

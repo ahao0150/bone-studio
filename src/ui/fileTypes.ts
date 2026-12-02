@@ -9,11 +9,11 @@
 
 /** 支持的文件扩展名（小写，不含点） */
 export const FILE_EXTENSIONS = {
-  skeleton: ['json', 'dbbin', 'dbproj'],
+  skeleton: ['json', 'dbbin', 'dbproj', 'skel'],
   zip: ['zip'],
   texture: ['json'],
   image: ['png', 'jpg', 'jpeg', 'webp'],
-  atlas: ['atlas'],
+  atlas: ['atlas', 'atlas.txt'],
   plugin: ['json', 'js', 'mjs'],
   reference: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
 } as const;
@@ -23,6 +23,7 @@ export const MIME_TYPES: Record<string, string> = {
   json: 'application/json',
   dbbin: 'application/octet-stream',
   dbproj: 'application/octet-stream',
+  skel: 'application/octet-stream',
   zip: 'application/zip',
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -31,6 +32,7 @@ export const MIME_TYPES: Record<string, string> = {
   gif: 'image/gif',
   bmp: 'image/bmp',
   atlas: 'text/plain',
+  'atlas.txt': 'text/plain',
   js: 'text/javascript',
   mjs: 'text/javascript',
 };

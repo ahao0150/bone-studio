@@ -1,106 +1,144 @@
-/**
- * Spine 动画 → DB 关键帧（逐帧烘焙）。
- *
- * 用官方运行时把每条动画按 `fps` 采样成 DB 的 rotate/translate/scale/display/color 帧，
- * IK 与 transform 约束的结果都烘进骨骼姿态里，DB 侧不需要再求解。
- * 与 Node 版 `pipelineImport` 的采样逻辑一致，只多了进度回调。
- */
-import type { SpineJson, SpineModule, SpineSkeleton, SpineSkeletonData } from './spineCommon';
-import { attachmentNames, r2 } from './spineCommon';
+import type { DbAnimationData, DbBoneTimeline, DbFfdTimeline, DbIkConstraintData } from '../types';
+import { encodeOrder } from '../zorderRemap';
+import { dbSpineColor, type SpineLayout } from './spineBind';
+import { drawSlots, type RuntimeAnimation, type RuntimeConstraint, type RuntimeTimeline, type SpineRuntime } from './spineRuntimeTypes';
 
-export interface BakeOptions {
-  fps?: number;
-  /** 每烘焙完一条动画调用一次 */
-  onProgress?: (done: number, total: number) => void;
+function ikData(runtime: SpineRuntime): RuntimeConstraint[] {
+  return runtime.data.ikConstraints ?? (runtime.data.constraints ?? []).filter((c) => runtime.is(c, 'IkConstraintData'));
 }
 
-export interface BakeResult {
-  animation: unknown[];
-  frames: number;
-}
-
-export function bakeSpineAnimations(
-  spine: SpineModule,
-  sk: SpineJson,
-  data: SpineSkeletonData,
-  runtime: SpineSkeleton,
-  options: BakeOptions = {},
-): BakeResult {
-  const fps = options.fps ?? 24;
-  const s = runtime;
-  let frames = 0;
-  const total = data.animations.length;
-  const animation = data.animations.map((an, animIndex) => {
-    const st = new spine.AnimationState(new spine.AnimationStateData(data));
-    st.setAnimation(0, an.name, false);
-    const n = Math.max(1, Math.round(an.duration * fps));
-    frames += n + 1;
-    const rec: Record<string, number[][]> = {};
-    const sl: Record<string, number[][]> = {};
-    for (let f = 0; f <= n; f++) {
-      if (f) st.update(1 / fps);
-      s.setToSetupPose();
-      st.apply(s);
-      s.updateWorldTransform(spine.Physics.none);
-      s.bones.forEach((b) => {
-        const d = b.data;
-        (rec[d.name] ??= []).push([b.arotation - d.rotation, b.ax - d.x, b.ay - d.y, b.ascaleX / (d.scaleX || 1), b.ascaleY / (d.scaleY || 1)]);
-      });
-      s.slots.forEach((q) => {
-        const a = q.getAttachment();
-        const names = attachmentNames(sk, q.data.name);
-        (sl[q.data.name] ??= []).push([a ? names.indexOf(a.name) : -1, q.color.r, q.color.g, q.color.b, q.color.a]);
-      });
-    }
-    const o: Record<string, unknown> & { bone: unknown[]; slot: unknown[] } = {
-      name: an.name, duration: n, playTimes: /idle|walk|run/.test(an.name) ? 0 : 1, bone: [], slot: [],
+export function convertSpineIk(runtime: SpineRuntime): DbIkConstraintData[] {
+  return ikData(runtime).map((c) => {
+    const setup = c.setupPose ?? c;
+    return {
+      name: c.name, bone: c.bones[c.bones.length - 1].name, target: c.target.name,
+      chain: c.bones.length - 1, bendPositive: setup.bendDirection < 0, weight: setup.mix,
     };
-    for (const [bn, rr] of Object.entries(rec)) {
-      const e: Record<string, unknown> = { name: bn };
-      const ch = (k: number, def: number) => rr.some((x) => Math.abs(x[k] - def) > 0.01);
-      const fr = (fn: (x: number[]) => Record<string, number>) =>
-        rr.map((x, i) => ({ duration: i < rr.length - 1 ? 1 : 0, tweenEasing: 0, ...fn(x) }));
-      if (ch(0, 0)) e.rotateFrame = fr((x) => ({ rotate: r2(-x[0]) }));
-      if (ch(1, 0) || ch(2, 0)) e.translateFrame = fr((x) => ({ x: r2(x[1]), y: r2(-x[2]) }));
-      if (ch(3, 1) || ch(4, 1)) e.scaleFrame = fr((x) => ({ x: +x[3].toFixed(4), y: +x[4].toFixed(4) }));
-      if (Object.keys(e).length > 1) o.bone.push(e);
-    }
-    for (const [sn, rr] of Object.entries(sl)) {
-      const e: Record<string, unknown> = { name: sn };
-      const slotJson = (sk.slots ?? []).find((q) => q.name === sn);
-      const names = attachmentNames(sk, sn);
-      const setup = slotJson?.attachment ? Math.max(0, names.indexOf(slotJson.attachment)) : 0;
-      if (rr.some((x) => x[0] !== setup)) {
-        const segs: Array<{ duration: number; value: number }> = [];
-        rr.forEach((x, i) => {
-          const last = segs[segs.length - 1];
-          if (last && last.value === x[0] && i < rr.length - 1) last.duration++;
-          else segs.push({ duration: i < rr.length - 1 ? 1 : 0, value: x[0] });
-        });
-        e.displayFrame = segs;
-      }
-      if (rr.some((x) => x.slice(1).some((c) => Math.abs(c - 1) > 0.01))) {
-        e.colorFrame = rr.map((x, i) => ({
-          duration: i < rr.length - 1 ? 1 : 0, tweenEasing: 0,
-          value: { rM: Math.round(x[1] * 100), gM: Math.round(x[2] * 100), bM: Math.round(x[3] * 100), aM: Math.round(x[4] * 100) },
-        }));
-      }
-      if (Object.keys(e).length > 1) o.slot.push(e);
-    }
-    const dro = (sk.animations?.[an.name] as { drawOrder?: Array<{ time?: number; offsets?: Array<{ slot: string; offset: number }> }> } | undefined)?.drawOrder;
-    if (dro?.length) {
-      const si = new Map((sk.slots ?? []).map((q, i) => [q.name, i]));
-      const fr: Array<Record<string, unknown>> = [];
-      const keys = dro.map((k) => ({ f: Math.round((k.time ?? 0) * fps), z: (k.offsets ?? []).flatMap((q) => [si.get(q.slot) ?? 0, q.offset]) }));
-      if (keys[0].f > 0) fr.push({ duration: keys[0].f });
-      keys.forEach((k, i) => {
-        const nf = i < keys.length - 1 ? keys[i + 1].f : n;
-        fr.push({ duration: Math.max(0, nf - k.f), ...(k.z.length ? { zOrder: k.z } : {}) });
+  });
+}
+
+function frameList<T>(keys: Map<number, T>, end: number) {
+  const list = [...keys].sort(([a], [b]) => a - b);
+  return list.map(([time, value], i) => ({ duration: (list[i + 1]?.[0] ?? end) - time, value }));
+}
+
+function deformTracks(runtime: SpineRuntime, animation: RuntimeAnimation, layout: SpineLayout, fps: number, end: number): DbFfdTimeline[] {
+  const result: DbFfdTimeline[] = [];
+  for (const track of animation.timelines) {
+    if (!runtime.is(track, 'DeformTimeline')) continue;
+    const attachment = track.getAttachment?.() ?? track.attachment;
+    if (!attachment || attachment.bones) continue;
+    const refs = layout.references.get(attachment);
+    const times = track.frames;
+    const vertices = track.vertices ?? track.frameVertices;
+    if (!refs || !times?.length || !vertices?.length) continue;
+    let key = 0;
+    const frames = Array.from({ length: end + 1 }, (_, frame) => {
+      const time = frame === end ? animation.duration : frame / fps;
+      while (key + 1 < times.length && times[key + 1] <= time + 1e-7) key++;
+      const from = vertices[key];
+      const to = vertices[key + 1];
+      const start = times[key];
+      const pct = to && time >= start ? deformProgress(runtime, track, key, time, (time - start) / (times[key + 1] - start)) : 0;
+      const offsets = Array.from(attachment.vertices, (base, i) => {
+        if (time < start - 1e-7) return 0;
+        const value = from[i] + ((to?.[i] ?? from[i]) - from[i]) * pct - base;
+        return i % 2 ? -value : value;
       });
-      o.zOrder = { frame: fr };
+      return { duration: frame < end ? 1 : 0, vertices: offsets };
+    });
+    for (const ref of refs) result.push({ ...ref, frame: frames.map((frame) => ({ ...frame, vertices: frame.vertices.slice() })) });
+  }
+  return result;
+}
+
+function deformProgress(runtime: SpineRuntime, track: RuntimeTimeline, frame: number, time: number, ratio: number): number {
+  const curve = track.getCurvePercent;
+  if (!curve) return ratio;
+  return runtime.version === '3.8' ? curve.call(track, frame, ratio) : curve.call(track, time, frame);
+}
+
+export function bakeSpineAnimations(runtime: SpineRuntime, layout: SpineLayout, fps: number, onProgress?: (done: number, total: number) => void) {
+  const { data } = runtime;
+  const skeleton = runtime.create();
+  let frames = 0;
+  const animation = data.animations.map((anim, index): DbAnimationData => {
+    const end = Math.max(1, Math.round(anim.duration * fps));
+    frames += end + 1;
+    const bones = data.bones.map(() => [] as number[][]);
+    const colors = data.slots.map(() => [] as ReturnType<typeof dbSpineColor>[]);
+    const ik = skeleton.ikConstraints ?? skeleton.constraints?.filter((c) => runtime.is(c.data, 'IkConstraintData')) ?? [];
+    const ikSamples = ik.map(() => [] as Array<{ weight: number; bendPositive: boolean }>);
+    const draw = new Map<number, number[]>();
+    let previousOrder = data.slots.map((s) => s.index);
+    for (let f = 0; f <= end; f++) {
+      runtime.apply(skeleton, anim, f === end ? anim.duration : f / fps, -1);
+      skeleton.bones.forEach((b, i) => {
+        const p = b.pose ?? b;
+        const d = b.data.setupPose ?? b.data;
+        bones[i].push([
+          p.x - d.x, d.y - p.y,
+          d.rotation + d.shearX - p.rotation - p.shearX,
+          d.shearY - d.shearX - p.shearY + p.shearX,
+          p.scaleX / (d.scaleX || 1), p.scaleY / (d.scaleY || 1),
+        ]);
+      });
+      skeleton.slots.forEach((s, i) => colors[i].push(dbSpineColor((s.appliedPose ?? s).color)));
+      ik.forEach((c, i) => {
+        const p = 'appliedPose' in c ? c.appliedPose as RuntimeConstraint : c;
+        ikSamples[i].push({ weight: p.mix, bendPositive: p.bendDirection < 0 });
+      });
+      const order = drawSlots(skeleton).map((s) => s.data.index);
+      if (order.some((id, i) => id !== previousOrder[i])) {
+        if (!draw.size && f > 0) draw.set(0, []);
+        draw.set(f, encodeOrder(order, data.slots.length) ?? []);
+        previousOrder = order;
+      }
     }
-    options.onProgress?.(animIndex + 1, total);
-    return o;
+    const sample = <T, U extends object>(list: T[], fn: (value: T) => U) => list.map((value, i) => ({ duration: i < end ? 1 : 0, ...fn(value) }));
+    const result: DbAnimationData = { name: anim.name, duration: end, playTimes: /idle|walk|run/.test(anim.name) ? 0 : 1, bone: [], slot: [] };
+    bones.forEach((keys, i) => {
+      const changed = (channel: number, setup = 0) => keys.some((k) => Math.abs(k[channel] - setup) > 1e-6);
+      const track: DbBoneTimeline = { name: data.bones[i].name };
+      if (changed(0) || changed(1)) track.translateFrame = sample(keys, ([x, y]) => ({ x, y }));
+      if (changed(2) || changed(3)) track.rotateFrame = sample(keys, (k) => ({ rotate: k[2], skew: k[3] }));
+      if (changed(4, 1) || changed(5, 1)) track.scaleFrame = sample(keys, (k) => ({ x: k[4], y: k[5] }));
+      if (track.translateFrame || track.rotateFrame || track.scaleFrame) result.bone!.push(track);
+    });
+    data.slots.forEach((slot, i) => {
+      const attachmentTrack = anim.timelines.find((t) => t.slotIndex === i && t.attachmentNames);
+      const times = attachmentTrack?.frames;
+      const timeline = { name: slot.name } as NonNullable<DbAnimationData['slot']>[number];
+      if (times?.length) {
+        const setup = layout.names[i].get(slot.attachmentName ?? '') ?? -1;
+        const keys = new Map([[0, setup]]);
+        Array.from(times).forEach((time, j) => keys.set(Math.min(end, Math.round(time * fps)), layout.names[i].get(attachmentTrack!.attachmentNames![j] ?? '') ?? -1));
+        timeline.displayFrame = frameList(keys, end);
+      }
+      const setup = dbSpineColor((slot.setupPose ?? slot).color);
+      if (colors[i].some((c) => c.aM !== setup.aM || c.rM !== setup.rM || c.gM !== setup.gM || c.bM !== setup.bM)) {
+        timeline.colorFrame = sample(colors[i], (value) => ({ value }));
+      }
+      if (timeline.displayFrame || timeline.colorFrame) result.slot!.push(timeline);
+    });
+    result.ik = ikSamples.flatMap((keys, i) => {
+      const d = ik[i].data.setupPose ?? ik[i].data;
+      return keys.some((k) => k.weight !== d.mix || k.bendPositive !== (d.bendDirection < 0))
+        ? [{ name: ik[i].data.name, frame: sample(keys, (key) => key) }] : [];
+    });
+    const ffd = deformTracks(runtime, anim, layout, fps, end);
+    if (ffd.length) result.ffd = ffd;
+    if (draw.size) result.zOrder = { frame: frameList(draw, end).map(({ duration, value }) => ({ duration, zOrder: value })) };
+    const events = new Map<number, unknown[]>([[0, []]]);
+    for (const track of anim.timelines) for (const event of track.events ?? []) {
+      const at = Math.min(end, Math.round(event.time * fps));
+      const list = events.get(at) ?? [];
+      list.push({ type: 10, name: event.data.name });
+      events.set(at, list);
+    }
+    if ([...events.values()].some((list) => list.length)) result.frame = frameList(events, end).map(({ duration, value }) => ({ duration, actions: value }));
+    onProgress?.(index + 1, data.animations.length);
+    return result;
   });
   return { animation, frames };
 }

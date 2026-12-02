@@ -33,7 +33,7 @@ export const EXPORT_DATA_TYPES: ExportDataTypeDef[] = [
   {
     id: 'spine',
     label: 'Spine',
-    versions: [{ id: '4.2', label: '4.2（默认）' }, { id: '4.1', label: '4.1' }, { id: '3.6.52', label: '3.6.52（旧版）' }],
+    versions: [{ id: '4.2', label: '4.2（默认）' }, { id: '4.3', label: '4.3' }, { id: '3.8', label: '3.8' }, { id: '4.1', label: '4.1' }, { id: '3.6.52', label: '3.6.52（旧版）' }],
     zip: true,
   },
 ];
@@ -52,12 +52,12 @@ export interface ExportRequest {
 }
 
 /** 按官方命名约定列出将要生成的文件（对话框「生成」下方的清单与实际写出共用这一份）。 */
-export function exportFileNames(request: Pick<ExportRequest, 'type' | 'name' | 'data' | 'texture' | 'zip'>, hasTexture: boolean): string[] {
+export function exportFileNames(request: Pick<ExportRequest, 'type' | 'name' | 'data' | 'texture' | 'zip'>, hasTexture: boolean, spineExtension = 'json'): string[] {
   const { type, name } = request;
   const texture = request.texture && hasTexture;
   const files: string[] = [];
   if (type === 'spine') {
-    if (request.data) files.push(`${name}.json`);
+    if (request.data) files.push(`${name}.${spineExtension}`);
     if (texture) files.push(`${name}.atlas`, `${name}.png`);
   } else {
     if (request.data) files.push(type === 'dbbin' ? `${name}_ske.dbbin` : `${name}_ske.json`);

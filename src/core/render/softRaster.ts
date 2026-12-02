@@ -95,6 +95,8 @@ export function renderItems(items: RenderItem[], pages: RasterImage[], options: 
     const tris = item.kind === 'mesh' ? item.triangles : [0, 1, 2, 0, 2, 3];
     const P = item.positions, U = item.uvs;
     const tr = ((item.tint >> 16) & 255) / 255, tg = ((item.tint >> 8) & 255) / 255, tb = (item.tint & 255) / 255;
+    const dark = item.darkTint ?? 0;
+    const dr = ((dark >> 16) & 255) / 255, dg = ((dark >> 8) & 255) / 255, db = (dark & 255) / 255;
     const alpha = item.alpha;
     const additive = item.blend === 'add';
     if (alpha <= 0) continue;
@@ -125,7 +127,9 @@ export function renderItems(items: RenderItem[], pages: RasterImage[], options: 
           const sa = (texel[3] / 255) * alpha;
           if (sa <= 0.001) continue;
           const o = (y * width + x) * 4;
-          const sr = texel[0] * tr * alpha, sg = texel[1] * tg * alpha, sb = texel[2] * tb * alpha;
+          const sr = (texel[0] * tr + (texel[3] - texel[0]) * dr) * alpha;
+          const sg = (texel[1] * tg + (texel[3] - texel[1]) * dg) * alpha;
+          const sb = (texel[2] * tb + (texel[3] - texel[2]) * db) * alpha;
           if (additive) {
             acc[o] += sr; acc[o + 1] += sg; acc[o + 2] += sb;
           } else {

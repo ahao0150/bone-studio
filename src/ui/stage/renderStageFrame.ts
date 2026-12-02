@@ -109,10 +109,9 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
     const keep = (list: RenderItem[]) => (hidden.size > 0 ? list.filter((entry) => !hidden.has(entry.slot)) : list);
     const batches: Array<{ key: string; items: RenderItem[] }> = [];
     const collectGhost = (key: string, frame: number, tint: number, alpha: number) => {
-      player.skeleton.update(player.animation, frame);
       const list: RenderItem[] = [];
-      for (const entry of player.skeleton.getRenderItems(player.atlas, player.animation, frame)) {
-        list.push({ ...entry, tint, alpha: entry.alpha * alpha } as RenderItem);
+      for (const entry of player.renderItemsAt(frame)) {
+        list.push({ ...entry, tint, darkTint: undefined, alpha: entry.alpha * alpha });
       }
       batches.push({ key, items: keep(list) });
     };
@@ -126,7 +125,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       if (onionPrevOn) for (let step = 1; step <= before; step++) collectGhost(`prev${step}`, step === 1 ? frames.prev : wrap(Math.round(at) - step), 0xff7a7a, fade(step, before));
       if (onionNextOn) for (let step = 1; step <= after; step++) collectGhost(`next${step}`, step === 1 ? frames.next : wrap(Math.round(at) + step), 0x7ab8ff, fade(step, after));
     }
-    player.skeleton.update(player.animation, at);
+    player.applyPose();
     renderer.drawGhosts(batches);
     ghostCount = batches.reduce((sum, batch) => sum + batch.items.length, 0);
     ghostMeshCount = renderer.ghostVisibleCount();

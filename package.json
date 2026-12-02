@@ -53,6 +53,8 @@
   },
   "devDependencies": {
     "@esotericsoftware/spine-core": "~4.2.0",
+    "@pixi-spine/base": "4.0.6",
+    "@pixi-spine/runtime-3.8": "4.0.6",
     "@types/node": "^22.10.2",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
@@ -61,6 +63,7 @@
     "electron-builder": "^26.18.0",
     "puppeteer-core": "^25.13.0",
     "spine-core-41": "npm:@esotericsoftware/spine-core@~4.1.0",
+    "spine-core-43": "npm:@esotericsoftware/spine-core@4.3.13",
     "typescript": "^5.7.2",
     "vite": "^6.0.7",
     "vitest": "^2.1.8"

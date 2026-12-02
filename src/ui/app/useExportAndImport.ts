@@ -7,7 +7,8 @@ import { importImageIntoAtlas } from '../../core/assetImport';
 import { encodeDbbin } from '../../core/export/dbbin';
 import { serializeSpineAtlas } from '../../core/export/atlas';
 import { serializeSpineSkeleton } from '../../core/export/spine';
-import { exportSpine4 } from '../../core/export/spine4';
+import { exportSpineAsset } from '../../core/export/spineAsset';
+import { assertDragonBonesExport, serializeDragonBonesExport, type SpineVersion } from '../../core/import/spineSource';
 import { buildZip } from '../../core/export/zip';
 import { serializeSkeletonData } from '../../core/parse/ske';
 import { parseTextureAtlas } from '../../core/parse/texture';
@@ -452,9 +453,9 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     const files: Array<{ name: string; blob: Blob }> = [];
     const json = (text: string) => new Blob([text], { type: 'application/json' });
     try {
+      if (type !== 'spine') assertDragonBonesExport(current.doc.raw);
       const png = request.texture && atlasUrl ? await fetch(atlasUrl).then((response) => response.blob()) : null;
       if (type === 'spine' && (request.version ?? '4.2') !== '3.6.52') {
-        const doc = JSON.parse(serializeSkeletonData(current.doc));
         let tex = textureData ? { ...textureData, imagePath: `${name}.png` } : null;
         if (tex && png && !(tex.width && tex.height)) {
           const bitmap = await createImageBitmap(png);
@@ -464,15 +465,17 @@ export function useExportAndImport(params: UseExportAndImportParams) {
             bitmap.close();
           }
         }
-        const result = exportSpine4(doc, {
-          armature: current.skeleton.armature.name, version: request.version === '4.1' ? '4.1' : '4.2', texture: tex, images: './',
+        const result = exportSpineAsset(current.doc.raw, {
+          armature: current.skeleton.armature.name, version: request.version as SpineVersion | undefined, texture: tex, images: './',
         });
-        if (request.data) files.push({ name: `${name}.json`, blob: json(JSON.stringify(result.json)) });
+        if (request.data) files.push({ name: `${name}.${result.extension}`, blob: result.extension === 'json'
+          ? json(JSON.stringify(result.json)) : new Blob([result.bytes as BlobPart], { type: 'application/octet-stream' }) });
         if (png && tex) {
           files.push({ name: `${name}.atlas`, blob: new Blob([result.atlas], { type: 'text/plain' }) });
           files.push({ name: `${name}.png`, blob: png });
         }
       } else if (type === 'spine') {
+        if (current.skeleton.armature.spineSource?.features.length) throw new Error('请按源版本导出 Spine 专有特性。');
         if (request.data) {
           const armature = current.skeleton.armature;
           const spine = serializeSpineSkeleton({ armature: [armature] } as never, {
@@ -510,12 +513,11 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         }
       } else {
         if (request.data) {
-          const text = serializeSkeletonData(current.doc);
           if (type === 'dbbin') {
-            const bytes = encodeDbbin(JSON.parse(text));
+            const bytes = encodeDbbin(current.doc.raw);
             files.push({ name: `${name}_ske.dbbin`, blob: new Blob([bytes as unknown as BlobPart], { type: 'application/octet-stream' }) });
           } else {
-            files.push({ name: `${name}_ske.json`, blob: json(text) });
+            files.push({ name: `${name}_ske.json`, blob: json(serializeDragonBonesExport(current.doc.raw)) });
           }
         }
         if (png) {

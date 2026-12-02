@@ -1,12 +1,13 @@
 /**
  * 「文件 → 导入数据到项目…」对话框（官方 `Menu.File.Import` / `Import.*`）。
- * 支持 DragonBones JSON / DBBIN / DBPROJ / ZIP、Spine 4.x 与 BoneStudio 工程包；
+ * 支持 DragonBones JSON / DBBIN / DBPROJ / ZIP、Spine 与 BoneStudio 工程包；
  * 欢迎页与编辑页均可打开，支持「导入到当前项目」或「导入到新项目」以及文件/文件夹拖拽。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { Icon } from './icons';
 import { FOLDER_INPUT_ATTRS, collectDroppedFiles, resolveDbprojCompanionFiles } from './folderFiles';
 import { inspectImportFiles, type ImportPackagePreview } from './packageImport';
+import { ACCEPT_IMPORT_DATA } from './fileTypes';
 
 export interface ImportDataCommit {
   mode: 'current' | 'new';
@@ -22,7 +23,6 @@ export interface ImportDataDialogProps {
   onClose: () => void;
 }
 
-const IMPORT_ACCEPT = '.json,.JSON,.dbbin,.DBBIN,.dbproj,.DBPROJ,.zip,.ZIP,.atlas,.ATLAS,.png,.PNG,.jpg,.JPG,.jpeg,.JPEG,.webp,.WEBP';
 const ROLE_LABELS: Record<string, string> = {
   skeleton: '骨架', texture: '图集', atlas: 'Atlas', image: '贴图', project: '工程', zip: '压缩包', ignored: '忽略',
 };
@@ -205,7 +205,7 @@ export function ImportDataDialog({ hasActiveProject, existingArmatures, onImport
               ref={fileInputRef}
               type="file"
               multiple
-              accept={IMPORT_ACCEPT}
+              accept={ACCEPT_IMPORT_DATA}
               data-import-file-input=""
               style={{ display: 'none' }}
               onChange={(event) => { replaceFiles(event.target.files); event.target.value = ''; }}
@@ -214,7 +214,7 @@ export function ImportDataDialog({ hasActiveProject, existingArmatures, onImport
               ref={addMoreInputRef}
               type="file"
               multiple
-              accept={IMPORT_ACCEPT}
+              accept={ACCEPT_IMPORT_DATA}
               style={{ display: 'none' }}
               onChange={(event) => { appendFiles(event.target.files); event.target.value = ''; }}
             />
@@ -241,7 +241,7 @@ export function ImportDataDialog({ hasActiveProject, existingArmatures, onImport
                 <div className="import-formats-list">
                   <div>DragonBones 数据文件（_ske.json、_ske.dbbin，可同选 _tex.json + .png）</div>
                   <div>DragonBones 工程 / 数据包（.dbproj、.zip）</div>
-                  <div>Spine 4.x 数据（.json + .atlas + .png，自动烘焙动画）</div>
+                  <div>Spine 3.8、4.2、4.3 数据（.json 或 .skel，可同选图集与贴图）</div>
                   <div>BoneStudio 工程包（.bonestudio.json，含骨架与贴图）</div>
                   <div className="import-formats-hint">
                     提示：浏览器无法自动读取同目录的配套贴图，建议多选整组文件、点「文件夹…」、导入 .zip 或直接把文件夹拖到这里。

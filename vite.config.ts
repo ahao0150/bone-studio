@@ -124,10 +124,10 @@ export default defineConfig({
    * 提前声明成预打包依赖，dev server 启动即完成优化，这个报错就不会再出现。
    */
   optimizeDeps: {
-    include: ['@esotericsoftware/spine-core', 'spine-core-41'],
+    include: ['@esotericsoftware/spine-core', 'spine-core-41', 'spine-core-43', '@pixi-spine/runtime-3.8', '@pixi-spine/base'],
   },
   // build:mcp 把 spine-core 打进 dist-mcp/server.js：只拉代码没 npm install 新依赖时 server 也能启动
-  ssr: { noExternal: ['@esotericsoftware/spine-core'] },
+  ssr: { noExternal: ['@esotericsoftware/spine-core', 'spine-core-41', 'spine-core-43', /^@pixi(?:-spine)?\//, 'ismobilejs', 'eventemitter3', 'earcut'] },
   build: {
     target: 'es2022',
     // 首屏体积预算（M6）：把渲染器与框架从入口 chunk 里拆出去，入口只留应用本身。

@@ -10,6 +10,7 @@
  */
 import type { DbArmatureData, DbSkeletonData } from './types';
 import type { SkeletonDoc } from './parse/ske';
+import { spineProjectionRevision } from './import/spineSource';
 import { emptySkeleton, emptySheetSkeleton } from './project/newProject';
 
 /** 新建元件时可用的类型。官方还有「主舞台 / 影片剪辑」，那两个依赖 舞台工程，不在本仓库范围。 */
@@ -105,6 +106,8 @@ export function mergeSkeletonDoc(
 export function remapArmatureRegionNames(armatures: DbArmatureData[], renameMap: Map<string, string>): void {
   if (renameMap.size === 0) return;
   for (const armature of armatures) {
+    const source = armature.spineSource;
+    const unchanged = source && source.revision === spineProjectionRevision(armature);
     for (const skin of armature.skin ?? []) {
       for (const slot of skin.slot ?? []) {
         for (const display of slot.display ?? []) {
@@ -116,15 +119,22 @@ export function remapArmatureRegionNames(armatures: DbArmatureData[], renameMap:
           ) {
             continue;
           }
-          if (display.path) {
+            if (display.path !== undefined) {
             const mapped = renameMap.get(display.path);
             if (mapped) display.path = mapped;
           } else if (display.name) {
             const mapped = renameMap.get(display.name);
-            if (mapped) display.name = mapped;
+              if (mapped) {
+                if (source) display.path = mapped;
+                else display.name = mapped;
+              }
           }
         }
       }
+    }
+    if (source) {
+      for (const region of source.regions) region.alias = renameMap.get(region.alias ?? region.path) ?? region.alias;
+      if (unchanged) source.revision = spineProjectionRevision(armature);
     }
   }
 }

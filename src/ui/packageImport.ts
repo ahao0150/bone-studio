@@ -6,13 +6,14 @@
  * - DragonBones 二进制 (`*_ske.dbbin` + 可选 `*_tex.json` + `.png`)
  * - DragonBones 工程 (`.dbproj`，JSON 或 AMF3 + 可选纹理)
  * - BoneStudio 自包含工程包 (`.bonestudio.json`，内嵌骨架、图集与贴图 dataURL)
- * - Spine 4.x JSON (+ `.atlas` + `.png`，自动转换并烘焙动画；3.x 对象型 skins 兼容归一化)
+ * - Spine JSON 或 `.skel`（3.8 / 4.2 / 4.3，可附图集和贴图）
  * - ZIP 数据包 (`.zip`，自动解包 STORE / DEFLATE 后走同一识别管线)
  */
 import type { DbArmatureData, DbTextureAtlasData } from '../core/types';
 import { remapArmatureRegionNames } from '../core/armatureEdit';
 import { packAtlas, serializeTextureAtlas, type AtlasSource } from '../core/export/atlas';
-import { collectTextureAttachments, type SpineJson } from '../core/import/spineCommon';
+import type { SpineJson } from '../core/import/spineCommon';
+import type { readSpineFile } from './spineFileImport';
 import { classifyJsonFile } from '../core/import/spineDetect';
 import { decodeDbbin } from '../core/parse/dbbinDecode';
 import { parseSpineAtlas, parseTextureAtlas, type TextureAtlas } from '../core/parse/texture';
@@ -90,7 +91,7 @@ interface AnalyzedPackage {
   dbproj: { file: File; project: Record<string, unknown>; skeleton: Record<string, unknown> } | null;
   dbbin: { file: File; skeleton: Record<string, unknown> } | null;
   dbJson: { file: File; skeleton: Record<string, unknown> } | null;
-  spine: { file: File; json: SpineJson } | null;
+  spine: { file: File; loaded: Awaited<ReturnType<typeof readSpineFile>> } | null;
   texture: { file: File; data: DbTextureAtlasData } | null;
   textures: Array<{ file: File; data: DbTextureAtlasData }>;
   atlasFiles: Array<{ file: File; regionCount: number; regionNames: Set<string> }>;
@@ -102,7 +103,7 @@ const shortName = (p: string) => p.replace(/^.*[/\\]/, '');
 function deriveProjectName(filename: string, fallback?: string): string {
   const clean = shortName(filename)
     .replace(/\.bonestudio\.json$/i, '')
-    .replace(/(_ske)?\.(json|dbbin|dbproj|zip)$/i, '')
+    .replace(/(_ske)?\.(json|dbbin|dbproj|skel|zip)$/i, '')
     .trim();
   return clean || fallback || 'project';
 }
@@ -371,6 +372,22 @@ async function analyzeFiles(inputFiles: File[]): Promise<AnalyzedPackage> {
   }
 
   for (const file of state.expandedFiles) {
+    const addSpine = async (json?: SpineJson) => {
+      try {
+        const io = await import('./spineFileImport');
+        const loaded = await io.readSpineFile(file, json);
+        state.spine ??= { file, loaded };
+        const { version, data } = loaded.runtime;
+        state.fileRoles.push({ name: file.name, role: 'skeleton', detail: `Spine ${data.version || version} · ${data.animations.length} 条动画` });
+      } catch (error) {
+        state.fileRoles.push({ name: file.name, role: 'ignored', detail: 'Spine 解析失败' });
+        state.errors.push(`${file.name}：${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    if (/\.skel$/i.test(file.name)) {
+      await addSpine();
+      continue;
+    }
     if (isImageFile(file.name)) {
       state.images.push(file);
       state.fileRoles.push({ name: file.name, role: 'image' });
@@ -469,14 +486,7 @@ async function analyzeFiles(inputFiles: File[]): Promise<AnalyzedPackage> {
         state.textures.push({ file, data: tex });
         state.fileRoles.push({ name: file.name, role: 'texture', detail: `${tex.SubTexture?.length ?? 0} 个切片` });
       } else if (kind === 'spine') {
-        const sk = json as SpineJson;
-        state.spine ??= { file, json: sk };
-        const ver = sk.skeleton?.spine ? ` ${sk.skeleton.spine}` : '';
-        const animCount = Object.keys(sk.animations ?? {}).length;
-        state.fileRoles.push({ name: file.name, role: 'skeleton', detail: `Spine${ver} · ${animCount} 条动画` });
-        if (sk.skins && !Array.isArray(sk.skins)) {
-          state.warnings.push('检测到 Spine 3.x 对象型皮肤，将自动兼容转换（部分旧版动画曲线可能需在 Spine 4.x 重新导出）');
-        }
+        await addSpine(json as SpineJson);
       } else {
         state.fileRoles.push({ name: file.name, role: 'ignored', detail: '非支持的 JSON 格式' });
       }
@@ -577,8 +587,8 @@ function selectPrimary(state: AnalyzedPackage): {
   }
 
   if (state.spine) {
-    const { file, json } = state.spine;
-    const needed = collectTextureAttachments(json).map((t) => t.path);
+    const { file, loaded } = state.spine;
+    const needed = [...loaded.runtime.paths];
     const bestAtlas = state.atlasFiles.reduce<{ file: File; matched: number; total: number } | null>((best, entry) => {
       const matched = needed.filter((p) => entry.regionNames.has(p)).length;
       if (!best || matched > best.matched) return { file: entry.file, matched, total: entry.regionCount };
@@ -615,12 +625,12 @@ function selectPrimary(state: AnalyzedPackage): {
   };
 }
 
-function formatLabelOf(inner: Exclude<ImportPackageFormat, 'zip'>, fromZip: boolean, spineIs3x = false): string {
+function formatLabelOf(inner: Exclude<ImportPackageFormat, 'zip'>, fromZip: boolean, spineVersion?: string): string {
   const base = inner === 'bonestudio' ? 'BoneStudio 工程包'
     : inner === 'db-proj' ? 'DragonBones 工程 (.dbproj)'
       : inner === 'db-bin' ? 'DragonBones 二进制 (.dbbin)'
         : inner === 'db-json' ? 'DragonBones JSON'
-          : inner === 'spine' ? (spineIs3x ? 'Spine 3.x（兼容）' : 'Spine 4.x')
+          : inner === 'spine' ? `Spine ${spineVersion ?? ''}`.trim()
             : '未识别格式';
   return fromZip && inner !== 'unknown' ? `ZIP 数据包 · ${base}` : base;
 }
@@ -645,16 +655,18 @@ export async function inspectImportFiles(files: File[]): Promise<ImportPackagePr
   const picked = selectPrimary(state);
   const errors = [...state.errors];
   const warnings = [...state.warnings, ...picked.extraWarnings];
+  if (picked.innerFormat === 'spine' && state.spine?.loaded.features.length) {
+    warnings.push(`该元件使用 ${state.spine.loaded.features.join('、')}，动画数据需导出 Spine。`);
+  }
 
   if (picked.innerFormat === 'unknown' && errors.length === 0) {
     if (state.texture || state.images.length > 0 || state.atlasFiles.length > 0) {
-      errors.push('缺少骨架数据文件（请选择 *_ske.json、*.dbbin、*.dbproj、.bonestudio.json 或 Spine .json）');
+      errors.push('缺少骨架数据文件（请选择 DragonBones、BoneStudio 或 Spine JSON / .skel）');
     } else {
-      errors.push('不支持的文件格式（当前支持 DragonBones JSON/DBBIN/DBPROJ/ZIP、Spine 4.x JSON 与 BoneStudio 工程包）');
+      errors.push('不支持的文件格式（支持 DragonBones、Spine JSON / .skel、BoneStudio 工程包及 ZIP）');
     }
   }
 
-  const spineIs3x = Boolean(state.spine?.json.skins && !Array.isArray(state.spine.json.skins));
   const format: ImportPackageFormat = picked.innerFormat === 'unknown'
     ? 'unknown'
     : (state.fromZip ? 'zip' : picked.innerFormat);
@@ -665,7 +677,7 @@ export async function inspectImportFiles(files: File[]): Promise<ImportPackagePr
 
   return {
     format,
-    formatLabel: formatLabelOf(picked.innerFormat, state.fromZip, spineIs3x),
+    formatLabel: formatLabelOf(picked.innerFormat, state.fromZip, state.spine?.loaded.runtime.version),
     primaryFileName,
     companionCount,
     armatureNames: picked.armatureNames,
@@ -692,14 +704,13 @@ export async function loadImportPackage(
   if (picked.innerFormat === 'unknown') {
     if (state.errors.length > 0) throw new Error(state.errors[0]);
     if (state.texture || state.images.length > 0 || state.atlasFiles.length > 0) {
-      throw new Error('缺少骨架数据文件（请选择 *_ske.json、*.dbbin、*.dbproj、.bonestudio.json 或 Spine .json）');
+      throw new Error('缺少骨架数据文件（请选择 DragonBones、BoneStudio 或 Spine JSON / .skel）');
     }
     throw new Error('不支持的文件格式');
   }
 
-  const spineIs3x = Boolean(state.spine?.json.skins && !Array.isArray(state.spine.json.skins));
   const format: ImportPackageFormat = state.fromZip ? 'zip' : picked.innerFormat;
-  const formatLabel = formatLabelOf(picked.innerFormat, state.fromZip, spineIs3x);
+  const formatLabel = formatLabelOf(picked.innerFormat, state.fromZip, state.spine?.loaded.runtime.version);
   const warnings = [...state.warnings, ...picked.extraWarnings];
   const makeUrl = (blob: Blob | null): string | null => (
     blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
@@ -789,12 +800,12 @@ export async function loadImportPackage(
     };
   }
 
-  // Spine 4.x（含 3.x 皮肤兼容）
   const spineEntry = state.spine!;
   const projectName = deriveProjectName(spineEntry.file.name, 'spine');
   const { importSpineFiles } = await import('./spineFileImport');
   const result = await importSpineFiles(spineEntry.file, state.expandedFiles, {
     name: projectName,
+    loaded: spineEntry.loaded,
     onProgress: options.onProgress,
   });
   const imageBlob = result.imageUrl

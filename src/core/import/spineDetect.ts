@@ -5,6 +5,6 @@ export function classifyJsonFile(json: unknown): 'dragonbones' | 'texture' | 'sp
   if (o.format === 'bone-studio-project' && o.skeleton && typeof o.skeleton === 'object') return 'bonestudio';
   if (Array.isArray(o.armature)) return 'dragonbones';
   if (Array.isArray(o.SubTexture)) return 'texture';
-  if (o.skeleton && Array.isArray(o.bones) && (o.skins || o.animations)) return 'spine';
+  if (o.skeleton && Array.isArray(o.bones) && (o.skins || o.animations || typeof (o.skeleton as { spine?: unknown }).spine === 'string')) return 'spine';
   return 'unknown';
 }

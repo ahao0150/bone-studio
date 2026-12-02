@@ -54,6 +54,7 @@ export interface SpineAtlasPage {
   height: number;
   /** Page-level `scale:` — attachment sizes in the skeleton JSON are this many times the atlas pixels. */
   scale?: number;
+  pma?: boolean;
   regions: TextureRegion[];
 }
 
@@ -86,6 +87,7 @@ export function parseSpineAtlas(text: string): SpineAtlasPage[] {
   let page: SpineAtlasPage | null = null;
   let region: TextureRegion | null = null;
   let rotate = 0;
+  let afterBlank = true;
 
   const commitRegion = () => {
     if (page && region) {
@@ -105,6 +107,7 @@ export function parseSpineAtlas(text: string): SpineAtlasPage[] {
     if (!region) {
       if (key === 'size' && page) { page.width = nums[0]; page.height = nums[1]; }
       else if (key === 'scale' && page) { page.scale = nums[0]; }
+      else if (key === 'pma' && page) { page.pma = value.toLowerCase() === 'true'; }
       return;
     }
     if (key === 'xy') { region.x = nums[0]; region.y = nums[1]; }
@@ -118,13 +121,15 @@ export function parseSpineAtlas(text: string): SpineAtlasPage[] {
 
   for (const rawLine of lines) {
     const line = rawLine.replace(/\s+$/, '');
-    if (!line.trim()) continue;
+    if (!line.trim()) { afterBlank = true; continue; }
+    const pageBoundary = afterBlank;
+    afterBlank = false;
     const indented = /^\s/.test(rawLine);
     const trimmed = line.trim();
 
     if (!indented) {
       // a new page image?
-      if (/\.(png|jpg|jpeg|webp)$/i.test(trimmed)) {
+      if ((!page || pageBoundary) && /\.(png|jpg|jpeg|webp)$/i.test(trimmed)) {
         commitRegion();
         page = { imagePath: trimmed, width: 0, height: 0, regions: [] };
         pages.push(page);

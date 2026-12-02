@@ -1,69 +1,69 @@
-/**
- * Spine JSON → DragonBones 5.5 的编排器（纯逻辑）：绑定姿态 + 动画烘焙 + 文档组装。
- * Node 的 `pipelineImport` 与浏览器导入器共用这一条转换路径。
- */
-import type { DbSkeletonData } from '../types';
+import type { DbArmatureData, DbSkeletonData } from '../types';
+import { parseSpineAtlas } from '../parse/texture';
 import type { SpineJson, SpineModule } from './spineCommon';
-import { collectTextureAttachments, loadSpineData } from './spineCommon';
-import { convertBindPose, type RegionMap } from './spineBind';
-import { bakeSpineAnimations } from './spineAnimation';
+import { convertBindPose, type RegionMap, type SpineDimensions } from './spineBind';
+import { bakeSpineAnimations, convertSpineIk } from './spineAnimation';
+import { inspectSpineFeatures } from './spineFeatures';
+import { readSpineRuntime } from './spineRuntime';
+import type { SpineRuntime } from './spineRuntimeTypes';
+import { encodeSpineSource, spineProjectionRevision, type SpineInput } from './spineSource';
 
 export interface SpineConvertOptions {
   name: string;
   fps?: number;
   onProgress?: (done: number, total: number) => void;
-  /** 图集区域信息：给了才会重算 mesh UV、修正 region 显示尺寸 */
   regions?: RegionMap;
 }
 
 export interface SpineConvertResult {
   ske: DbSkeletonData;
-  /** skin 实际引用的贴图路径（`path ?? name`，去重保序） */
   textures: string[];
   animations: number;
-  /** 采样出的总帧数（含每条动画的起始帧） */
   frames: number;
   warnings: string[];
 }
 
-export function convertSpineRuntime(
-  spine: SpineModule,
-  sk: SpineJson,
-  atlasText: string,
-  options: SpineConvertOptions,
+export function convertLoadedSpine(
+  runtime: SpineRuntime, source: SpineInput, dimensions: SpineDimensions, options: SpineConvertOptions,
 ): SpineConvertResult {
   const fps = options.fps ?? 24;
-  const data = loadSpineData(spine, sk, atlasText);
-  const runtime = new spine.Skeleton(data);
-  runtime.setToSetupPose();
-  runtime.updateWorldTransform(spine.Physics.none);
-
-  const bind = convertBindPose(sk, runtime, options.regions);
-  const baked = bakeSpineAnimations(spine, sk, data, runtime, { fps, onProgress: options.onProgress });
-  const textures = collectTextureAttachments(sk).map((t) => t.path);
-
-  const warnings: string[] = [];
-  const anims = Object.values(sk.animations ?? {}) as Array<Record<string, unknown>>;
-  if (anims.some((a) => a.deform || a.attachments)) warnings.push('deform / 换装时间轴未导入');
-  if (collectTextureAttachments(sk).some((t) => t.attachment.type === 'linkedmesh')) warnings.push('linkedmesh 按普通网格导入');
-
-  const W = sk.skeleton?.width ?? 0;
-  const H = sk.skeleton?.height ?? 0;
-  const ske = {
-    frameRate: fps,
-    name: options.name,
-    version: '5.5',
-    compatibleVersion: '5.5',
-    armature: [{
-      type: 'Armature', frameRate: fps, name: 'armature',
-      aabb: { x: -W / 2, y: -H, width: W, height: H },
-      bone: bind.bone, slot: bind.slot, skin: bind.skin, animation: baked.animation,
-      defaultActions: [{ gotoAndPlay: (baked.animation[0] as { name?: string } | undefined)?.name ?? '' }],
-    }],
-  } as unknown as DbSkeletonData;
-
-  return { ske, textures, animations: baked.animation.length, frames: baked.frames, warnings };
+  const { data } = runtime;
+  const features = inspectSpineFeatures(runtime, source);
+  const skeleton = runtime.create();
+  runtime.apply(skeleton, null, 0, -1);
+  const { armature: bind, layout } = convertBindPose(runtime, skeleton, dimensions, features);
+  const baked = bakeSpineAnimations(runtime, layout, fps, options.onProgress);
+  const { x = 0, y = 0, width = 0, height = 0 } = data;
+  const armature: DbArmatureData = {
+    type: 'Armature', name: 'armature', frameRate: fps,
+    aabb: { x, y: -y - height, width, height },
+    ...bind, animation: baked.animation, ik: convertSpineIk(runtime),
+    defaultActions: [{ gotoAndPlay: baked.animation[0]?.name ?? '' }],
+  };
+  const textures = [...runtime.paths];
+  armature.spineSource = {
+    version: runtime.version,
+    data: encodeSpineSource(source),
+    format: source instanceof Uint8Array ? 'skel' : 'json',
+    features: [...features],
+    regions: textures.map((path) => ({ path, ...(dimensions(path) ?? { width: 4, height: 4 }) })),
+    revision: spineProjectionRevision(armature),
+  };
+  const warnings = features.has('unknown') ? ['检测到当前运行时未识别的 Spine 数据。该数据随 Spine 源文件保留。'] : [];
+  return {
+    ske: { frameRate: fps, name: options.name, version: '5.5', compatibleVersion: '5.5', armature: [armature] },
+    textures, animations: baked.animation.length, frames: baked.frames, warnings,
+  };
 }
 
-/** 只做结构识别，供 UI 在加载重型编排器之前判断文件类型。 */
+/** 4.2 运行时同步转换入口，供原有脚本与对拍复用。 */
+export function convertSpineRuntime(spine: SpineModule, source: SpineJson, atlasText: string, options: SpineConvertOptions): SpineConvertResult {
+  const pages = new Map(parseSpineAtlas(atlasText).flatMap((page) => page.regions.map((region) => [region.name, region] as const)));
+  const dimensions: SpineDimensions = (path) => {
+    const region = options.regions?.get(path) ?? pages.get(path);
+    return region ? { width: region.frameWidth || region.width, height: region.frameHeight || region.height } : undefined;
+  };
+  return convertLoadedSpine(readSpineRuntime(spine, source, dimensions), source, dimensions, options);
+}
+
 export { classifyJsonFile } from './spineDetect';

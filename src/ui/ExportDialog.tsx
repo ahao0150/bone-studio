@@ -10,6 +10,7 @@ import { EXPORT_DATA_TYPES, exportFileNames, type ExportDataType, type ExportReq
 
 export function ExportDialog({
   armatureName, armatureCount, projectName, atlasUrl, hasTexture: hasTextureProp, canPickDirectory, onExport, onClose,
+  dragonBonesIssues = [], spineSource,
 }: {
   armatureName: string;
   armatureCount?: number;
@@ -19,8 +20,11 @@ export function ExportDialog({
   canPickDirectory: boolean;
   onExport: (request: ExportRequest) => Promise<boolean>;
   onClose: () => void;
+  dragonBonesIssues?: string[];
+  spineSource?: { version: string; required: boolean; unchanged: boolean; format: 'json' | 'skel' };
 }) {
-  const [type, setType] = useState<ExportDataType>('dbjson');
+  const [selectedType, setType] = useState<ExportDataType>(spineSource ? 'spine' : 'dbjson');
+  const type = dragonBonesIssues.length ? 'spine' : selectedType;
   const [name, setName] = useState(projectName);
   const [data, setData] = useState(true);
   const [texture, setTexture] = useState(true);
@@ -31,10 +35,16 @@ export function ExportDialog({
   const [versionByType, setVersionByType] = useState<Record<string, string>>({});
   const def = EXPORT_DATA_TYPES.find((entry) => entry.id === type) ?? EXPORT_DATA_TYPES[0];
   const hasTexture = hasTextureProp ?? !!atlasUrl;
-  const version = versionByType[type] ?? def.versions?.[0]?.id;
+  const sourceVersion = spineSource?.unchanged || spineSource?.required ? spineSource.version : undefined;
+  const version = type === 'spine' && spineSource?.required ? spineSource.version
+    : versionByType[type] ?? (type === 'spine' ? sourceVersion : undefined) ?? def.versions?.[0]?.id;
+  const variants = def.versions?.slice() ?? [];
+  if (type === 'spine' && sourceVersion && !variants.some((entry) => entry.id === sourceVersion)) variants.push({ id: sourceVersion, label: sourceVersion });
   const request: ExportRequest = { type, name: name.trim(), data, texture: hasTexture && texture, zip: def.zip && zip, toDirectory, version };
-  const files = exportFileNames(request, hasTexture);
-  const canExport = !busy && request.name.length > 0 && files.length > 0;
+  const sourceFormat = type === 'spine' && spineSource?.unchanged && version === spineSource.version ? spineSource.format : 'json';
+  const files = exportFileNames(request, hasTexture, sourceFormat);
+  const staleSource = type === 'spine' && spineSource?.required && !spineSource.unchanged;
+  const canExport = !busy && !staleSource && request.name.length > 0 && files.length > 0;
   const targetLabel = type !== 'spine' && (armatureCount ?? 1) > 1
     ? `全部 ${armatureCount} 个元件`
     : armatureName;
@@ -81,14 +91,20 @@ export function ExportDialog({
             <label className="dialog-row">
               <span className="dialog-row-label">数据类型</span>
               <select data-export-type="" value={type} onChange={(event) => setType(event.target.value as ExportDataType)}>
-                {EXPORT_DATA_TYPES.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+                {EXPORT_DATA_TYPES.map((entry) => <option key={entry.id} value={entry.id} disabled={dragonBonesIssues.length > 0 && entry.id !== 'spine'}>{entry.label}</option>)}
               </select>
             </label>
+            {dragonBonesIssues.length > 0 && (
+              <p className="dialog-note" data-export-dragonbones-blocked="" role="status">
+                DragonBones 无法保留 {dragonBonesIssues.join('；')}。请导出 Spine。{(armatureCount ?? 1) > 1 ? 'Spine 按当前元件导出，可切换元件后分别导出。' : ''}
+              </p>
+            )}
+            {staleSource && <p className="dialog-note" data-export-spine-stale="">该元件的骨架数据已改变，请打开原始 Spine 资源后导出专有特性。</p>}
             {def.versions && (
               <label className="dialog-row">
                 <span className="dialog-row-label">数据版本</span>
                 <select data-export-version="" value={version} key={def.id} onChange={(event) => setVersionByType((prev) => ({ ...prev, [type]: event.target.value }))}>
-                  {def.versions.map((v) => <option key={v.id} value={v.id} disabled={v.disabled}>{v.label}</option>)}
+                  {variants.map((v) => <option key={v.id} value={v.id} disabled={v.disabled || (type === 'spine' && !!spineSource?.required && v.id !== version)}>{v.label}</option>)}
                 </select>
               </label>
             )}

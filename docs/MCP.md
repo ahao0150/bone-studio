@@ -74,7 +74,7 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | 工具 | 作用 |
 |---|---|
 | `project_new` | 新建空工程（root 骨骼 + idle），进工作区并开自动同步 |
-| `project_import` | 导入流水线产物：`chars/<id>`（自动挑 `out/*_dragonbones` → `out/*_spine` → `layers.json`，`prefer` 可改）、DragonBones 目录、Spine 4.x 目录（`skeleton.json` + `images/`，用官方 spine-core 逐帧烘焙）、`layers.json`（分层 PNG，未绑定） |
+| `project_import` | 导入 `chars/<id>`、DragonBones 目录、Spine 3.8 / 4.2 / 4.3 JSON 或 `.skel`（配图集或独立 PNG），以及 `layers.json`。结果列出 Spine 版本和专有特性。 |
 | `project_open` / `project_save` / `project_list` | 打开工作区工程或任意 `*_ske.json`；保存（另存为）；列出 |
 | `image_add` / `layers_add` | 加图（图集整页重排）并挂到插槽 / 批量加分层 PNG（原点 = 画布底边中点） |
 | `slot_create` / `slot_update` | 新建插槽；改父骨骼（保持世界位置）、附件、颜色、混合、绘制顺序 |
@@ -87,7 +87,7 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | `event_key` | 事件帧（导出到 Spine `events`） |
 | `render_frame` | **无头软件光栅**渲染一帧 PNG（与编辑器同一套 `Player.renderItems()` 姿态） |
 | `render_animation` | 整段：`sheet` 联系表 / `frames` PNG 序列 / `gif` / `mp4`（后两者用 ffmpeg） |
-| `spine_export` | Spine **4.2**（默认）/ 4.1 / 3.6(legacy) JSON + `.atlas` + png；默认用官方 `@esotericsoftware/spine-core` 4.2 加载并逐帧对拍 |
+| `spine_export` | 导出 Spine 骨架、`.atlas` 和 PNG。导入的 Spine 元件默认使用源版本。普通工程默认使用 4.2，也可选 3.8、4.1、4.3 或旧版 3.6。源二进制可按源版本回导。 |
 | `dragonbones_export` | DragonBones 5.5 包 |
 | `editor_url` / `editor_screenshot` | 编辑器深链（live）/ 无头 Chrome 打开编辑器截图（验证编辑器里的预览） |
 
@@ -179,7 +179,7 @@ tools/call skeleton_export     { "out": "/tmp/out_ske.dbbin", "type": "binary" }
 - 编辑器原有的 `setSlotDisplayKeyframe`（`core/slotEdit.ts`）在**空时间轴**上追加时，把新值写给了「该帧之前」的区间（`frames.push({ duration: at, displayIndex })`）；
   `setSlotColorKeyframe` 追加的末帧 `duration: 1` 会让时间轴总长短于动画。MCP 的 `slot_key` 绕开它们、直接写 5.x 组件时间轴；UI 侧未改。
 - 运行时按**数组身份**缓存展开后的旋转值（`rotationCache`）：原地改 `rotateFrame` 会读到旧缓存 → NaN。MCP 写键一律换新数组；UI 侧若有原地改同样会中招。
-- 从 Spine 导入（`prefer: spine`）与流水线的 DragonBones 包一样是**逐帧烘焙**的关键帧（IK 结果已烘进去），能改但不是原始关键帧。
+- 普通 Spine 元件的兼容时间轴按项目帧率采样后可编辑。含专有特性的元件可原生预览并按源版本导出，`dragonbones_export` 和 `skeleton_export` 会拒绝有损导出。
 - `.psd` 直接导入未实现：先用流水线拆成 `layers.json` + PNG 再 `project_import`。
 - Spine 时间轴的时间不再四舍五入到 4 位（官方运行时用 Float32 存时间，整帧边界上的附件切换会差一帧）。
 

@@ -75,7 +75,7 @@ export type { RegionInfo, RegionMap };
  * - `rotate: 90/270`：页面上占的是转置后的矩形，裁剪后转回正向（样本实证为 90 时顺时针还原）。
  * - `frameWidth/Height` 大于裁剪结果：按 Spine 的 `offset`（x 从左、y 从下）贴回透明整图。
  */
-export function extractSpineRegion(page: RasterImage, region: TextureRegion): RasterImage {
+export function extractSpineRegion(page: RasterImage, region: TextureRegion, premultiplied = false): RasterImage {
   const rot = (((region.rotate ?? 0) % 360) + 360) % 360;
   const transposed = rot === 90 || rot === 270;
   const storedW = transposed ? region.height : region.width;
@@ -84,6 +84,12 @@ export function extractSpineRegion(page: RasterImage, region: TextureRegion): Ra
   if (rot === 90) crop = rotate90CW(crop);
   else if (rot === 270) crop = rotate90CCW(crop);
   else if (rot === 180) crop = rotate180(crop);
+  if (premultiplied) for (let i = 0; i < crop.rgba.length; i += 4) {
+    const alpha = crop.rgba[i + 3];
+    if (alpha > 0 && alpha < 255) {
+      for (let channel = 0; channel < 3; channel++) crop.rgba[i + channel] = Math.min(255, Math.round(crop.rgba[i + channel] * 255 / alpha));
+    }
+  }
 
   const frameW = region.frameWidth || region.width;
   const frameH = region.frameHeight || region.height;

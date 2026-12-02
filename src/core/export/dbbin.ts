@@ -9,6 +9,7 @@
 import { IDENTITY, apply, invert, type Mat2D } from '../runtime/math';
 import { authoringToOrder } from '../runtime/animation';
 import { CLEARED_MESH_FIELDS, canonicalizeJson, compressInPlace } from './dbbinSchema';
+import { assertDragonBonesExport } from '../import/spineSource';
 import type {
   DbAnimationData, DbBoneFrame, DbBoneTimeline, DbColorTransform, DbDisplayData, DbSkeletonData,
   DbActionFrame, DbFfdFrame, DbFfdTimeline, DbIkFrame, DbIkTimeline,
@@ -658,6 +659,7 @@ export function encodeDbbin(input: unknown): Uint8Array {
   if (!Array.isArray(doc.armature) || doc.armature.length === 0) {
     throw new DbbinExportError('dbbin: 骨架缺少 armature 数组');
   }
+  assertDragonBonesExport(doc);
   const arrays: Arrays = { int: [], float: [], frameInt: [], frameFloat: [], frame: [], timeline: [], color: [] };
   const colorCache = new Map<string, number>();
   const meshInfo = new Map<string, MeshInfo>();
@@ -666,6 +668,7 @@ export function encodeDbbin(input: unknown): Uint8Array {
   };
 
   for (const armature of doc.armature) {
+    delete armature.spineSource;
     // 5.5 normalisation: legacy `defaultActions` entries become Play actions
     const legacy = (armature as { defaultActions?: unknown[] }).defaultActions;
     if (Array.isArray(legacy)) {

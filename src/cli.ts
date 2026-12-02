@@ -20,7 +20,8 @@ import { parseTextureAtlas } from './core/parse/texture';
 import { parseDbproj, serializeDbproj, unwrapProjectSkeleton, wrapSkeletonAsProject } from './core/project/dbproj';
 import { packAtlas, serializeSpineAtlas, serializeTextureAtlas } from './core/export/atlas';
 import { serializeSpineSkeleton } from './core/export/spine';
-import { exportSpine4 } from './core/export/spine4';
+import { exportSpineAsset } from './core/export/spineAsset';
+import { assertDragonBonesExport, serializeDragonBonesExport, type SpineVersion } from './core/import/spineSource';
 import { blitRaster, cropRaster, decodePng, encodePng } from './tools/png';
 
 const USAGE = [
@@ -31,7 +32,7 @@ const USAGE = [
   '  repack  -i <tex.json> -o <dir>             re-pack a texture atlas',
   '  project -i <file> -o <out>                 dump/pack a .dbproj project',
   '  spine   -i <file> -o <dir>                 export Spine JSON (+ .atlas when *_tex.json sits next to it)',
-  '  --spine-version 4.2|4.1|3.6                 Spine target (default 4.2; 3.6 = legacy toSpine-compatible writer)',
+  '  --spine-version 4.3|4.2|4.1|3.8|3.6         Spine target (source version or 4.2 by default)',
   '',
   '  -t binary | json        convert output type (default: binary)',
   '  -o may be a file path or an existing directory',
@@ -121,12 +122,13 @@ export function main(argv: string[]): number {
     if (!input) fail('convert needs -i <file>');
     const source = resolve(input);
     const { doc, from } = readDocument(source);
+    assertDragonBonesExport(doc);
     const target = outputPath(resolve(output ?? dirname(source)), source, type);
     if (type === 'binary') {
       writeFileSync(target, Buffer.from(encodeDbbin(doc)));
     } else {
       const normalised = from === 'binary' ? doc : parseSkeletonData(doc).raw;
-      writeFileSync(target, serializeSkeletonData(parseSkeletonData(normalised)));
+      writeFileSync(target, serializeDragonBonesExport(normalised));
     }
     console.log(`${from} -> ${type}: ${target}`);
     return 0;
@@ -148,21 +150,22 @@ export function main(argv: string[]): number {
     };
     const written: string[] = [];
     const vIndex = argv.indexOf('--spine-version');
-    const target = vIndex >= 0 ? argv[vIndex + 1] : '4.2';
-    if (target === '4.2' || target === '4.1') {
+    const target = vIndex >= 0 ? argv[vIndex + 1] : undefined;
+    if (vIndex < 0 || target === '4.3' || target === '4.2' || target === '4.1' || target === '3.8') {
       const rawTex = existsSync(texPath) ? readJsonFile(texPath) as never : null;
       for (const armature of normalised.armature ?? []) {
-        const r = exportSpine4(normalised, { armature: armature.name, version: target, texture: rawTex });
-        const jsonPath = join(dir, `${armature.name}.json`);
-        writeFileSync(jsonPath, JSON.stringify(r.json, null, 1));
-        written.push(jsonPath);
+        const r = exportSpineAsset(normalised, { armature: armature.name, version: target as SpineVersion | undefined, texture: rawTex });
+        const file = join(dir, `${armature.name}.${r.extension}`);
+        writeFileSync(file, r.extension === 'json' ? JSON.stringify(r.json, null, 1) : r.bytes);
+        written.push(file);
         if (r.atlas) { const atlasPath = join(dir, `${armature.name}.atlas`); writeFileSync(atlasPath, r.atlas); written.push(atlasPath); }
       }
-      console.log(`spine ${target}: ${written.length} file(s) -> ${dir}`);
+      console.log(`spine ${target ?? normalised.armature[0]?.spineSource?.version ?? '4.2'}: ${written.length} file(s) -> ${dir}`);
       return 0;
     }
     if (target !== '3.6') fail(`unknown --spine-version: ${target}`);
     for (const armature of normalised.armature ?? []) {
+      if (armature.spineSource?.features.length) throw new Error('请按源版本导出 Spine 专有特性。');
       const spine = serializeSpineSkeleton({ armature: [armature], frameRate: normalised.frameRate } as never, { regionOf });
       const jsonPath = join(dir, `${armature.name}.json`);
       writeFileSync(jsonPath, JSON.stringify(spine.spines[0], null, 1));

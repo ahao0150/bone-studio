@@ -2,10 +2,13 @@ import type { DbAnimationData, DbTextureAtlasData, DbTransform } from './types';
 import { parseSkeletonData, type SkeletonDoc } from './parse/ske';
 import { parseTextureAtlas, type TextureAtlas } from './parse/texture';
 import { Skeleton, type RenderItem } from './runtime/skeleton';
+import type { SpinePreview } from './import/spinePreview';
+import type { SpineSource } from './import/spineSource';
 
 export interface PlayerEvents {
   onFrame?: (player: Player) => void;
   onAnimationChange?: (player: Player) => void;
+  onSpinePreviewError?: (error: unknown) => void;
   /** fired for every authored action frame the playhead enters */
   onAction?: (action: unknown, player: Player) => void;
 }
@@ -34,6 +37,7 @@ export class Player {
    */
   loopOverride: boolean | null = null;
   events: PlayerEvents = {};
+  private readonly spinePreviews = new WeakMap<SpineSource, { preview?: SpinePreview; ready: Promise<void> }>();
 
   constructor(skeletonJson: unknown, textureJson?: DbTextureAtlasData | null, events?: PlayerEvents) {
     this.doc = parseSkeletonData(skeletonJson);
@@ -54,7 +58,31 @@ export class Player {
     // 临时姿态挂在 Player 上（`rebuildSkeleton` / `setArmature` 会换 Skeleton 实例），每次重新挂上。
     this.skeleton.localOverrides = this.poseOverrides;
     this.skeleton.update(this.poseAnimation(), this.position);
+    const preview = this.spinePreview();
+    if (preview) {
+      preview.sample(this.poseAnimation()?.name ?? null, this.position, this.duration, this.frameRate, this.skeleton.skinName);
+      preview.sync(this.skeleton);
+    }
   }
+
+  private spinePreviewEntry() {
+    const source = this.skeleton.armature.spineSource;
+    if (!source?.features.length) return undefined;
+    const cached = this.spinePreviews.get(source);
+    if (cached) return cached;
+    const entry: { preview?: SpinePreview; ready: Promise<void> } = {
+      ready: import('./import/spinePreview').then(({ createSpinePreview }) => createSpinePreview(source)).then((preview) => {
+        entry.preview = preview;
+        if (this.skeleton.armature.spineSource === source) this.applyPose();
+      }).catch((error: unknown) => { this.events.onSpinePreviewError?.(error); }),
+    };
+    this.spinePreviews.set(source, entry);
+    return entry;
+  }
+
+  private spinePreview(): SpinePreview | undefined { return this.spinePreviewEntry()?.preview; }
+
+  async prepareSpinePreview(): Promise<void> { await this.spinePreviewEntry()?.ready; }
 
   /**
    * 编辑期临时骨骼姿态（**不落盘**）：骨骼名 → 绝对 local 变换。
@@ -301,7 +329,18 @@ export class Player {
   renderItems(): RenderItem[] {
     this.applyPose();
     this.skeleton.zOrderOverride = this.zOrderOverride;
-    return this.skeleton.getRenderItems(this.atlas, this.poseAnimation(), this.position);
+    return this.spinePreview()?.render(this.atlas) ?? this.skeleton.getRenderItems(this.atlas, this.poseAnimation(), this.position);
+  }
+
+  renderItemsAt(frame: number): RenderItem[] {
+    const preview = this.spinePreview();
+    const animation = this.poseAnimation();
+    if (preview) {
+      preview.sample(animation?.name ?? null, frame, this.duration, this.frameRate, this.skeleton.skinName);
+      return preview.render(this.atlas);
+    }
+    this.skeleton.update(animation, frame);
+    return this.skeleton.getRenderItems(this.atlas, animation, frame);
   }
 
   boneTree(): Array<{ name: string; depth: number; index: number; hasTimeline: boolean }> {

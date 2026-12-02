@@ -895,7 +895,7 @@ export function App() {
         onChange={(event) => { void importAssetFiles(event.target.files); event.target.value = ''; }} />
       <MenuBar
         title="BoneStudio"
-        menus={readonlyMode ? readonlyMenus(menus) : menus}
+        menus={readonlyMode ? readonlyMenus(menus, aiCollab.allowPreviewProjectIO) : menus}
         editMode={editMode}
         onEditMode={changeEditMode}
         showEditMode={!showWelcome}

@@ -3,6 +3,7 @@
  * Derived from the public DragonBones data format. See 格式规范.
  * Coordinates are pixels, y-down. Rotations/skews are DEGREES in JSON.
  */
+import type { SpineSource } from './import/spineSource';
 
 export interface DbTransform {
   x?: number;
@@ -283,6 +284,8 @@ export interface DbIkConstraintData {
 
 export interface DbArmatureData {
   name: string;
+  /** Spine 源数据与该元件一起保存、合并和撤销。 */
+  spineSource?: SpineSource;
   type?: string | number;
   frameRate?: number;
   aabb?: DbAabb;

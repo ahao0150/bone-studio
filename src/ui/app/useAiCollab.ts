@@ -226,7 +226,10 @@ export function useAiCollab({
     };
   }, [activeDocId, agentsSnap, documents, lockMap, showWelcome]);
 
-  const readonlyMode = Boolean(activeLock);
+  const spinePreviewOnly = !showWelcome && Boolean(player?.skeleton.armature.spineSource?.features.length);
+  const allowPreviewProjectIO = spinePreviewOnly && !activeLock;
+  const previewArmature = allowPreviewProjectIO ? player?.skeleton.armature.name : undefined;
+  const readonlyMode = Boolean(activeLock) || spinePreviewOnly;
   const activeAgentCount = useMemo(
     () => (agentsSnap ? (agentsSnap.counts.active ?? 0) + (agentsSnap.counts.idle ?? 0) : 0),
     [agentsSnap],
@@ -660,10 +663,11 @@ export function useAiCollab({
       const now = Date.now();
       if (now - roNoticeRef.current > 1200) {
         roNoticeRef.current = now;
-        flash('AI 正在操作当前项目：已锁定编辑（可切换其它页签继续编辑，或点击「接管编辑」）');
+        flash(allowPreviewProjectIO ? '当前元件使用 Spine 原生预览，可播放、切换皮肤及保存或导出。'
+          : 'AI 正在操作当前项目：已锁定编辑（可切换其它页签继续编辑，或点击「接管编辑」）');
       }
-    });
-  }, [readonlyMode, flash]);
+    }, { allowProjectIO: allowPreviewProjectIO });
+  }, [readonlyMode, flash, allowPreviewProjectIO]);
 
   useEffect(() => {
     if (readonlyMode && activeDocId && player) {
@@ -671,7 +675,7 @@ export function useAiCollab({
     } else {
       roBaselineRef.current = null;
     }
-  }, [activeDocId, player, readonlyMode]);
+  }, [activeDocId, player, readonlyMode, previewArmature]);
 
   const enforceReadonly = useCallback(() => {
     const current = playerRef.current;
@@ -795,6 +799,7 @@ export function useAiCollab({
     lockMap,
     activeLock,
     readonlyMode,
+    allowPreviewProjectIO,
     activeAgentCount,
     followAgent,
     toggleFollowAgent,

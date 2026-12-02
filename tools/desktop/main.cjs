@@ -89,7 +89,7 @@ function registerIpc() {
       filters: [
         {
           name: '骨骼工程与动画数据',
-          extensions: ['dbproj', 'json', 'dbbin', 'zip', 'atlas', 'png', 'jpg', 'jpeg', 'webp'],
+          extensions: ['dbproj', 'json', 'dbbin', 'skel', 'zip', 'atlas', 'atlas.txt', 'png', 'jpg', 'jpeg', 'webp'],
         },
         { name: 'DragonBones 工程 (*.dbproj)', extensions: ['dbproj'] },
         { name: '所有文件', extensions: ['*'] },

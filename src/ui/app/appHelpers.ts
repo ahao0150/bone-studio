@@ -41,7 +41,8 @@ const READONLY_FILE_ALLOW = new Set([
   '偏好设置…',
 ]);
 const READONLY_HELP_BLOCK = new Set(['插件管理…', '插件管理...']);
-export function readonlyMenus(menus: MenuDef[]): MenuDef[] {
+const READONLY_PROJECT_IO = new Set(['保存项目', '项目另存为…', '打包保存工程（含贴图）', '导出…']);
+export function readonlyMenus(menus: MenuDef[], allowProjectIO = false): MenuDef[] {
   return menus.map((m) => {
     if (m.label === '编辑') {
       return { ...m, items: m.items.map((it) => (it.kind === 'sep' ? it : { ...it, disabled: true })) };
@@ -50,7 +51,7 @@ export function readonlyMenus(menus: MenuDef[]): MenuDef[] {
       return {
         ...m,
         items: m.items.map((it) => (
-          it.kind === 'sep' || (it.label && READONLY_FILE_ALLOW.has(it.label))
+          it.kind === 'sep' || (it.label && (READONLY_FILE_ALLOW.has(it.label) || (allowProjectIO && READONLY_PROJECT_IO.has(it.label))))
             ? it
             : { ...it, disabled: true, children: undefined }
         )),

@@ -1,15 +1,9 @@
 /**
- * Spine 4.x JSON → DragonBones 转换的公共片段（纯逻辑，Node 与浏览器共用）。
- *
- * 只有「结构 + 调用官方运行时」这两件事在这里做；绑定姿态与动画烘焙分别在
- * spineBind / spineAnimation 里。spine-core 由调用方传入，避免把 300KB+ 的运行时
- * 静态拖进入口 chunk。
+ * Spine JSON 结构和转换中共用的格式工具。
  */
 import type * as SpineTypes from '@esotericsoftware/spine-core';
 
 export type SpineModule = typeof SpineTypes;
-export type SpineSkeleton = InstanceType<SpineModule['Skeleton']>;
-export type SpineSkeletonData = InstanceType<SpineModule['SkeletonData']>;
 
 export interface SpineAttachment {
   type?: string;
@@ -68,18 +62,6 @@ export function inheritFlags(mode: string): Record<string, boolean> {
   }
 }
 
-export function hexToDb(hex: string): Record<string, number> {
-  const c = (i: number) => Math.round((parseInt(hex.slice(i, i + 2), 16) / 255) * 100);
-  return { rM: c(0), gM: c(2), bM: c(4), aM: hex.length >= 8 ? c(6) : 100 };
-}
-
-/** 一个插槽在默认皮肤里的附件名（作为 DB 显示对象列表，按出现顺序；所有类型都算，保持与既有 Node 导入一致）。 */
-export function attachmentNames(sk: SpineJson, slot: string): string[] {
-  const out: string[] = [];
-  for (const skin of normalizeSpineSkins(sk.skins)) for (const n of Object.keys(skin.attachments?.[slot] ?? {})) if (!out.includes(n)) out.push(n);
-  return out;
-}
-
 /** skins 里真正需要贴图的附件（region 缺省类型也算；boundingbox/clipping/path/point 跳过），返回 `path ?? name`，去重保序。 */
 export function collectTextureAttachments(sk: SpineJson): Array<{ name: string; path: string; attachment: SpineAttachment }> {
   const out: Array<{ name: string; path: string; attachment: SpineAttachment }> = [];
@@ -97,22 +79,6 @@ export function collectTextureAttachments(sk: SpineJson): Array<{ name: string; 
     }
   }
   return out;
-}
-
-/**
- * 深拷贝 → 4.1 `transform` 继承字段映射成 4.2 的 `inherit`、3.x 对象型 `skins` 归一化为数组 → 交给官方运行时。
- * 图集文本由调用方合成（每贴图一页），这里只挂 FakeTexture：导入只取几何，不取像素。
- */
-export function loadSpineData(spine: SpineModule, json: SpineJson, atlasText: string): SpineSkeletonData {
-  const forRuntime = JSON.parse(JSON.stringify(json)) as SpineJson;
-  for (const b of forRuntime.bones ?? []) if (b.transform && !b.inherit) b.inherit = b.transform;
-  if (forRuntime.skins && !Array.isArray(forRuntime.skins)) {
-    forRuntime.skins = normalizeSpineSkins(forRuntime.skins);
-  }
-  const atlas = new spine.TextureAtlas(atlasText);
-  const fake = new spine.FakeTexture(null);
-  for (const page of atlas.pages) page.setTexture(fake);
-  return new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas)).readSkeletonData(forRuntime as never);
 }
 
 /** 合成 spine-core 用的图集文本：每张贴图一页、区域占满整页。 */

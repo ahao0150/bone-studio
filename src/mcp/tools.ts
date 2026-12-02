@@ -15,7 +15,7 @@ import { addBone, removeBone, setBoneLength, setBoneParent } from '../core/boneE
 import { capture, historyInfo, pushUndo, restore, stacksOf, type HistEntry, type HistItem } from './history';
 import { setBoneBind, type BindPatch } from '../core/bindCompensate';
 import { findMesh, meshEdges, readMesh } from '../core/meshEdit';
-import { serializeSkeletonData } from '../core/parse/ske';
+import { serializeDragonBonesExport } from '../core/import/spineSource';
 import { decodeDbbin } from '../core/parse/dbbinDecode';
 import { encodeDbbin } from '../core/export/dbbin';
 import type { DbSkeletonData } from '../core/types';
@@ -146,12 +146,12 @@ export function boneKeyframeSet(state: EditorState, args: KeyframeArgs): unknown
 
 export function skeletonExport(state: EditorState, args: { out: string; type?: 'json' | 'binary' }): unknown {
   const player = requirePlayer(state);
-  const json = serializeSkeletonData(player.doc);
   if (args.type === 'binary') {
-    const bytes = encodeDbbin(JSON.parse(json) as DbSkeletonData);
+    const bytes = encodeDbbin(player.doc.raw);
     writeFileSync(args.out, bytes);
     return { out: args.out, type: 'binary', bytes: bytes.length };
   }
+  const json = serializeDragonBonesExport(player.doc.raw);
   writeFileSync(args.out, json, 'utf8');
   return { out: args.out, type: 'json', bytes: json.length };
 }

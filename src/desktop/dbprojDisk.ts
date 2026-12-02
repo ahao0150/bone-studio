@@ -47,6 +47,7 @@ const MIME_BY_EXT: Record<string, string> = {
   '.dbproj': 'application/octet-stream',
   '.json': 'application/json',
   '.dbbin': 'application/octet-stream',
+  '.skel': 'application/octet-stream',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -150,7 +151,7 @@ export function readExternalProjectFromDisk(req: { paths?: string[]; dirPath?: s
     if (seenAbs.has(key)) return false;
     const name = basename(abs);
     const ext = extname(name).toLowerCase();
-    const mime = MIME_BY_EXT[ext];
+    const mime = /\.atlas\.txt$/i.test(name) ? 'text/plain' : MIME_BY_EXT[ext];
     if (!mime) return false;
     try {
       const st = statSync(abs);
@@ -197,6 +198,7 @@ export function readExternalProjectFromDisk(req: { paths?: string[]; dirPath?: s
     walk(rootAbs, 0);
     const primary = files.find((f) => /\.dbproj$/i.test(f.name))
       ?? files.find((f) => /_ske\.(json|dbbin)$/i.test(f.name))
+      ?? files.find((f) => /\.skel$/i.test(f.name))
       ?? files.find((f) => /\.json$/i.test(f.name))
       ?? files[0];
     if (!primary) return { ok: false, reason: 'not_found', missingPath: rootAbs };
@@ -221,6 +223,7 @@ export function readExternalProjectFromDisk(req: { paths?: string[]; dirPath?: s
 
   const primaryPath = absPaths.find((p) => /\.dbproj$/i.test(p))
     ?? absPaths.find((p) => /_ske\.(json|dbbin)$/i.test(p))
+    ?? absPaths.find((p) => /\.skel$/i.test(p))
     ?? absPaths.find((p) => /\.json$/i.test(p))
     ?? absPaths[0];
   const primaryDir = dirname(primaryPath);
@@ -230,7 +233,7 @@ export function readExternalProjectFromDisk(req: { paths?: string[]; dirPath?: s
     const lower = f.name.toLowerCase();
     return lower.endsWith('_tex.json') || lower === 'texture.json'
       || lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg')
-      || lower.endsWith('.webp') || lower.endsWith('.atlas');
+      || lower.endsWith('.webp') || /\.atlas(?:\.txt)?$/.test(lower);
   });
 
   if (!hasCompanion && files.length > 0) {
@@ -284,8 +287,8 @@ export function readExternalProjectFromDisk(req: { paths?: string[]; dirPath?: s
           }
         }
       } catch { /* ignore */ }
-    } else if (ext === '.json' || ext === '.dbbin') {
-      const stem = basename(primaryPath).replace(/(_ske)?\.(json|dbbin)$/i, '').toLowerCase();
+    } else if (ext === '.json' || ext === '.dbbin' || ext === '.skel') {
+      const stem = basename(primaryPath).replace(/(_ske)?\.(json|dbbin|skel)$/i, '').toLowerCase();
       try {
         for (const entry of readdirSync(primaryDir, { withFileTypes: true })) {
           if (!entry.isFile()) continue;
@@ -293,7 +296,7 @@ export function readExternalProjectFromDisk(req: { paths?: string[]; dirPath?: s
           if (lower === `${stem}_tex.json` || lower === `${stem}_tex.png`
             || lower === 'texture.json' || lower === 'texture.png'
             || lower === `${stem}.atlas` || lower === `${stem}.png`
-            || lower.endsWith('.atlas') || lower.endsWith('_tex.json') || lower.endsWith('_tex.png')) {
+            || /\.atlas(?:\.txt)?$/.test(lower) || lower.endsWith('_tex.json') || lower.endsWith('_tex.png')) {
             tryAddFile(join(primaryDir, entry.name), entry.name);
           }
         }

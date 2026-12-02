@@ -1,6 +1,6 @@
 # BoneStudio
 
-Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能导入 Spine 4.1 / 4.2。舞台、时间轴和曲线都在一个窗口里；需要时可以把当前工程交给 AI，通过内置 MCP 接着改。
+Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能打开 Spine 3.8、4.2、4.3 的 JSON 或 `.skel` 骨架。舞台、时间轴和曲线都在一个窗口里，兼容工程可通过内置 MCP 继续编辑。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/release-v1.0.6-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.6)
@@ -88,8 +88,9 @@ Windows 上的 2D 骨骼动画编辑器。直接打开 DragonBones 5.x 骨架、
 
 - 打开 DragonBones 5.x 的 `*_ske.json`、`*_tex.json` 和 `.dbbin`
 - 打开 `.dbproj`，并带上库里的贴图
-- 导入 Spine 4.1 / 4.2
-- 导出 DragonBones 与 Spine
+- 打开 Spine 3.8、4.2、4.3 资源时，可同时选择 `.atlas` 和贴图页。舞台支持骨骼动画、皮肤、换装、带权网格和变形。
+- 常规 Spine 元件可继续编辑。含裁剪、双色着色、图像序列、变换、路径、物理或滑块约束等专有特性的元件进入原生预览，可播放、切换皮肤、保存工程及按源版本导出。
+- 工程里的任一元件含 DragonBones 无法保留的特性时，导出窗口会禁用 DragonBones JSON 和二进制，并列出原因、默认选择 Spine。Spine 按当前元件导出。
 
 **骨架和动画**
 
