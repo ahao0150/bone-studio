@@ -3,10 +3,12 @@ import type { Player } from '../../core/player';
 import type { RenderItem } from '../../core/runtime/skeleton';
 import type { StageRenderer } from '../../render/pixiRenderer';
 import { sampleTransform } from '../../core/editing';
-import { slotDisplayWorld } from '../../core/runtime/skeleton';
+import { apply } from '../../core/runtime/math';
+import { displayPivotOffset, slotDisplayWorld } from '../../core/runtime/skeleton';
 import { slotVisualCenter } from '../../core/slotPose';
 import { vertexWeightPies } from '../../core/weightPie';
-import { classifyMeshEdges, findMesh, meshEdges, outlineEdges, readUserEdges } from '../../core/meshEdit';
+import { classifyMeshEdges, findMesh, isMeshDisplay, meshEdges, outlineEdges, readUserEdges } from '../../core/meshEdit';
+import { outlineSelfIntersects, type Point2 } from '../../core/triangulate';
 import { boundingBoxOf, boundingBoxPoints } from '../../core/bboxEdit';
 import { computeSelectionGizmo } from '../../core/multiTransform';
 import { computeSlotOutline, quadAngleDeg, type Quad2D, type SlotOutlineGeometry } from '../../core/slotOutline';
@@ -324,12 +326,51 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       bboxLines.push([bboxWorldPts[i][0], bboxWorldPts[i][1], bboxWorldPts[j][0], bboxWorldPts[j][1]]);
     }
     const outlinePts = outlinePointsRef.current;
+    const outlinePts2: Point2[] = outlinePts.map((pt) => [pt.x, pt.y]);
+    const outlineClosing = outlinePts.length >= 3 && !!cursorNow
+      && Math.hypot(cursorNow.x - outlinePts[0].x, cursorNow.y - outlinePts[0].y) <= 10 * px;
+    const outlineInvalid = outlinePts.length >= 2 && !!cursorNow
+      ? (outlineClosing
+        ? outlineSelfIntersects(outlinePts2, undefined, true)
+        : outlineSelfIntersects(outlinePts2, [cursorNow.x, cursorNow.y], false))
+      : false;
     const outlinePreview = outlinePts.length > 0 ? {
-      points: outlinePts.map((pt) => [pt.x, pt.y] as [number, number]),
+      points: outlinePts2,
       cursor: cursorNow ? [cursorNow.x, cursorNow.y] as [number, number] : undefined,
-      closing: outlinePts.length >= 3 && !!cursorNow
-        && Math.hypot(cursorNow.x - outlinePts[0].x, cursorNow.y - outlinePts[0].y) <= 10 * px,
+      closing: outlineClosing,
+      invalid: outlineInvalid,
     } : undefined;
+
+    const boundsEdges: Array<[number, number, number, number]> = [];
+    if (state.tool === 'meshOutline') {
+      const targetSlot = activeMeshSlot ?? state.selectedSlot;
+      if (targetSlot) {
+        const slot = player.skeleton.slots.find((entry) => entry.name === targetSlot);
+        const display = player.skeleton.skinSlots.get(targetSlot)?.display?.[slot?.displayIndex ?? 0];
+        const regionName = display?.path ?? display?.name;
+        const region = regionName ? player.atlas?.byName.get(regionName) : undefined;
+        const worldMat = slotDisplayWorld(player.skeleton, targetSlot);
+        if (display && region && worldMat && display.type !== 'boundingBox' && display.type !== 3) {
+          const origin = isMeshDisplay(display)
+            ? { x: region.width / 2, y: region.height / 2 }
+            : displayPivotOffset(display, region);
+          const x0 = -origin.x;
+          const y0 = -origin.y;
+          const x1 = x0 + region.width;
+          const y1 = y0 + region.height;
+          const corners: Array<[number, number]> = [
+            apply(worldMat, x0, y0),
+            apply(worldMat, x1, y0),
+            apply(worldMat, x1, y1),
+            apply(worldMat, x0, y1),
+          ];
+          for (let i = 0; i < 4; i++) {
+            const j = (i + 1) % 4;
+            boundsEdges.push([corners[i][0], corners[i][1], corners[j][0], corners[j][1]]);
+          }
+        }
+      }
+    }
 
     const meshOutlineLines: Array<[number, number, number, number]> = [];
     const autoLines: Array<[number, number, number, number]> = [];
@@ -349,9 +390,10 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
     const selectedVertList: number[] = [];
 
     const isMeshTool = state.tool === 'mesh' || state.tool === 'meshAdd'
-      || state.tool === 'meshDelete' || state.tool === 'meshEdge' || state.tool === 'meshOutline';
+      || state.tool === 'meshDelete' || state.tool === 'meshEdge';
     for (const item of items) {
       if (item.kind !== 'mesh') continue;
+      if (state.tool === 'meshOutline') continue;
       if (activeMeshSlot && isMeshTool && item.slot !== activeMeshSlot) continue;
       const mesh = findMesh(player.skeleton.armature, item.slot);
       if (!mesh) continue;
@@ -426,6 +468,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       outlineEdges: meshOutlineLines,
       autoEdges: autoLines,
       userEdges: userLines,
+      boundsEdges,
       joints: meshJoints,
       vertices: meshVertices,
       selectedVertices: selectedVertList,

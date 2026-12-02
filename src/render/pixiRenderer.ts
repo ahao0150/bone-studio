@@ -55,7 +55,9 @@ export interface MeshOverlayOptions {
   /** Ctrl+拖连线预览线段 */
   connectPreview?: [number, number, number, number];
   /** 手动绘制轮廓（TOOL_OUTLINE）的实时折线与起点吸附预览 */
-  outlinePreview?: { points: Array<[number, number]>; cursor?: [number, number]; closing?: boolean };
+  outlinePreview?: { points: Array<[number, number]>; cursor?: [number, number]; closing?: boolean; invalid?: boolean };
+  /** 重绘轮廓时的图片边界参考框（对应官方 `_885._11829` 白色边界框） */
+  boundsEdges?: Array<[number, number, number, number]>;
   /** 网格顶点框选矩形 [x0, y0, x1, y1]（世界坐标） */
   meshMarquee?: [number, number, number, number];
   /** 权重工具：顶点饼图（世界坐标）。扇区 weight 相加后按比例铺满一圈。 */
@@ -511,8 +513,9 @@ export class StageRenderer {
     const selectedSet = new Set(options.selectedVertices ?? []);
     const pies = options.pies ?? [];
     const outlinePreview = options.outlinePreview;
+    const boundsEdges = options.boundsEdges ?? [];
     const hasContent = edges.length > 0 || outlineEdges.length > 0 || autoEdges.length > 0
-      || userEdges.length > 0 || joints.length > 0 || vertices.length > 0
+      || userEdges.length > 0 || boundsEdges.length > 0 || joints.length > 0 || vertices.length > 0
       || !!options.pendingVertex || !!options.edgePreviewPoint || !!options.connectPreview
       || !!outlinePreview?.points.length || !!options.meshMarquee || pies.length > 0;
     this.meshOverlay.clear();
@@ -583,6 +586,11 @@ export class StageRenderer {
       this.meshOverlay.setStrokeStyle({ width: 1.8 * px, color: STAGE_HAND.userEdge, alpha: 0.95 });
       this.meshOverlay.moveTo(x0, y0).lineTo(x1, y1).stroke();
     }
+    if (boundsEdges.length > 0) {
+      this.meshOverlay.setStrokeStyle({ width: 1.0 * px, color: STAGE_HAND.cream, alpha: 0.65 });
+      strokeDashed(boundsEdges, 5, 4);
+      this.meshOverlay.stroke();
+    }
     if (outlinePreview && outlinePreview.points.length > 0) {
       const pts = outlinePreview.points;
       this.meshOverlay.setStrokeStyle({ width: 1.6 * px, color: STAGE_HAND.meshOutline, alpha: 0.95 });
@@ -592,17 +600,18 @@ export class StageRenderer {
       this.meshOverlay.stroke();
       if (outlinePreview.cursor) {
         const last = pts[pts.length - 1];
+        const target = outlinePreview.closing && !outlinePreview.invalid ? pts[0] : outlinePreview.cursor;
         this.meshOverlay.setStrokeStyle({
           width: 1.4 * px,
-          color: outlinePreview.closing ? STAGE_HAND.leaf : STAGE_HAND.meshEdge,
-          alpha: 0.85,
+          color: outlinePreview.invalid ? 0xf87171 : (outlinePreview.closing ? STAGE_HAND.leaf : STAGE_HAND.meshEdge),
+          alpha: 0.9,
         });
-        this.meshOverlay.moveTo(last[0], last[1]).lineTo(outlinePreview.cursor[0], outlinePreview.cursor[1]).stroke();
+        this.meshOverlay.moveTo(last[0], last[1]).lineTo(target[0], target[1]).stroke();
       }
       for (let i = 0; i < pts.length; i++) {
         const isFirst = i === 0;
-        const r = (isFirst ? (outlinePreview.closing ? 5.2 : 4.2) : 3.0) * px;
-        const fill = isFirst && outlinePreview.closing ? STAGE_HAND.leaf : STAGE_HAND.cream;
+        const r = (isFirst ? (outlinePreview.closing && !outlinePreview.invalid ? 5.2 : 4.2) : 3.0) * px;
+        const fill = isFirst && outlinePreview.closing && !outlinePreview.invalid ? STAGE_HAND.leaf : STAGE_HAND.cream;
         this.meshOverlay.circle(pts[i][0], pts[i][1], r).fill({ color: fill, alpha: 0.95 });
         this.meshOverlay.circle(pts[i][0], pts[i][1], r).stroke({ width: 1.2 * px, color: STAGE_HAND.ink, alpha: 0.95 });
       }

@@ -2,18 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { Player } from '../../core/player';
 import {
-  addMeshWeightBone, meshWeightBones, removeMeshWeightBone, setVertexWeight, snapshotArmature,
+  addMeshWeightBone, meshWeightBones, removeMeshWeightBone, restoreArmature, setVertexWeight, snapshotArmature,
 } from '../../core/editing';
 import { setFfdVertex } from '../../core/ffdEdit';
 import {
-  addMeshVertexInsideTriangle, addMeshVertexOnEdge, constrainMeshEdge, convertImageToMesh, convertMeshToImage,
+  addMeshVertexInsideTriangle, addMeshVertexOnEdge, clearMeshGeometry, constrainMeshEdge, convertImageToMesh, convertMeshToImage,
   deleteMeshVerticesSmart,
   findMesh, findUserEdgeIndex, isBakedMesh, isDefaultRectMesh, isMeshDisplay, meshVertexCount,
   removeUserEdge, resetMeshGeometry, setMeshVertex,
 } from '../../core/meshEdit';
 import { buildMeshFromOutline, outlineFromAlpha } from '../../core/meshOutline';
 import { assertWritable } from '../../core/readonlyGuard';
+import { apply, invert } from '../../core/runtime/math';
+import { displayPivotOffset, slotDisplayWorld } from '../../core/runtime/skeleton';
 import { weldAllWeights } from '../../core/snapAssemble';
+import { outlineSelfIntersects } from '../../core/triangulate';
 import { autoWeightMesh } from '../../core/weightsAuto';
 import { writeBoundingBox } from '../../core/bboxEdit';
 import type { ToolId } from '../chrome';
@@ -267,13 +270,24 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const current = playerRef.current;
     const target = selectedSlot;
     if (!current || !target) { flash('重置网格：先选中一个网格插槽'); return; }
+    if (outlineRollbackRef.current) {
+      const pre = outlineRollbackRef.current.snapshot;
+      outlineRollbackRef.current = null;
+      restoreArmature(current, pre);
+      setTool('mesh');
+    }
     const slot = current.skeleton.slots.find((entry) => entry.name === target);
     const display = current.skeleton.skinSlots.get(target)?.display?.[slot?.displayIndex ?? 0];
     if (!display || !isMeshDisplay(display)) { flash('重置网格：选中的显示对象不是网格'); return; }
     const regionName = display.path ?? display.name;
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     if (!region) { flash('重置网格：这个显示对象没有可用的图片区域'); return; }
-    if (isDefaultRectMesh(display, region)) { flash('重置网格：已经是默认矩形'); return; }
+    if (isDefaultRectMesh(display, region)) {
+      setModelVersion((value) => value + 1);
+      refresh();
+      flash('重置网格：已经是默认矩形');
+      return;
+    }
     setConfirmAsk({
       title: '重置网格',
       message: '重置网格会删除当前选中图片上所有已添加的网格点，您确定要重置吗？',
@@ -294,7 +308,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
         flash('已重置网格：' + target + ' → 4 个顶点 / 2 个三角形');
       },
     });
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion]);
+  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion, setTool]);
 
   /** 属性面板「网格」复选框：开启 = 图片转 4 角点网格；关闭 = 恢复普通插槽图片。 */
   const setMeshEnabled = useCallback((enabled: boolean) => {
@@ -350,7 +364,24 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
 
   const meshEditModeRef = useRef(meshEditMode);
   meshEditModeRef.current = meshEditMode;
+  const meshEditSlotRef = useRef(meshEditSlot);
+  meshEditSlotRef.current = meshEditSlot;
   const outlineRestoreDeformRef = useRef(false);
+  const outlineArmedRef = useRef(false);
+  const outlineRollbackRef = useRef<{ slot: string; snapshot: string } | null>(null);
+
+  const rollbackOutlineRedraw = useCallback((quiet = false) => {
+    const pending = outlineRollbackRef.current;
+    if (!pending) return;
+    outlineRollbackRef.current = null;
+    const active = playerRef.current;
+    if (!active) return;
+    restoreArmature(active, pending.snapshot);
+    setSelectedMeshVertices(new Set());
+    setModelVersion((value) => value + 1);
+    refresh();
+    if (!quiet) flash('已取消重绘轮廓，已恢复原网格');
+  }, [flash, playerRef, refresh, setModelVersion]);
 
   useEffect(() => {
     if (!meshEditMode) return;
@@ -362,9 +393,12 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (!MESH_EDIT_TOOLS.includes(tool)) closeMeshEditor();
   }, [meshEditMode, tool, closeMeshEditor]);
 
-  const outlineArmedRef = useRef(false);
   useEffect(() => {
-    if (!meshEditMode) { outlineArmedRef.current = false; return; }
+    if (!meshEditMode) {
+      outlineArmedRef.current = false;
+      rollbackOutlineRedraw();
+      return;
+    }
     if (tool === 'meshOutline') {
       if (outlineArmedRef.current) return;
       outlineArmedRef.current = true;
@@ -375,6 +409,18 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
         tone: 'warn',
         onConfirm: () => {
           if (ffdMode) { outlineRestoreDeformRef.current = true; setFfdMode(false); }
+          const active = playerRef.current;
+          const target = meshEditSlotRef.current ?? selectedSlot;
+          if (!active || !target) return;
+          const snap = snapshotArmature(active);
+          if (snap && clearMeshGeometry(active.skeleton.armature, target)) {
+            outlineRollbackRef.current = { slot: target, snapshot: snap };
+            setSelectedMeshVertices(new Set());
+            active.rebuildSkeleton();
+            setModelVersion((value) => value + 1);
+            refresh();
+            flash('重绘轮廓：已移除原有顶点，请沿图片绘制轮廓并点回起点闭合（右键退点，Esc 取消）');
+          }
         },
         onCancel: () => {
           outlineArmedRef.current = false;
@@ -385,9 +431,10 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     }
     if (outlineArmedRef.current) {
       outlineArmedRef.current = false;
+      rollbackOutlineRedraw();
       if (outlineRestoreDeformRef.current) { outlineRestoreDeformRef.current = false; setFfdMode(true); }
     }
-  }, [tool, meshEditMode, ffdMode, setConfirmAsk, setTool]);
+  }, [tool, meshEditMode, ffdMode, playerRef, refresh, rollbackOutlineRedraw, selectedSlot, setConfirmAsk, setModelVersion, setTool, flash]);
 
   const stageHiddenSlots = useMemo(() => {
     if (!meshEditMode || ffdMode || !meshEditSlot || !player) return hiddenSlots;
@@ -523,7 +570,9 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       });
       if (built.triangles.length < 3) { flash('自动生成边线：三角化失败'); return; }
 
-      pushHistory();
+      const preSnapshot = outlineRollbackRef.current?.snapshot ?? null;
+      outlineRollbackRef.current = null;
+      pushHistory(preSnapshot);
       display.type = 'mesh';
       display.vertices = built.vertices;
       display.uvs = built.uvs;
@@ -531,7 +580,11 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       display.edges = built.edges;
       display.userEdges = [];
       delete display.weights;
+      delete display.bindOffsets;
       delete display.bonePose;
+      delete display.weightBones;
+      delete display.slotPose;
+      delete display.offset;
       for (const animation of current.skeleton.armature.animation ?? []) {
         animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== target);
       }
@@ -539,10 +592,12 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       current.rebuildSkeleton();
       setModelVersion((value) => value + 1);
       refresh();
-      if (options.openEditor) {
-        setMeshEditSlot(target);
-        setMeshEditMode(true);
-        setFfdMode(false);
+      if (options.openEditor || tool === 'meshOutline') {
+        if (options.openEditor) {
+          setMeshEditSlot(target);
+          setMeshEditMode(true);
+          setFfdMode(false);
+        }
         setTool('mesh');
       }
       const vertCount = Math.floor(built.vertices.length / 2);
@@ -559,27 +614,26 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       return;
     }
     await run();
-  }, [atlasUrl, flash, meshInteriorPoints, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion, setTool]);
+  }, [atlasUrl, flash, meshInteriorPoints, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion, setTool, tool]);
 
   const completeOutline = useCallback((points: Array<{ x: number; y: number }>) => {
     if (!assertWritable('completeOutline')) return;
     if (!requireArmatureMode('重绘网格边线')) return;
     const current = playerRef.current;
-    if (!current || !selectedSlot || points.length < 3) return;
-    const slot = current.skeleton.slots.find((entry) => entry.name === selectedSlot);
+    const targetSlot = meshEditSlotRef.current ?? selectedSlot;
+    if (!current || !targetSlot || points.length < 3) return;
+    const slot = current.skeleton.slots.find((entry) => entry.name === targetSlot);
     const displayIndex = slot?.displayIndex ?? 0;
-    const display = current.skeleton.skinSlots.get(selectedSlot)?.display?.[displayIndex];
+    const display = current.skeleton.skinSlots.get(targetSlot)?.display?.[displayIndex];
     if (!display) { flash('重绘：这个槽位没有显示对象'); return; }
 
-    const m = slot && slot.parentBone >= 0 ? current.skeleton.bones[slot.parentBone].world : [1, 0, 0, 1, 0, 0];
-    const det = m[0] * m[3] - m[1] * m[2] || 1;
-    const local: Array<[number, number]> = points.map((p) => [
-      (m[3] * (p.x - m[4]) - m[2] * (p.y - m[5])) / det,
-      (m[0] * (p.y - m[5]) - m[1] * (p.x - m[4])) / det,
-    ]);
-
     if (display.type === 'boundingBox' || display.type === 3) {
-      const targetSlot = selectedSlot;
+      const m = slot && slot.parentBone >= 0 ? current.skeleton.bones[slot.parentBone].world : [1, 0, 0, 1, 0, 0];
+      const det = m[0] * m[3] - m[1] * m[2] || 1;
+      const local: Array<[number, number]> = points.map((p) => [
+        (m[3] * (p.x - m[4]) - m[2] * (p.y - m[5])) / det,
+        (m[0] * (p.y - m[5]) - m[1] * (p.x - m[4])) / det,
+      ]);
       setConfirmAsk({
         title: '重绘边界框',
         message: '重绘网格边线会删除当前选中图片上所有已添加的网格点，删除所有绑定的骨骼权重，并删除相对应的时间轴关键帧，您确定要手动重绘网格边线吗？',
@@ -602,14 +656,39 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     if (!region) { flash('重绘网格边线：这个显示对象没有可用的图片区域'); return; }
 
-    const targetSlot = selectedSlot;
+    // 必须逆变换完整的「骨骼世界 × display.transform（含编辑期覆盖）」——
+    // 只逆父骨骼会漏掉 display.transform 的平移/旋转/缩放，导致 UV 越界采到图集其他部位且顶点二次偏移。
+    const worldMat = slotDisplayWorld(current.skeleton, targetSlot)
+      ?? (slot && slot.parentBone >= 0 ? current.skeleton.bones[slot.parentBone].world : [1, 0, 0, 1, 0, 0]);
+    const invWorld = invert(worldMat);
+    const origin = isMeshDisplay(display)
+      ? { x: region.width / 2, y: region.height / 2 }
+      : displayPivotOffset(display, region);
+
     const commitMesh = () => {
       if (playerRef.current !== current) return;
-      const pixels: Array<[number, number]> = local.map(([lx, ly]) => [lx + region.width / 2, ly + region.height / 2]);
+      const pixels: Array<[number, number]> = [];
+      for (const p of points) {
+        const [lx, ly] = apply(invWorld, p.x, p.y);
+        const px = Math.max(0, Math.min(region.width, lx + origin.x));
+        const py = Math.max(0, Math.min(region.height, ly + origin.y));
+        const prev = pixels[pixels.length - 1];
+        if (prev && Math.hypot(px - prev[0], py - prev[1]) < 0.5) continue;
+        pixels.push([px, py]);
+      }
+      if (pixels.length > 1) {
+        const first = pixels[0];
+        const last = pixels[pixels.length - 1];
+        if (Math.hypot(last[0] - first[0], last[1] - first[1]) < 0.5) pixels.pop();
+      }
+      if (pixels.length < 3) { flash('重绘网格边线：至少需要 3 个不重合的轮廓顶点'); return; }
+      if (outlineSelfIntersects(pixels)) { flash('重绘网格边线：轮廓线存在自交，请重新绘制'); return; }
       const built = buildMeshFromOutline(pixels, region);
       if (built.triangles.length < 3) { flash('重绘网格边线：三角化失败（点太密或共线）'); return; }
 
-      pushHistory();
+      const preSnapshot = outlineRollbackRef.current?.snapshot ?? null;
+      outlineRollbackRef.current = null;
+      pushHistory(preSnapshot);
       display.type = 'mesh';
       display.vertices = built.vertices;
       display.uvs = built.uvs;
@@ -617,14 +696,21 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       display.edges = built.edges;
       display.userEdges = [];
       delete display.weights;
+      delete display.bindOffsets;
       delete display.bonePose;
+      delete display.weightBones;
+      delete display.slotPose;
+      delete display.offset;
       for (const animation of current.skeleton.armature.animation ?? []) {
         animation.ffd = (animation.ffd ?? []).filter((track) => track.slot !== targetSlot);
       }
+      setSelectedMeshVertices(new Set());
       current.rebuildSkeleton();
       setModelVersion((value) => value + 1);
       refresh();
-      flash(`重绘网格边线：${pixels.length} 个顶点 / ${built.triangles.length / 3} 个三角形`);
+      if (meshEditModeRef.current) setTool('mesh');
+      const vertCount = Math.floor(built.vertices.length / 2);
+      flash(`重绘网格边线：${vertCount} 个顶点 / ${built.triangles.length / 3} 个三角形`);
     };
 
     if (!meshEditModeRef.current) {
@@ -638,7 +724,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       return;
     }
     commitMesh();
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion]);
+  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion, setTool]);
 
   const moveFfdVertex = useCallback((slot: string, vertex: number, dx: number, dy: number) => {
     if (!assertWritable('moveFfdVertex')) return;

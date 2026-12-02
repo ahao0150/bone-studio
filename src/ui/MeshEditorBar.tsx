@@ -136,8 +136,12 @@ export function MeshEditorBar({
             className={`meb-tool${tool === 'meshOutline' ? ' active' : ''}`}
             data-mesh-tool="meshOutline"
             disabled={deform}
-            title={deform ? '切换到「基础网格」才能修改网格拓扑' : '重绘轮廓 (L)：依次点轮廓点，点回起点闭合即重建网格'}
-            onClick={() => { if (!deform) onTool('meshOutline'); }}
+            title={deform
+              ? '切换到「基础网格」才能修改网格拓扑'
+              : (tool === 'meshOutline'
+                ? '再次点击或按 Esc 取消重绘轮廓并恢复原网格'
+                : '重绘轮廓 (L)：先移除已有顶点，在完整原图上依次绘制轮廓，点回起点闭合即裁剪输出')}
+            onClick={() => { if (!deform) onTool(tool === 'meshOutline' ? 'mesh' : 'meshOutline'); }}
           >
             <Icon name="meshOutline" size={14} />
           </button>

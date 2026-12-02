@@ -9,11 +9,13 @@ import { itemOpaqueAt, type AlphaMask } from '../../core/alphaHit';
 import { boundingBoxOf, boundingBoxPoints } from '../../core/bboxEdit';
 import { effectiveTransform } from '../../core/editing';
 import { computeGroupTransformPatches, resolveEffectiveTransformMode } from '../../core/multiTransform';
-import { findMesh, readMesh } from '../../core/meshEdit';
-import { IDENTITY, invert } from '../../core/runtime/math';
-import { slotDisplayWorld, type RenderItem } from '../../core/runtime/skeleton';
+import { findMesh, isMeshDisplay, readMesh } from '../../core/meshEdit';
+import { apply, IDENTITY, invert } from '../../core/runtime/math';
+import { displayPivotOffset, slotDisplayWorld, type RenderItem } from '../../core/runtime/skeleton';
 import { pickOutlineEdge, pickOutlineVertex } from '../../core/slotOutlinePick';
 import { poseFromGizmo, readSlotDisplayTransform, slotParentWorld } from '../../core/slotPose';
+import { outlineSelfIntersects, type Point2 } from '../../core/triangulate';
+import type { Player } from '../../core/player';
 import {
   applyLinear,
   invertLinear,
@@ -64,6 +66,31 @@ export interface StagePointerContext {
   beginSlotGizmo: (clientX: number, clientY: number, kind: StageGizmoKind, slotName: string) => void;
   beginGroupDrag: (clientX: number, clientY: number, kind: StageGizmoKind) => void;
   bumpCamera: () => void;
+}
+
+/** 将重绘轮廓的舞台落点夹紧到当前图片/网格边界内（对应官方 `_11503._4228`），边界框不夹紧。 */
+function clampOutlineWorldPoint(
+  player: Player,
+  slotName: string | null | undefined,
+  pt: { x: number; y: number },
+): { x: number; y: number } {
+  if (!slotName) return pt;
+  const slot = player.skeleton.slots.find((entry) => entry.name === slotName);
+  const display = player.skeleton.skinSlots.get(slotName)?.display?.[slot?.displayIndex ?? 0];
+  if (!display || display.type === 'boundingBox' || display.type === 3) return pt;
+  const regionName = display.path ?? display.name;
+  const region = regionName ? player.atlas?.byName.get(regionName) : undefined;
+  const worldMat = slotDisplayWorld(player.skeleton, slotName);
+  if (!region || !worldMat) return pt;
+  const inv = invert(worldMat);
+  const [lx, ly] = apply(inv, pt.x, pt.y);
+  const origin = isMeshDisplay(display)
+    ? { x: region.width / 2, y: region.height / 2 }
+    : displayPivotOffset(display, region);
+  const cx = Math.max(-origin.x, Math.min(region.width - origin.x, lx));
+  const cy = Math.max(-origin.y, Math.min(region.height - origin.y, ly));
+  const [wx, wy] = apply(worldMat, cx, cy);
+  return { x: wx, y: wy };
 }
 
 export function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>, ctx: StagePointerContext) {
@@ -151,14 +178,23 @@ export function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>,
     return;
   }
   if (current && toolNow === 'meshOutline' && event.button === 0) {
-    const at = toArmature(event.clientX, event.clientY);
+    const targetSlot = meshEditSlotRef.current ?? stateRef.current.selectedSlot;
+    const at = clampOutlineWorldPoint(current, targetSlot, toArmature(event.clientX, event.clientY));
     const points = outlinePointsRef.current;
+    const pts2: Point2[] = points.map((p) => [p.x, p.y]);
     const closeThreshold = 10 / Math.max(0.05, scaleRef.current);
     if (points.length >= 3 && Math.hypot(at.x - points[0].x, at.y - points[0].y) <= closeThreshold) {
-      stateRef.current.onOutlineComplete?.(points);
-      outlinePointsRef.current = [];
+      if (!outlineSelfIntersects(pts2, undefined, true)) {
+        stateRef.current.onOutlineComplete?.(points);
+        outlinePointsRef.current = [];
+      }
     } else {
-      outlinePointsRef.current = [...points, at];
+      const last = points[points.length - 1];
+      const dupThreshold = 2 / Math.max(0.05, scaleRef.current);
+      const isDup = !!last && Math.hypot(at.x - last.x, at.y - last.y) < dupThreshold;
+      if (!isDup && !outlineSelfIntersects(pts2, [at.x, at.y], false)) {
+        outlinePointsRef.current = [...points, at];
+      }
     }
     return;
   }
@@ -373,7 +409,10 @@ export function handleStagePointerMove(event: ReactPointerEvent<HTMLDivElement>,
   if (!drag) {
     const now = stateRef.current.tool;
     const onlySlot = meshEditSlotRef.current;
-    cursorWorldRef.current = toArmature(event.clientX, event.clientY);
+    const rawCursor = toArmature(event.clientX, event.clientY);
+    cursorWorldRef.current = now === 'meshOutline' && stateRef.current.player
+      ? clampOutlineWorldPoint(stateRef.current.player, onlySlot ?? stateRef.current.selectedSlot, rawCursor)
+      : rawCursor;
     const hoveredBone = pick(event.clientX, event.clientY);
     setHoverBone(hoveredBone);
     hoverEdgeRef.current = (now === 'meshAdd' || (now === 'mesh' && event.altKey))

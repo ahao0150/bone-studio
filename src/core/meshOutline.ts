@@ -257,9 +257,23 @@ export function buildMeshFromOutline(
   region: AtlasRegionRect,
   options?: OutlineMeshOptions,
 ): OutlineMeshData {
+  // 夹紧到贴图区域 [0, width] × [0, height] 并去除相邻重合点，避免 UV 越界采到图集邻图或退化零长边
+  const clamped: OutlinePoint[] = [];
+  for (const [rx, ry] of points) {
+    const px = Math.max(0, Math.min(region.width, rx));
+    const py = Math.max(0, Math.min(region.height, ry));
+    const prev = clamped[clamped.length - 1];
+    if (prev && Math.hypot(px - prev[0], py - prev[1]) < 1e-3) continue;
+    clamped.push([Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000]);
+  }
+  if (clamped.length > 1) {
+    const first = clamped[0];
+    const last = clamped[clamped.length - 1];
+    if (Math.hypot(last[0] - first[0], last[1] - first[1]) < 1e-3) clamped.pop();
+  }
   const outline = options?.padding && options.padding > 0
-    ? dilateOutline(points, options.padding, region.width, region.height)
-    : points;
+    ? dilateOutline(clamped, options.padding, region.width, region.height)
+    : clamped;
   let interior: OutlinePoint[] = [];
   if (options?.interiorDensity && options.interiorDensity > 0 && outline.length >= 3) {
     let minX = outline[0][0];
@@ -284,10 +298,9 @@ export function buildMeshFromOutline(
   const uvs: number[] = [];
   for (let i = 0; i < allPoints.length; i++) {
     vertices.push(local[i][0], local[i][1]);
-    uvs.push(
-      Math.round((allPoints[i][0] / Math.max(1, region.width)) * 10000) / 10000,
-      Math.round((allPoints[i][1] / Math.max(1, region.height)) * 10000) / 10000,
-    );
+    const u = Math.max(0, Math.min(1, allPoints[i][0] / Math.max(1, region.width)));
+    const v = Math.max(0, Math.min(1, allPoints[i][1] / Math.max(1, region.height)));
+    uvs.push(Math.round(u * 10000) / 10000, Math.round(v * 10000) / 10000);
   }
   const outlineEdges: IndexEdge[] = outline.map((_, i) => [i, (i + 1) % outline.length] as IndexEdge);
   const triangles: number[] = [];

@@ -529,6 +529,10 @@ export function useStagePointer(params: UseStagePointerParams) {
   const onContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault();
     if (suppressContextMenuRef.current) { suppressContextMenuRef.current = false; return; }
+    if (stateRef.current.tool === 'meshOutline' && outlinePointsRef.current.length > 0) {
+      outlinePointsRef.current = outlinePointsRef.current.slice(0, -1);
+      return;
+    }
     const hit = pick(event.clientX, event.clientY);
     const slot = hit ? null : pickSlot(event.clientX, event.clientY);
     onStageContextMenu?.({ x: event.clientX, y: event.clientY, bone: hit, slot });

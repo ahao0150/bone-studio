@@ -1,4 +1,4 @@
-import { findMesh } from '../../core/meshEdit';
+import { findMesh, isMeshDisplay } from '../../core/meshEdit';
 import type { Player } from '../../core/player';
 import { READONLY_TOOLS } from '../../core/readonlyGuard';
 import { STRUCTURE_MESH_TOOLS, TOOLS, type ToolId, type ToolLock } from '../chrome';
@@ -14,10 +14,14 @@ export interface ToolAvailabilityContext {
 const ARMATURE_ONLY_REASON = '骨架装配模式下才能使用（Ctrl+Tab 切换）';
 const NO_MESH_REASON = '当前骨架没有网格（先在骨架装配模式将图片转为网格）';
 
-/** 判断当前骨架是否存在至少一个可用网格显示对象。 */
+/** 判断当前骨架是否存在至少一个可用网格显示对象（含重绘轮廓过程中临时清空顶点的网格）。 */
 export function armatureHasMesh(player: Player | null): boolean {
   if (!player) return false;
-  return player.skeleton.slots.some((slot) => !!findMesh(player.skeleton.armature, slot.name));
+  return player.skeleton.slots.some((slot) => {
+    if (findMesh(player.skeleton.armature, slot.name)) return true;
+    const display = player.skeleton.skinSlots.get(slot.name)?.display?.[slot.displayIndex ?? 0];
+    return isMeshDisplay(display);
+  });
 }
 
 /**

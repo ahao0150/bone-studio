@@ -323,7 +323,8 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
       if (event.key === 'Escape') {
         if (parentPick) { setParentPick(false); return; }
         if (meshEditMode) {
-          if (selectedMeshVertices.size > 0) setSelectedMeshVertices(new Set());
+          if (tool === 'meshOutline') selectTool('mesh');
+          else if (selectedMeshVertices.size > 0) setSelectedMeshVertices(new Set());
           else closeMeshEditor();
           return;
         }

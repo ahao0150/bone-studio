@@ -605,8 +605,11 @@ export class Skeleton {
       // 编辑期补偿（见上面 displayOverrides 的说明）：只影响渲染，不写进工程数据
       const override = this.displayOverrides.get(slot.name);
       if (override) displayMatrix = multiply(override, displayMatrix);
-      // 官方 `Slot._pivotX/_pivotY` = `width * pivot + frameX`，quad 原点取其负（spec §103）
-      const pivot = displayPivotOffset(display, region);
+      // 官方 `Slot._pivotX/_pivotY` = `width * pivot + frameX`，quad 原点取其负（spec §103）；
+      // 空网格（重绘轮廓过程中已清空顶点、待闭合裁剪）按网格自身的居中坐标 (-w/2, -h/2) 展示完整原图底图。
+      const pivot = (display.type === 'mesh' || display.type === 2)
+        ? { x: region.width / 2, y: region.height / 2 }
+        : displayPivotOffset(display, region);
       const x0 = -pivot.x;
       const y0 = -pivot.y;
       const x1 = x0 + region.width;

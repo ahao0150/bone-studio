@@ -75,6 +75,39 @@ export function resetMeshGeometry(
 }
 
 /**
+ * 官方 `START_ADD_OUTLINE` → `Mesh.empty()`（`_319/_331.as:24`、`_658/Mesh.as:742-758`）：
+ * 进入「重绘轮廓」时先移除所有已有网格顶点（含默认 4 角点）、三角形、边线与骨骼权重，
+ * 保留 `type = 'mesh'` 供舞台以完整未裁剪原图作底图重新勾勒轮廓；取消时由快照回滚。
+ */
+export function clearMeshGeometry(armature: DbArmatureData, slotName: string): boolean {
+  let display: DbDisplayData | null = null;
+  for (const skin of armature.skin ?? []) {
+    for (const slot of skin.slot ?? []) {
+      if (slot.name !== slotName) continue;
+      for (const entry of slot.display ?? []) {
+        if (isMeshDisplay(entry)) { display = entry; break; }
+      }
+      if (display) break;
+    }
+    if (display) break;
+  }
+  if (!display) return false;
+  display.type = 'mesh';
+  display.vertices = [];
+  display.uvs = [];
+  display.triangles = [];
+  display.edges = [];
+  display.userEdges = [];
+  delete display.weights;
+  delete display.bindOffsets;
+  delete display.bonePose;
+  delete display.weightBones;
+  delete display.slotPose;
+  delete display.offset;
+  return true;
+}
+
+/**
  * 写入覆盖整张图片的 4 角点矩形网格。uv 是**区域内归一化 0..1**（与 `buildMeshFromOutline`、
  * `Skeleton.buildMesh` 的 `region.x + uv * region.width` 一致）—— 早期写成图集像素会让 uv 放大几百倍，
  * 贴图被拉成条纹像素块。
