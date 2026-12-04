@@ -7,6 +7,7 @@
  * frame counts, `tweenEasing: 0` = linear).
  */
 import { remapZOrderTimelines } from './zorderRemap';
+import { atlasHistoryIndex, restoreAtlasVersion } from './atlasHistory';
 import type {
   DbAnimationData, DbArmatureData, DbBoneFrame, DbBoneTimeline, DbDisplayData, DbSkeletonData, DbTransform, DbTweenFrame,
 } from './types';
@@ -338,6 +339,7 @@ interface MultiArmatureSnapshot {
   __bonestudioSnapshot: 2;
   active: string;
   armatures: DbArmatureData[];
+  atlasVersion?: number;
 }
 
 export function snapshotArmature(player: Player | null): string | null {
@@ -346,6 +348,7 @@ export function snapshotArmature(player: Player | null): string | null {
     __bonestudioSnapshot: 2,
     active: player.skeleton.armature.name,
     armatures: player.doc.armatures,
+    atlasVersion: atlasHistoryIndex(player),
   };
   return JSON.stringify(payload);
 }
@@ -360,6 +363,7 @@ export function restoreArmature(player: Player, snapshot: string): void {
     && '__bonestudioSnapshot' in parsed
     && Array.isArray(parsed.armatures)
   ) {
+    restoreAtlasVersion(player, parsed.atlasVersion);
     player.doc.armatures.splice(0, player.doc.armatures.length, ...parsed.armatures);
     if (player.doc.raw && player.doc.raw.armature !== player.doc.armatures) {
       player.doc.raw.armature = player.doc.armatures;

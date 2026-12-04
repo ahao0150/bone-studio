@@ -53,6 +53,8 @@ import {
 import { buildAppMenus } from './app/appMenus';
 import { AppContextMenus } from './app/AppContextMenus';
 import { AppDialogs } from './app/AppDialogs';
+import { FrontPanelDialog } from './app/FrontPanelDialog';
+import { useFrontPanel } from './app/useFrontPanel';
 import { useAppHotkeys } from './app/useAppHotkeys';
 import { useBoneAndIkActions } from './app/useBoneAndIkActions';
 import { useDocumentWorkspace } from './app/useDocumentWorkspace';
@@ -690,7 +692,6 @@ export function App() {
     setModelVersion, setVersion, requireArmatureMode, requireAnimationMode, runSlotEdit,
     addSheetImage, pushHistory, refresh, flash, setNotice, setConfirmAsk,
   });
-
   const {
     toggleStageFilterKey, selectSlot, selectBone, undo, redo, commitRename,
     createBoneSelection, deleteSceneSelection, selectAllBones, toggleBoneSelection, toggleSlotSelection,
@@ -709,7 +710,10 @@ export function App() {
     setHistoryState, setModelVersion, requireArmatureMode, requireAnimationMode, runSlotEdit,
     applyBoneTransform, pushHistory, refresh, flash, setNotice, setConfirmAsk,
   });
-
+  const frontPanel = useFrontPanel({
+    player, playerRef, editModeRef, atlasUrl, textureData, hiddenSlots, replaceActiveAtlasUrl, pushHistory, onError: setNotice,
+    setSelectedSlot, setSelectedSlots, setSelectedBone, setSelectedBones, setModelVersion, refresh, flash,
+  });
   const stageMenuActions = useStageMenuActions({
     player, playerRef, activeDocId, atlasUrl, replaceActiveAtlasUrl, editMode,
     selectedBone, selectedSlot, selectedBones, selectedSlots, lockedBones, hiddenBones,
@@ -719,11 +723,9 @@ export function App() {
     setModelVersion, setGuides, selectAllBones, openAssetDialog, requireArmatureMode, runSlotEdit,
     autoOutlineSelection, pushHistory, refresh, flash, setNotice,
   });
-
   const openImportData = useCallback(() => {
     if (assertWritable('openImportData')) setShowImportData(true);
   }, []);
-
   const selectAnimation = useCallback((name: string) => {
     const current = playerRef.current;
     if (!current) return;
@@ -1638,7 +1640,7 @@ export function App() {
         onCopySlotProperty={stageMenuActions.onCopySlotProperty} onPasteSlotProperty={stageMenuActions.onPasteSlotProperty}
         onCopySlot={stageMenuActions.onCopySlot} onPasteSlot={stageMenuActions.onPasteSlot} onPasteObject={stageMenuActions.onPasteObject}
         onSelectAllBlank={stageMenuActions.onSelectAllBlank} onImportImagesBlank={stageMenuActions.onImportImagesBlank} onClearGuidesBlank={stageMenuActions.onClearGuidesBlank}
-        onSwapImage={stageMenuActions.onSwapImage} onApplySlotPattern={applySlotPattern} onShowInLibrary={stageMenuActions.onShowInLibrary}
+        onSwapImage={stageMenuActions.onSwapImage} onApplySlotPattern={applySlotPattern} onShowInLibrary={stageMenuActions.onShowInLibrary} onExtractFrontPanel={frontPanel.open}
         onConvertToMesh={stageMenuActions.onConvertToMesh} onConvertToImage={stageMenuActions.onConvertToImage} onConvertToSymbol={stageMenuActions.onConvertToSymbol}
         onCopyDisplay={stageMenuActions.onCopyDisplay} onPasteDisplay={stageMenuActions.onPasteDisplay}
         onSwitchDisplay={stageMenuActions.onSwitchDisplay} onDeleteDisplay={stageMenuActions.onDeleteDisplay}
@@ -1646,6 +1648,7 @@ export function App() {
         agentPluginEnabled={agentPluginEnabled}
         onAddSlotToAiChat={agentPluginEnabled ? (slot) => agentDock.addSlotsToChat(selectedSlots.has(slot) && selectedSlots.size > 1 ? [...selectedSlots] : [slot]) : undefined}
       />
+      <FrontPanelDialog actions={frontPanel} />
       <AppDialogs
         player={player} atlasUrl={atlasUrl}
         hasTexture={Boolean(atlasUrl && textureData && player?.atlas)}

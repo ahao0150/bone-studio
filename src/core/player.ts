@@ -4,6 +4,8 @@ import { parseTextureAtlas, type TextureAtlas } from './parse/texture';
 import { Skeleton, type RenderItem } from './runtime/skeleton';
 import type { SpinePreview } from './import/spinePreview';
 import { createSpinePreviewSync } from './import/spinePreview';
+import { drawNativeFrontPanels } from './frontPanel';
+import { drawNativeBootClips } from './bootOcclusion';
 import type { SpineSource } from './import/spineSource';
 
 export interface PlayerEvents {
@@ -362,7 +364,10 @@ export class Player {
   renderItems(): RenderItem[] {
     this.applyPose();
     this.skeleton.zOrderOverride = this.zOrderOverride;
-    return this.spinePreview()?.render(this.atlas) ?? this.skeleton.getRenderItems(this.atlas, this.poseAnimation(), this.position);
+    const preview = this.spinePreview();
+    return preview
+      ? this.nativeFrontPanelItems(preview.render(this.atlas))
+      : this.skeleton.getRenderItems(this.atlas, this.poseAnimation(), this.position);
   }
 
   renderItemsAt(frame: number): RenderItem[] {
@@ -371,10 +376,14 @@ export class Player {
     if (preview) {
       preview.sample(animation?.name ?? null, frame, this.duration, this.frameRate, this.skeleton.skinName);
       this.lastNativePoseKey = '';
-      return preview.render(this.atlas, false);
+      return this.nativeFrontPanelItems(preview.render(this.atlas, false));
     }
     this.skeleton.update(animation, frame);
     return this.skeleton.getRenderItems(this.atlas, animation, frame);
+  }
+
+  private nativeFrontPanelItems(items: RenderItem[]): RenderItem[] {
+    return drawNativeBootClips(drawNativeFrontPanels(items, this.skeleton, this.atlas), this.skeleton, this.atlas);
   }
 
   boneTree(): Array<{ name: string; depth: number; index: number; hasTimeline: boolean }> {

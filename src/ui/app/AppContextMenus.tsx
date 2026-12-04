@@ -46,6 +46,7 @@ export interface AppContextMenusProps {
   onCopySlotProperty: (slot: string) => void;
   onPasteSlotProperty: (slot: string) => void;
   onCopySlot: (slot: string) => void;
+  onExtractFrontPanel: (slot: string) => void;
   onPasteSlot: (slot: string) => void;
   onPasteObject: () => void;
   onSelectAllBlank: () => void;
@@ -150,6 +151,8 @@ export function AppContextMenus(props: AppContextMenusProps) {
               title={editMode === 'armature' ? '替换图片' : sheetEditing ? '序列帧不使用骨架装配' : '替换图片只在骨架装配模式下可用（Ctrl+Tab 切换）'}
               onClick={() => { props.onSwapImage(slot); }}
             >替换图片...</button>
+            <button data-stage-action="extractFrontPanel" disabled={editMode !== 'armature'}
+              onClick={() => { onClose(); props.onExtractFrontPanel(slot); }}>提取前片…</button>
             <button data-stage-action="hideOthersLayer" onClick={() => { onClose(); props.onApplySlotPattern(slot, 'hide'); }}>隐藏其他</button>
             <button data-stage-action="lockOthersLayer" onClick={() => { onClose(); props.onApplySlotPattern(slot, 'lock'); }}>锁定其他</button>
             <button data-stage-action="showInLibrary" onClick={() => { onClose(); props.onShowInLibrary(slot); }}>在资源库中显示</button>

@@ -4,6 +4,7 @@ import type { Player } from '../../core/player';
 import type { DbArmatureData, DbTextureAtlasData } from '../../core/types';
 import { mergeSkeletonDoc } from '../../core/armatureEdit';
 import { importImageIntoAtlas } from '../../core/assetImport';
+import { recordAtlasVersion } from '../../core/atlasHistory';
 import { encodeDbbin } from '../../core/export/dbbin';
 import { serializeSpineAtlas } from '../../core/export/atlas';
 import { serializeSpineSkeleton } from '../../core/export/spine';
@@ -87,6 +88,8 @@ export function useExportAndImport(params: UseExportAndImportParams) {
   const folderModeRef = useRef<'open' | 'attach-library'>('open');
 
   const replaceActiveAtlasUrl = useCallback((nextUrl: string, nextTexture: DbTextureAtlasData) => {
+    const current = playerRef.current;
+    if (current?.atlas) recordAtlasVersion(current, current.atlas, nextTexture, nextUrl);
     const sharedByOther = documents.some((doc) => doc.id !== activeDocId && doc.atlasUrl === atlasUrl);
     setAtlasUrl((prev) => {
       if (prev && prev !== nextUrl && prev.startsWith('blob:') && !sharedByOther) {
@@ -98,7 +101,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     setDocuments((prev) => prev.map((entry) => (
       entry.id === activeDocId ? { ...entry, atlasUrl: nextUrl, texture: nextTexture } : entry
     )));
-  }, [activeDocId, atlasUrl, documents, setAtlasUrl, setDocuments, setTextureData]);
+  }, [activeDocId, atlasUrl, documents, playerRef, setAtlasUrl, setDocuments, setTextureData]);
 
   const openFileDialog = useCallback(() => {
     const bridge = getDesktopBridge();

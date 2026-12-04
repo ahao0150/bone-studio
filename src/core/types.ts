@@ -44,6 +44,8 @@ export interface DbSlotData {
   name: string;
   parent: string;
   displayIndex?: number;
+  /** 提取前片时记录原插槽，原生 Spine 渲染用它取得当前姿态和纹理坐标。 */
+  frontPanel?: { sourceSlot: string; sourceRegion?: string; bootTarget?: string };
   /** JSON authoring form is a string name, the binary form a numeric id */
   blendMode?: number | string;
   z?: number;
@@ -55,6 +57,8 @@ export type DbDisplayType = 'image' | 'mesh' | 'armature' | 'boundingBox' | numb
 export interface DbDisplayData {
   name?: string;
   path?: string;
+  /** 靴口裁剪保留原切片名称，供再次修剪和 Spine 原生显示重映射使用。 */
+  bootClip?: { sourceRegion: string };
   type?: DbDisplayType;
   transform?: DbTransform;
   pivot?: { x: number; y: number };
