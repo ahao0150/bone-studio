@@ -3,7 +3,7 @@
 Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能打开 Spine 3.8、4.2、4.3 的 JSON 或 `.skel` 骨架。舞台、时间轴和曲线都在一个窗口里，兼容工程可通过内置 MCP 继续编辑。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.7-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.7)
+[![Release](https://img.shields.io/badge/release-v1.0.8-2ea44f.svg)](https://github.com/ahao0150/bone-studio/releases/tag/v1.0.8)
 
 > 本项目是独立实现，与 DragonBones、Egret 及其维护方没有关联，也没有得到背书。
 > 仓库里没有官方源码、官方运行时、官方示例或反编译产物。
@@ -11,15 +11,15 @@ Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集
 
 ## 下载
 
-**BoneStudio 1.0.7 · Windows 64 位**
+**BoneStudio 1.0.8 · Windows 64 位**
 
-[下载 BoneStudio-Setup-1.0.7-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.7/BoneStudio-Setup-1.0.7-x64.exe)
+[下载 BoneStudio-Setup-1.0.8-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.0.8/BoneStudio-Setup-1.0.8-x64.exe)
 
 | | |
 |---|---|
 | 系统 | Windows 10 / 11，64 位 |
-| 安装包 | `BoneStudio-Setup-1.0.7-x64.exe`（117.3 MB） |
-| SHA256 | `2927e45d7e206e7835b1e7bac08f912b66a0e8fe7bceeeff200f634cb72ad7ee` |
+| 安装包 | `BoneStudio-Setup-1.0.8-x64.exe`（117.3 MB） |
+| SHA256 | `a2fe07c16d7e9c50e30159cfca8e9e7647cc871107a1a7196f0e16bd0a63ecec` |
 
 安装时可以改目录。装完后桌面和开始菜单都会有 BoneStudio。打开软件后，用菜单 **帮助 → 关于** 核对版本，也可以在那里检查 GitHub 上有没有更新。
 
@@ -33,7 +33,7 @@ Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集
 
 ![BoneStudio 欢迎页（深色主题）：内置示例和右上角的 AI · MCP 入口](docs/screenshot-theme-dark-welcome.png)
 
-欢迎页列出本机项目和内置示例。工程写在本机目录里；打开文件夹或切换工作区在顶栏和欢迎页的动作按钮里。右上角 **AI · MCP** 进入服务中心。
+欢迎页列出本机项目和内置示例。工程写在本机目录里；新建项目、打开文件夹和切换工作区都在欢迎页的动作按钮里。右上角 **AI · MCP** 进入服务中心。
 
 五个内置示例可以直接打开：
 
@@ -53,7 +53,7 @@ Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集
 
 - 左侧是属性和曲线编辑器，关键帧的缓动在这里改。
 - 中间是舞台：标尺、随主题亮暗的棋盘底（底部可切灰底 / 文档背景色）、选中后的移动 / 旋转 / 缩放拨杆。
-- 右侧是场景树、动画列表和资源库。
+- 右侧是场景树和动画列表。
 - 底部是时间轴：按骨骼分行，关键帧可以框选、拖动和复制。
 
 播放、循环和帧率在时间轴右侧。状态栏会显示缩放、对象数、帧时间和当前帧率。
