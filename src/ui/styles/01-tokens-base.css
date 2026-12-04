@@ -1,37 +1,37 @@
 /* ==========================================================================
-   BoneStudio "Professional Tool" Design System — Tokens & Base Primitives
-   双主题语义 token：浅色 = 浅色扁平效率风，深色 = 专业深色工具风。
+   BoneStudio 设计变量与基础控件
+   浅色与深色共享界面层次，画布、停靠面板和浮层各有自己的材质。
    颜色全部走变量，切换只改 html[data-theme]；尺寸/行高契约两套一致。
    ========================================================================== */
 :root {
   color-scheme: light;
 
   /* 表面层次：桌面（最外）→ 面板 → 输入 */
-  --bg-app: #e9ebef;
-  --bg-sunken: #e2e5ea;
+  --bg-app: #eaebf1;
+  --bg-sunken: #e1e3eb;
   --bg-input: #ffffff;
-  --bg-panel-alt: #f6f7f9;
-  --bg-panel: #ffffff;
-  --bg-header: #f1f3f6;
+  --bg-panel-alt: #f1f2f7;
+  --bg-panel: #f9f9fc;
+  --bg-header: #f4f4f8;
   --bg-elevated: #ffffff;
-  --bg-hover: #eef1f5;
-  --bg-doc: #ffffff;
+  --bg-hover: #ebecf4;
+  --bg-doc: #f4f5f9;
   --bg-row: #ffffff;
   --bg-row-alt: #f7f8fa;
 
-  /* 蓝系主色 + 紫 AI 色 */
-  --accent: #2563eb;
-  --accent-soft: #3b82f6;
-  --accent-bg: rgba(37, 99, 235, 0.10);
-  --accent-border: rgba(37, 99, 235, 0.32);
+  /* 靛紫用于选中和主要操作，青色标记 AI 协作。 */
+  --accent: #5544c6;
+  --accent-soft: #6452d4;
+  --accent-bg: rgba(85, 68, 198, 0.10);
+  --accent-border: rgba(85, 68, 198, 0.34);
   --on-accent: #ffffff;
-  --ai-accent: #7c3aed;
-  --ai-soft: #8b5cf6;
-  --ai-bg: rgba(124, 58, 237, 0.09);
-  --ai-border: rgba(124, 58, 237, 0.28);
-  --ai-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-  --ai-grad-soft: linear-gradient(135deg, rgba(99, 102, 241, 0.14), rgba(139, 92, 246, 0.12));
-  --bg-active: rgba(37, 99, 235, 0.12);
+  --ai-accent: #0c6d70;
+  --ai-soft: #167c80;
+  --ai-bg: rgba(22, 124, 128, 0.09);
+  --ai-border: rgba(22, 124, 128, 0.28);
+  --ai-grad: linear-gradient(135deg, #08666e, #157a72);
+  --ai-grad-soft: linear-gradient(135deg, var(--ai-bg), var(--bg-panel-alt));
+  --bg-active: rgba(85, 68, 198, 0.17);
   --ok: #16a34a;
   --ok-bg: rgba(22, 163, 74, 0.10);
   --ok-border: rgba(22, 163, 74, 0.34);
@@ -42,10 +42,10 @@
   --danger-text: #b91c1c;
 
   /* 文字与分隔线层级 */
-  --text: #23282f;
-  --text-dim: #565f6b;
-  --text-mute: #858e9b;
-  --text-bright: #0d1117;
+  --text: #242738;
+  --text-dim: #53586e;
+  --text-mute: #686d82;
+  --text-bright: #161827;
   --line: rgba(15, 23, 42, 0.09);
   --line-soft: rgba(15, 23, 42, 0.13);
   --line-strong: rgba(15, 23, 42, 0.20);
@@ -70,7 +70,7 @@
   --radius-md: 8px;
   --radius-lg: 10px;
   --inner-highlight: inset 0 -1px 0 rgba(15, 23, 42, 0.04);
-  --glass-bg: rgba(255, 255, 255, 0.94);
+  --glass-bg: rgba(250, 251, 255, 0.88);
   --glass-border: rgba(15, 23, 42, 0.14);
   --shadow-float: 0 2px 8px rgba(15, 23, 42, 0.10);
   --shadow-dialog: 0 12px 32px rgba(15, 23, 42, 0.16);
@@ -93,7 +93,7 @@
   --hd-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
   --hd-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
   --hd-shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.16);
-  --hd-mark: #dbeafe;
+  --hd-mark: #e5dfff;
   --hd-teal: #0e7490;
   --hd-leaf: #15803d;
   --hd-violet: #7c3aed;
@@ -101,41 +101,39 @@
   /* 背景纹理两套主题都关闭：扁平面板 */
   --hd-paper-tex: none;
   --hd-hatch: none;
-  --hd-font: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
-  --hd-font-title: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --hd-font: system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --hd-font-title: var(--hd-font);
 
   --row-h: 25px;
   --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
 }
 
-/* ---- 深色：专业深色工具风（低饱和中性面 + 冷蓝强调） ---- */
+/* 深色材质与浅色使用相同的尺寸。 */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg-app: #14161a;
-  --bg-sunken: #0f1114;
-  --bg-input: #171a1f;
-  --bg-panel-alt: #1f2329;
-  --bg-panel: #1b1e24;
-  --bg-header: #23272e;
-  --bg-elevated: #272c34;
-  --bg-hover: #2c323b;
-  --bg-doc: #1a1d22;
-  --bg-row: #1b1e24;
-  --bg-row-alt: #212429;
+  --bg-app: #15161e;
+  --bg-sunken: #101118;
+  --bg-input: #161721;
+  --bg-panel-alt: #21222e;
+  --bg-panel: #1d1e28;
+  --bg-header: #242532;
+  --bg-elevated: #2c2d3b;
+  --bg-hover: #303244;
+  --bg-doc: #181923;
+  --bg-row: #1d1e28;
+  --bg-row-alt: #222330;
 
-  --accent: #3b82f6;
-  --accent-soft: #60a5fa;
-  --accent-bg: rgba(96, 165, 250, 0.16);
-  --accent-border: rgba(96, 165, 250, 0.42);
+  --accent: #6f5bd5;
+  --accent-soft: #b6a9ff;
+  --accent-bg: rgba(182, 169, 255, 0.14);
+  --accent-border: rgba(182, 169, 255, 0.44);
   --on-accent: #ffffff;
-  --ai-accent: #a78bfa;
-  --ai-soft: #c4b5fd;
-  --ai-bg: rgba(167, 139, 250, 0.14);
-  --ai-border: rgba(167, 139, 250, 0.38);
-  --ai-grad: linear-gradient(135deg, #7c3aed 0%, #a78bfa 100%);
-  --ai-grad-soft: linear-gradient(135deg, rgba(124, 58, 237, 0.24), rgba(167, 139, 250, 0.18));
-  --bg-active: rgba(96, 165, 250, 0.20);
+  --ai-accent: #7adbd3;
+  --ai-soft: #9ce7e0;
+  --ai-bg: rgba(122, 219, 211, 0.12);
+  --ai-border: rgba(122, 219, 211, 0.30);
+  --bg-active: rgba(182, 169, 255, 0.23);
   --ok: #22c55e;
   --ok-bg: rgba(34, 197, 94, 0.16);
   --ok-border: rgba(34, 197, 94, 0.40);
@@ -145,10 +143,10 @@
   --danger-bg: rgba(239, 68, 68, 0.14);
   --danger-text: #fca5a5;
 
-  --text: #d3d8e0;
-  --text-dim: #9aa4b2;
-  --text-mute: #6b7482;
-  --text-bright: #f3f6fa;
+  --text: #d8d9e8;
+  --text-dim: #afb2c7;
+  --text-mute: #999cb4;
+  --text-bright: #f6f5ff;
   --line: rgba(255, 255, 255, 0.07);
   --line-soft: rgba(255, 255, 255, 0.10);
   --line-strong: rgba(255, 255, 255, 0.16);
@@ -164,7 +162,7 @@
   --track-d: #c084fc;
 
   --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  --glass-bg: rgba(27, 30, 36, 0.94);
+  --glass-bg: rgba(35, 36, 50, 0.86);
   --glass-border: rgba(255, 255, 255, 0.12);
   --shadow-float: 0 6px 18px rgba(0, 0, 0, 0.50);
   --shadow-dialog: 0 20px 48px rgba(0, 0, 0, 0.62);
@@ -182,7 +180,7 @@
   --hd-shadow: 0 2px 6px rgba(0, 0, 0, 0.40);
   --hd-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --hd-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
-  --hd-mark: rgba(96, 165, 250, 0.28);
+  --hd-mark: rgba(182, 169, 255, 0.28);
   --hd-teal: #22d3ee;
   --hd-leaf: #4ade80;
   --hd-violet: #c084fc;
@@ -192,12 +190,11 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
-  /* 工作台底色：扁平纯色（不再有木纹 / 纸斑） */
   background-color: var(--bg-app);
   background-image: var(--workspace-image);
   color: var(--text);
-  font: 12.5px/1.5 var(--hd-font);
-  letter-spacing: 0.01em;
+  font: 0.78125rem/1.5 var(--hd-font);
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
   overflow: hidden;

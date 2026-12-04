@@ -496,6 +496,8 @@
 
 /* 欢迎页：居中工作室画布，克制微光与高质感卡片 */
 .wl-root {
+  --wl-gutter: clamp(1rem, 3.2vw, 3rem);
+  --wl-card-width: clamp(9.5rem, 19vw, 11.5rem);
   position: absolute; inset: 0; overflow: auto;
   background:
     radial-gradient(ellipse 920px 360px at 50% -40px, rgba(79, 140, 255, 0.11), transparent 72%),
@@ -528,10 +530,6 @@
   background: var(--bg-panel); border: 1px solid var(--line);
   color: var(--text-dim); font-family: var(--mono); font-size: 10.5px; font-weight: 500; text-align: center;
 }
-.wl-head-hint {
-  font-size: 11px; font-weight: 400; color: var(--text-mute);
-  cursor: help; border-bottom: 1px dotted var(--line-strong);
-}
 .wl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 12px; }
 .wl-card {
   position: relative; display: grid; grid-template-rows: auto 1fr; padding: 0; text-align: left;
@@ -562,20 +560,6 @@
   color: var(--text-bright); font-size: 10px; font-weight: 500; pointer-events: none;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
-.wl-plus {
-  width: 36px; height: 36px; border-radius: 999px; display: grid; place-items: center;
-  background: var(--bg-elevated); border: 1px solid var(--line-soft); color: var(--text-dim);
-  transition: transform .16s ease, border-color .16s ease, color .16s ease, background-color .16s ease;
-}
-.wl-new { background: var(--bg-sunken); border-style: dashed; border-color: var(--line-strong); }
-.wl-new .wl-cover {
-  background: radial-gradient(circle at 50% 50%, rgba(79, 140, 255, 0.07), transparent 68%), transparent;
-  border-bottom-style: dashed; border-bottom-color: var(--line-soft);
-}
-.wl-new:hover, .wl-new:focus-visible { border-color: var(--accent-soft); background: var(--accent-bg); }
-.wl-new:hover .wl-plus {
-  transform: scale(1.06); background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent-soft);
-}
 .wl-meta { display: grid; gap: 4px; padding: 9px 11px 10px; align-content: start; }
 .wl-name { font-size: 12px; font-weight: 500; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wl-tag { font-size: 10.5px; color: var(--text-mute); }
@@ -599,16 +583,10 @@
 .wl-empty { font-size: 12px; color: var(--text-mute); }
 
 /* ---------- 桌面工作台 Workspace Hub & AI-MCP 现代风格 ---------- */
-.wl-root.is-hub {
-  overflow: hidden;
-  background:
-    radial-gradient(ellipse 760px 340px at 65% -60px, rgba(124, 108, 255, 0.12), transparent 72%),
-    radial-gradient(ellipse 640px 300px at 20% 0%, rgba(79, 140, 255, 0.08), transparent 70%),
-    var(--bg-doc);
-}
+.wl-root.is-hub { overflow: hidden; }
 .wl-hub {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: clamp(11rem, 17vw, 14.5rem) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
@@ -659,18 +637,6 @@
   border-color: var(--ai-soft);
   background: var(--ai-grad-soft);
 }
-.wl-nav-badge {
-  margin-left: auto;
-  min-width: 20px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--bg-sunken);
-  border: 1px solid var(--line);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--text-dim);
-  text-align: center;
-}
 .wl-mcp-dot {
   margin-left: auto;
   width: 7px;
@@ -717,10 +683,10 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
   padding: 5px 7px;
-  word-break: break-all;
   line-height: 1.4;
-  max-height: 62px;
-  overflow-y: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .wl-ws-btns {
   display: flex;
@@ -735,22 +701,29 @@
   min-height: 0;
 }
 .wl-hub-bar {
+  position: sticky; top: 0; z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 16px 26px 14px;
-  border-bottom: 1px solid var(--line);
+  gap: .65rem 1rem;
+  margin-inline: calc(-1 * var(--wl-gutter));
+  padding: .5rem var(--wl-gutter);
+  background: var(--studio-glass);
+  backdrop-filter: var(--studio-blur);
   flex-wrap: wrap;
+}
+.wl-hub-bar::after {
+  content: ""; position: absolute; inset: 100% 0 auto; height: .5rem;
+  background: linear-gradient(var(--studio-glass), transparent); pointer-events: none;
 }
 .wl-search-wrap {
   position: relative;
-  flex: 1 1 240px;
-  max-width: 380px;
+  flex: 1 1 11rem;
+  max-width: 18rem;
 }
 .wl-search-icon {
   position: absolute;
-  left: 10px;
+  left: .65rem;
   top: 50%;
   transform: translateY(-50%);
   color: var(--text-mute);
@@ -758,13 +731,13 @@
 }
 .wl-search {
   width: 100%;
-  height: 30px;
-  padding: 0 10px 0 30px;
-  border-radius: var(--radius-sm);
+  height: 2.25rem;
+  padding: 0 .7rem 0 2rem;
+  border-radius: 9px;
   border: 1px solid var(--line-soft);
-  background: var(--bg-sunken);
+  background: var(--bg-input);
   color: var(--text-bright);
-  font-size: 12px;
+  font-size: .8125rem;
   outline: none;
 }
 .wl-search:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
@@ -772,10 +745,37 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 20px 26px 36px;
-  display: grid;
-  gap: 24px;
-  align-content: start;
+  padding: 0 var(--wl-gutter) 2.5rem;
+  scroll-padding-block: 5rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(.875rem, 2vw, 1.65rem);
+}
+.wl-scroll > * { flex: none; }
+.wl-scroll > .wl-heading { padding-block-start: clamp(1.5rem, 4vh, 3rem); }
+.wl-clear-recents { justify-self: end; }
+@media (max-width: 47.5rem) {
+  .wl-hub { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .wl-root .wl-sidebar { padding: .65rem var(--wl-gutter); gap: .6rem; border-right: 0; border-bottom: 1px solid var(--line); }
+  .wl-sidebar .wl-brand { display: none; }
+  .wl-root .wl-nav { flex-direction: row; flex-wrap: wrap; }
+  .wl-nav .wl-nav-item { flex: 0 0 auto; width: auto; white-space: nowrap; }
+  .wl-nav .wl-nav-item.ai-cta { margin-top: 0; }
+  .wl-root .wl-ws-box { grid-template-columns: minmax(0, 1fr) auto; gap: .35rem .6rem; }
+  .wl-ws-label { grid-area: 1 / 1; }
+  .wl-ws-path { grid-area: 2 / 1; }
+  .wl-ws-btns { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+  .wl-search-wrap { max-width: none; }
+  .wl-scroll { scroll-padding-block-start: 7rem; }
+}
+@media (max-width: 34rem) {
+  .wl-hero .wl-sub { font-size: .75rem; }
+  .wl-root .wl-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .wl-root .wl-actions .btn { white-space: normal; }
+  .wl-hub-bar .wl-search-wrap { flex-basis: 100%; }
+}
+@media (hover: none) {
+  .wl-card .wl-remove { opacity: 1; }
 }
 .wl-status.ai {
   background: var(--ai-bg);
@@ -818,15 +818,15 @@
   text-align: left;
 }
 .wl-empty-card {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-  padding: 24px;
-  border-radius: var(--radius-md);
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: .6rem; min-height: 3.5rem; padding: .875rem 1rem;
+  border-radius: var(--studio-panel-radius);
   background: var(--bg-panel);
-  border: 1px dashed var(--line-strong);
+  border: 1px solid var(--line-soft);
   color: var(--text-dim);
 }
+.wl-empty-card > svg { flex: none; color: var(--text-mute); }
+.wl-empty-card > .btn { margin-inline-start: auto; }
 
 .mcp-hero-banner {
   display: flex;

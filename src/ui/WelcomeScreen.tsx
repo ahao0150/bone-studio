@@ -3,7 +3,7 @@
  *   - 左侧导航：本地工作区 / AI 协作工程 / 内置示例 / AI · MCP 中心 + 底部工作区路径与引擎徽标
  *   - 右侧主区：搜索过滤 + 快捷创作工具栏 + 16:10 预览卡片网格（支持悬停播放、资源管理器打开、复制、重命名、删除）
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { RecentEntry } from '../core/project/settings';
 import { coverKey } from '../core/project/covers';
 import { Icon } from './icons';
@@ -22,6 +22,19 @@ export interface WelcomeAiProject {
 }
 
 type HubSection = 'workspace' | 'recent' | 'ai' | 'samples';
+
+const hubTitles: Record<HubSection, string> = {
+  workspace: '本地工作区',
+  recent: '最近打开',
+  ai: 'AI 协作工程',
+  samples: '内置示例',
+};
+
+function openCardOnKey(event: KeyboardEvent<HTMLDivElement>, open: () => void) {
+  if (event.target !== event.currentTarget || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+  event.preventDefault();
+  open();
+}
 
 function ago(at: number): string {
   if (!at) return '';
@@ -81,10 +94,10 @@ function Card({ kind, name, cover, tag, data, onOpen, onRemove, onPreview }: {
   return (
     <div className="wl-card" role="button" tabIndex={0} data-welcome-card={data} data-welcome-name={name}
       onClick={onOpen}
-      onKeyDown={(event) => { if (event.key === 'Enter') onOpen(); }}
+      onKeyDown={(event) => openCardOnKey(event, onOpen)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}>
-      <Cover url={cover} label={name} playing={hovered} load={load} />
+      <Cover url={cover} label={name} playing={hovered && Boolean(load)} load={load} />
       <div className="wl-meta">
         <span className="wl-name" title={name}>{name}</span>
         <span className="wl-tag">{tag}</span>
@@ -135,9 +148,24 @@ export function WelcomeScreen({
   const [section, setSection] = useState<HubSection>('workspace');
   const [query, setQuery] = useState('');
   const [hoveredWs, setHoveredWs] = useState<string | null>(null);
+  const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const hubScroll = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => setReduceMotion(preference.matches);
+    preference.addEventListener('change', onChange);
+    return () => preference.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    hubScroll.current?.scrollTo(0, 0);
+    setHoveredWs(null);
+  }, [section]);
 
   const needle = query.trim().toLowerCase();
   const hasDesktopWorkspace = Boolean(isDesktop || workspaceDir);
+  const previewAnimation = reduceMotion ? undefined : onPreviewAnimation;
   const allWorkspace = useMemo(() => {
     if (workspaceProjects && workspaceProjects.length > 0) return workspaceProjects;
     return [] as WorkspaceProjectItem[];
@@ -191,7 +219,7 @@ export function WelcomeScreen({
         data-welcome-name={entry.name}
         title={entry.filePath || entry.name}
         onClick={() => onLoadRecent(entry)}
-        onKeyDown={(event) => { if (event.key === 'Enter') onLoadRecent(entry); }}
+        onKeyDown={(event) => openCardOnKey(event, () => onLoadRecent(entry))}
       >
         <Cover url={localCover} label={entry.name} playing={false} />
         <div className="wl-meta">
@@ -230,7 +258,7 @@ export function WelcomeScreen({
     const isAi = project.source === 'ai';
     const locked = project.lockedBy?.displayName ?? null;
     const isHovered = hoveredWs === project.name;
-    const previewLoad = onPreviewAnimation ? () => onPreviewAnimation('workspace', project.name) : undefined;
+    const previewLoad = previewAnimation ? () => previewAnimation('workspace', project.name) : undefined;
     const localCover = covers[coverKey('workspace', project.name)] ?? project.thumb;
 
     return (
@@ -242,7 +270,7 @@ export function WelcomeScreen({
         data-welcome-card={isAi ? 'ai' : 'workspace'}
         data-welcome-name={project.name}
         onClick={() => onOpenAiProject?.(project.name)}
-        onKeyDown={(event) => { if (event.key === 'Enter') onOpenAiProject?.(project.name); }}
+        onKeyDown={(event) => openCardOnKey(event, () => onOpenAiProject?.(project.name))}
         onMouseEnter={() => setHoveredWs(project.name)}
         onMouseLeave={() => setHoveredWs((cur) => (cur === project.name ? null : cur))}
       >
@@ -282,7 +310,6 @@ export function WelcomeScreen({
             data-welcome-ai-delete={project.name}
             title="删除工程（磁盘目录一起删除）"
             onClick={(event) => { event.stopPropagation(); onDeleteAiProject(project.name); }}
-            onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter') onDeleteAiProject(project.name); }}
           >
             <Icon name="x" size={11} />
           </button>
@@ -293,34 +320,31 @@ export function WelcomeScreen({
 
   const renderLegacyRecentAndAi = () => (
     <>
-      <section className="wl-section">
-        <div className="wl-head">项目<span className="wl-count">{recents.length}</span></div>
-        <div className="wl-grid">
-          <button className="wl-card wl-new" data-welcome-card="new" onClick={onNewProject}>
-            <div className="wl-cover"><span className="wl-plus"><Icon name="plus" size={18} /></span></div>
-            <div className="wl-meta"><span className="wl-name">新建项目</span><span className="wl-tag">空白骨架 / 序列帧</span></div>
-          </button>
-          {recents.map((entry) => (
-            <Card key={coverKey(entry.kind, entry.name)} kind={entry.kind} name={entry.name} data="recent"
-              cover={covers[coverKey(entry.kind, entry.name)] ?? (entry.kind === 'workspace' ? `/api/thumb/${encodeURIComponent(entry.name)}.png` : undefined)}
-              tag={`${entry.kind === 'sample' ? '示例' : entry.kind === 'workspace' ? '项目' : '本地'} · ${ago(entry.at)}`}
-              onOpen={() => onLoadRecent(entry)} onRemove={() => onRemoveRecent(entry)} onPreview={onPreviewAnimation} />
-          ))}
-        </div>
-      </section>
+      {recents.length > 0 && (
+        <section className="wl-section">
+          <h2 className="wl-head">最近打开<span className="wl-count">{recents.length}</span></h2>
+          <div className="wl-grid">
+            {recents.map((entry) => (
+              <Card key={coverKey(entry.kind, entry.name)} kind={entry.kind} name={entry.name} data="recent"
+                cover={covers[coverKey(entry.kind, entry.name)] ?? (entry.kind === 'workspace' ? `/api/thumb/${encodeURIComponent(entry.name)}.png` : undefined)}
+                tag={`${entry.kind === 'sample' ? '示例' : entry.kind === 'workspace' ? '项目' : '本地'} · ${ago(entry.at)}`}
+                onOpen={() => onLoadRecent(entry)} onRemove={() => onRemoveRecent(entry)} onPreview={previewAnimation} />
+            ))}
+          </div>
+        </section>
+      )}
 
       {filteredAi.length > 0 && (
         <section className="wl-section" data-welcome-ai="">
-          <div className="wl-head">
+          <h2 className="wl-head">
             AI 工程
             <span className="wl-count">{filteredAi.length}</span>
-            <span className="wl-head-hint" title="agent 通过 MCP 写入的工作区（环境变量 BONESTUDIO_PROJECTS）">MCP 工作区</span>
-          </div>
+          </h2>
           <div className="wl-grid">
             {filteredAi.map((project) => (
               <div key={project.name} className="wl-card wl-card-ai" role="button" tabIndex={0} data-welcome-card="ai" data-welcome-name={project.name}
                 onClick={() => onOpenAiProject?.(project.name)}
-                onKeyDown={(event) => { if (event.key === 'Enter') onOpenAiProject?.(project.name); }}>
+                onKeyDown={(event) => openCardOnKey(event, () => onOpenAiProject?.(project.name))}>
                 <div className="wl-cover">{project.thumb ? <img src={project.thumb} alt={project.name} /> : <span className="wl-cover-wait">暂无缩略图</span>}</div>
                 <div className="wl-meta">
                   <span className="wl-name" title={project.name}>{project.name}</span>
@@ -338,8 +362,7 @@ export function WelcomeScreen({
                 </div>
                 {onDeleteAiProject && (
                   <button className="wl-remove" data-welcome-ai-delete={project.name} title="删除工程（磁盘目录一起删除）"
-                    onClick={(event) => { event.stopPropagation(); onDeleteAiProject(project.name); }}
-                    onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter') onDeleteAiProject(project.name); }}>
+                    onClick={(event) => { event.stopPropagation(); onDeleteAiProject(project.name); }}>
                     <Icon name="x" size={11} />
                   </button>
                 )}
@@ -351,6 +374,28 @@ export function WelcomeScreen({
     </>
   );
 
+  const projectActions = (
+    <div className="wl-actions">
+      <button className="btn btn-primary" data-welcome-new=""
+        data-welcome-card={!hasDesktopWorkspace || section === 'workspace' ? 'new' : undefined} onClick={onNewProject}>
+        <Icon name="plus" size={16} />新建项目
+      </button>
+      <button className="btn" data-welcome-open="" onClick={onOpenFiles}>
+        <Icon name="folder" size={15} />{hasDesktopWorkspace ? '打开文件…' : '打开项目…'}
+      </button>
+      {onOpenFolder && (
+        <button className="btn btn-ghost" data-welcome-open-folder="" onClick={onOpenFolder}>
+          <Icon name="folder" size={15} />打开文件夹…
+        </button>
+      )}
+      {onImportData && (
+        <button className="btn btn-ghost" data-welcome-import="" onClick={onImportData}>
+          <Icon name="export" size={15} />导入数据…
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div data-welcome="" className={`wl-root${hasDesktopWorkspace ? ' is-hub' : ''}`}>
       {hasDesktopWorkspace ? (
@@ -358,34 +403,17 @@ export function WelcomeScreen({
           {/* 左侧工作室导航栏 */}
           <aside className="wl-sidebar">
             <div className="wl-brand">
-              <span className="wl-brand-mark" aria-hidden="true"><Icon name="logo" size={20} /></span>
-              <div style={{ minWidth: 0 }}>
-                <div className="wl-title">BoneStudio</div>
-                <div className="wl-sub">AI Studio · 2D 骨骼动画</div>
-              </div>
+              <span className="wl-brand-mark" aria-hidden="true"><Icon name="logo" size={16} /></span>
+              <span className="wl-title">BoneStudio</span>
             </div>
 
-            <nav className="wl-nav">
-              <button className={`wl-nav-item${section === 'workspace' ? ' on' : ''}`} data-hub-nav="workspace" onClick={() => setSection('workspace')}>
-                <Icon name="folder" size={14} />
-                <span>本地工作区</span>
-                <span className="wl-nav-badge">{allWorkspace.length}</span>
-              </button>
-              <button className={`wl-nav-item${section === 'recent' ? ' on' : ''}`} data-hub-nav="recent" onClick={() => setSection('recent')}>
-                <Icon name="refresh" size={14} />
-                <span>最近打开</span>
-                <span className="wl-nav-badge">{recents.length}</span>
-              </button>
-              <button className={`wl-nav-item${section === 'ai' ? ' on' : ''}`} data-hub-nav="ai" onClick={() => setSection('ai')}>
-                <Icon name="sparkle" size={14} />
-                <span>AI 协作工程</span>
-                <span className="wl-nav-badge">{filteredAi.length}</span>
-              </button>
-              <button className={`wl-nav-item${section === 'samples' ? ' on' : ''}`} data-hub-nav="samples" onClick={() => setSection('samples')}>
-                <Icon name="layers" size={14} />
-                <span>内置示例</span>
-                <span className="wl-nav-badge">{samples.length}</span>
-              </button>
+            <nav className="wl-nav" aria-label="项目">
+              {([['workspace', 'folder'], ['recent', 'refresh'], ['ai', 'sparkle'], ['samples', 'layers']] as const).map(([id, icon]) => (
+                <button key={id} className={`wl-nav-item${section === id ? ' on' : ''}`} data-hub-nav={id}
+                  aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>
+                  <Icon name={icon} size={15} />{hubTitles[id]}
+                </button>
+              ))}
               {onOpenAiPanel && (
                 <button className="wl-nav-item ai-cta" data-hub-nav="mcp" onClick={onOpenAiPanel}>
                   <Icon name="control" size={14} />
@@ -422,62 +450,33 @@ export function WelcomeScreen({
 
           {/* 右侧主内容区 */}
           <main className="wl-main">
-            <header className="wl-hub-bar">
-              <div className="wl-search-wrap">
-                <Icon name="search" size={13} className="wl-search-icon" />
-                <input
-                  className="wl-search"
-                  data-welcome-search=""
-                  value={query}
-                  placeholder="搜索本地工程、AI 协作项目或示例…"
-                  onChange={(e) => setQuery(e.target.value)}
-                />
+            <div className="wl-scroll" ref={hubScroll}>
+              <h1 className="wl-heading" data-hub-title="">{hubTitles[section]}</h1>
+              <div className="wl-hub-bar">
+                {projectActions}
+                <div className="wl-search-wrap" role="search">
+                  <Icon name="search" size={15} className="wl-search-icon" />
+                  <input type="search" className="wl-search" data-welcome-search="" value={query}
+                    placeholder="搜索项目…" aria-label="搜索项目" onChange={(event) => setQuery(event.target.value)} />
+                </div>
               </div>
-              <div className="wl-actions">
-                <button className="btn btn-primary" data-welcome-new="" onClick={onNewProject}>
-                  <Icon name="plus" size={14} />新建项目
-                </button>
-                <button className="btn" data-welcome-open="" onClick={onOpenFiles}>
-                  <Icon name="folder" size={14} />打开文件…
-                </button>
-                {onOpenFolder && (
-                  <button className="btn" data-welcome-open-folder="" onClick={onOpenFolder}>
-                    <Icon name="folder" size={14} />打开文件夹…
-                  </button>
-                )}
-                {onImportData && (
-                  <button className="btn" data-welcome-import="" onClick={onImportData}>
-                    <Icon name="export" size={14} />导入数据…
-                  </button>
-                )}
-              </div>
-            </header>
-
-            <div className="wl-scroll">
               {section === 'workspace' && (
                 <>
                   <section className="wl-section">
-                    <div className="wl-head">
-                      本地工作区工程
-                      <span className="wl-count">{filteredWorkspace.length}</span>
-                      <span className="wl-head-hint" title="直接保存到磁盘工作区文件夹，Ctrl+S 实时落盘">持久化存储</span>
-                    </div>
-                    <div className="wl-grid">
-                      <button className="wl-card wl-new" data-welcome-card="new" onClick={onNewProject}>
-                        <div className="wl-cover"><span className="wl-plus"><Icon name="plus" size={18} /></span></div>
-                        <div className="wl-meta"><span className="wl-name">新建项目</span><span className="wl-tag">直接保存到本地工作区</span></div>
-                      </button>
-                      {filteredWorkspace.map(renderWorkspaceCard)}
-                    </div>
+                    <h2 className="wl-head">本地项目<span className="wl-count">{filteredWorkspace.length}</span></h2>
+                    {filteredWorkspace.length > 0 ? (
+                      <div className="wl-grid">{filteredWorkspace.map(renderWorkspaceCard)}</div>
+                    ) : (
+                      <div className="wl-empty-card"><Icon name="folder" size={17} />{needle ? '没有匹配的项目' : '工作区暂无项目'}</div>
+                    )}
                   </section>
 
                   {filteredExternalRecents.length > 0 && (
                     <section className="wl-section" data-welcome-external="">
-                      <div className="wl-head">
-                        外部项目 · 最近打开
+                      <h2 className="wl-head">
+                        最近打开的外部项目
                         <span className="wl-count">{filteredExternalRecents.length}</span>
-                        <span className="wl-head-hint" title="从磁盘打开或另存为的外部工程，点击即可一键重新打开">一键重开</span>
-                      </div>
+                      </h2>
                       <div className="wl-grid">
                         {filteredExternalRecents.map(renderRecentHubCard)}
                       </div>
@@ -486,13 +485,13 @@ export function WelcomeScreen({
 
                   {filteredSamples.length > 0 && (
                     <section className="wl-section">
-                      <div className="wl-head">内置示例<span className="wl-count">{filteredSamples.length}</span></div>
+                      <h2 className="wl-head">内置示例<span className="wl-count">{filteredSamples.length}</span></h2>
                       <div className="wl-grid">
                         {filteredSamples.map((sample) => (
                           <Card key={sample.name} kind="sample" name={sample.name} data="sample"
                             cover={covers[coverKey('sample', sample.name)]}
                             tag={/\.dbbin$/i.test(sample.skeleton) ? '二进制 dbbin' : '原创示例'}
-                            onOpen={() => onLoadSample(sample)} onPreview={onPreviewAnimation} />
+                            onOpen={() => onLoadSample(sample)} onPreview={previewAnimation} />
                         ))}
                       </div>
                     </section>
@@ -502,55 +501,32 @@ export function WelcomeScreen({
 
               {section === 'recent' && (
                 <section className="wl-section" data-welcome-recent-list="">
-                  <div className="wl-head">
-                    最近打开
-                    <span className="wl-count">{filteredAllRecents.length}</span>
-                    <span className="wl-head-hint" title="记录外部打开、另存为与本地工作区工程，可在「文件 → 最近打开」同步访问">同步历史记录</span>
-                    {recents.length > 0 && onClearRecents && (
-                      <button className="chip" style={{ marginLeft: 'auto' }} data-welcome-clear-recents="" onClick={onClearRecents}>
-                        清除记录
-                      </button>
-                    )}
-                  </div>
+                  {recents.length > 0 && onClearRecents && (
+                    <button className="chip wl-clear-recents" data-welcome-clear-recents="" onClick={onClearRecents}>清除记录</button>
+                  )}
                   {filteredAllRecents.length > 0 ? (
                     <div className="wl-grid">
                       {filteredAllRecents.map(renderRecentHubCard)}
                     </div>
                   ) : (
-                    <div className="wl-empty-card">
-                      <div>还没有最近打开的项目记录。</div>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button className="btn btn-primary" onClick={onOpenFiles}>
-                          <Icon name="folder" size={13} />打开外部文件…
-                        </button>
-                        {onOpenFolder && (
-                          <button className="btn" onClick={onOpenFolder}>
-                            <Icon name="folder" size={13} />打开项目文件夹…
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                    <div className="wl-empty-card"><Icon name="refresh" size={17} />{needle ? '没有匹配的项目' : '还没有最近打开的项目记录。'}</div>
                   )}
                 </section>
               )}
 
               {section === 'ai' && (
                 <section className="wl-section" data-welcome-ai="">
-                  <div className="wl-head">
-                    AI · MCP 协作工程
-                    <span className="wl-count">{filteredAi.length}</span>
-                    <span className="wl-head-hint" title="外部 AI Agent 通过 MCP 工具在工作区内创建或实时编辑的工程">MCP 实时联动</span>
-                  </div>
                   {filteredAi.length > 0 ? (
                     <div className="wl-grid">
                       {allWorkspace.filter((p) => p.source === 'ai' && (!needle || p.name.toLowerCase().includes(needle))).map(renderWorkspaceCard)}
                     </div>
                   ) : (
                     <div className="wl-empty-card">
-                      <div>当前工作区还没有 AI 协作工程。</div>
-                      {onOpenAiPanel && (
-                        <button className="btn btn-primary" onClick={onOpenAiPanel}>
-                          <Icon name="sparkle" size={13} />前往 AI · MCP 中心一键接入 Cursor / Claude / Codex
+                      <Icon name="sparkle" size={17} />
+                      <span>{needle ? '没有匹配的项目' : '当前工作区还没有 AI 协作工程。'}</span>
+                      {!needle && onOpenAiPanel && (
+                        <button className="btn" data-welcome-ai-center="" onClick={onOpenAiPanel}>
+                          打开 AI · MCP 中心
                         </button>
                       )}
                     </div>
@@ -560,18 +536,17 @@ export function WelcomeScreen({
 
               {section === 'samples' && (
                 <section className="wl-section">
-                  <div className="wl-head">内置示例<span className="wl-count">{filteredSamples.length}</span></div>
                   {filteredSamples.length > 0 ? (
                     <div className="wl-grid">
                       {filteredSamples.map((sample) => (
                         <Card key={sample.name} kind="sample" name={sample.name} data="sample"
                           cover={covers[coverKey('sample', sample.name)]}
                           tag={/\.dbbin$/i.test(sample.skeleton) ? '二进制 dbbin' : '原创示例'}
-                          onOpen={() => onLoadSample(sample)} onPreview={onPreviewAnimation} />
+                          onOpen={() => onLoadSample(sample)} onPreview={previewAnimation} />
                       ))}
                     </div>
                   ) : (
-                    <div className="wl-empty">没有发现内置示例</div>
+                    <div className="wl-empty-card"><Icon name="layers" size={17} />{needle ? '没有匹配的项目' : '没有发现内置示例'}</div>
                   )}
                 </section>
               )}
@@ -579,53 +554,36 @@ export function WelcomeScreen({
           </main>
         </div>
       ) : (
-        <div className="wl-inner">
+        <main className="wl-inner">
           <header className="wl-hero">
             <div className="wl-brand">
-              <span className="wl-brand-mark" aria-hidden="true"><Icon name="logo" size={20} /></span>
+              <span className="wl-brand-mark" aria-hidden="true"><Icon name="logo" size={32} /></span>
               <div>
-                <div className="wl-title">BoneStudio</div>
+                <h1 className="wl-heading">BoneStudio</h1>
                 <div className="wl-sub">DragonBones 5.x 兼容的 2D 骨骼动画工作室</div>
               </div>
             </div>
-            <div className="wl-actions">
-              <button className="btn btn-primary" data-welcome-new="" onClick={onNewProject}>
-                <Icon name="plus" size={14} />新建项目
-              </button>
-              <button className="btn" data-welcome-open="" onClick={onOpenFiles}>
-                <Icon name="folder" size={14} />打开项目…
-              </button>
-              {onOpenFolder && (
-                <button className="btn" data-welcome-open-folder="" onClick={onOpenFolder}>
-                  <Icon name="folder" size={14} />打开文件夹…
-                </button>
-              )}
-              {onImportData && (
-                <button className="btn" data-welcome-import="" onClick={onImportData}>
-                  <Icon name="export" size={14} />导入数据…
-                </button>
-              )}
-            </div>
+            {projectActions}
           </header>
 
           {renderLegacyRecentAndAi()}
 
           <section className="wl-section">
-            <div className="wl-head">示例<span className="wl-count">{samples.length}</span></div>
+            <h2 className="wl-head">内置示例<span className="wl-count">{samples.length}</span></h2>
             {samples.length > 0 ? (
               <div className="wl-grid">
                 {samples.map((sample) => (
                   <Card key={sample.name} kind="sample" name={sample.name} data="sample"
                     cover={covers[coverKey('sample', sample.name)]}
                     tag={/\.dbbin$/i.test(sample.skeleton) ? '二进制 dbbin' : 'JSON'}
-                    onOpen={() => onLoadSample(sample)} onPreview={onPreviewAnimation} />
+                    onOpen={() => onLoadSample(sample)} onPreview={previewAnimation} />
                 ))}
               </div>
             ) : (
               <div className="wl-empty">没有发现本地示例（用 BONESTUDIO_SAMPLES 指定目录）</div>
             )}
           </section>
-        </div>
+        </main>
       )}
     </div>
   );

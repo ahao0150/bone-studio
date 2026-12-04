@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './icons';
 import { StageView, type StageStats } from './StageView';
@@ -12,6 +12,11 @@ import type { WorkspaceProjectItem } from './app/useDesktopWorkspace';
 import type { RecentEntry } from '../core/project/settings';
 import type { StageFilter } from '../core/stageFilter';
 import { StageFilterBar } from './StageFilterBar';
+
+function handleTabButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+  // 保留原生按钮的键盘激活，避免编辑器把按键当成播放快捷键。
+  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+}
 
 export interface ViewerProps {
   player: Player | null;
@@ -230,7 +235,7 @@ export function Viewer(props: ViewerProps) {
   const activeTabId = showingWelcome ? '__welcome' : (activeDocId ?? '__welcome');
   return (
     <div className="center">
-      <div className="doc-tabs">
+      <div className="doc-tabs" role="group" aria-label="项目页签">
         {docTabs.map((doc) => (
           <div
             key={doc.id}
@@ -259,23 +264,28 @@ export function Viewer(props: ViewerProps) {
               }
             }}
           >
-            {doc.aiLockedBy ? (
-              <span className="doc-tab-ai-dot" title={`${doc.aiLockedBy} 操作中`} aria-hidden="true" />
-            ) : (
-              <Icon name={doc.pinned ? 'logo' : 'image'} size={12} />
-            )}
-            <span className="doc-tab-name">{doc.name}</span>
-            {doc.aiLockedBy && (
-              <span className="doc-tab-ai-badge" data-doc-ai-badge="" title={`${doc.aiLockedBy} 操作中 · 已锁定编辑`}>AI</span>
-            )}
-            {doc.dirty && !doc.aiLockedBy && (
-              <span className="doc-tab-dirty" data-doc-dirty-mark="" title="有未保存的更改">*</span>
-            )}
+            <button type="button" className="doc-tab-switch" data-doc-tab-switch="" onKeyDown={handleTabButtonKeyDown}
+              aria-current={doc.id === activeTabId ? 'page' : undefined}>
+              {doc.aiLockedBy ? (
+                <span className="doc-tab-ai-dot" title={`${doc.aiLockedBy} 操作中`} aria-hidden="true" />
+              ) : (
+                <Icon name={doc.pinned ? 'logo' : 'image'} size={12} />
+              )}
+              <span className="doc-tab-name">{doc.name}</span>
+              {doc.aiLockedBy && (
+                <span className="doc-tab-ai-badge" data-doc-ai-badge="" title={`${doc.aiLockedBy} 操作中 · 已锁定编辑`}>AI</span>
+              )}
+              {doc.dirty && !doc.aiLockedBy && (
+                <span className="doc-tab-dirty" data-doc-dirty-mark="" title="有未保存的更改">*</span>
+              )}
+            </button>
             {!doc.pinned && (
               <button
                 type="button"
                 className="x"
                 title="关闭"
+                aria-label={`关闭 ${doc.name}`}
+                onKeyDown={handleTabButtonKeyDown}
                 onClick={(event) => {
                   event.stopPropagation();
                   onCloseDoc?.(doc.id);
@@ -284,7 +294,8 @@ export function Viewer(props: ViewerProps) {
             )}
           </div>
         ))}
-        <button type="button" className="add" title="新建项目" onClick={onNewProject}><Icon name="plus" size={12} /></button>
+        <button type="button" className="add" data-doc-tab-new="" title="新建项目" aria-label="新建项目"
+          onKeyDown={handleTabButtonKeyDown} onClick={onNewProject}><Icon name="plus" size={14} /></button>
         {tabMenu && createPortal(
           <>
             <div
