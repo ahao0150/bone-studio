@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Player } from '../core/player';
-import { serializeSkeletonData } from '../core/parse/ske';
+import { animationNumber, serializeSkeletonData, SLOT_COLOR_CHANNELS } from '../core/parse/ske';
 import { packAtlas, serializeTextureAtlas } from '../core/export/atlas';
 import { exportSpineAsset } from '../core/export/spineAsset';
 import { serializeSpineSkeleton } from '../core/export/spine';
@@ -25,12 +25,12 @@ import { removeZOrderKeyframe, setZOrderKeyframe } from '../core/zorderEdit';
 import { deleteFfdKeyframe, ffdFrameStarts, ffdTimelineOf, removeFfdTrack, setFfdKeyframe } from '../core/ffdEdit';
 import { isBakedMesh } from '../core/meshEdit';
 import { buildMeshFromOutline, MESH_DENSITY_THRESHOLDS, outlineFromAlpha } from '../core/meshOutline';
-import { sampleFfd } from '../core/runtime/animation';
+import { sampleFfd, sampleSlotTimeline } from '../core/runtime/animation';
 import { emptySkeleton } from '../core/project/newProject';
 import { displayPivotOffset, Skeleton } from '../core/runtime/skeleton';
 import { apply, invert, matFromTransform, multiply, type Mat2D } from '../core/runtime/math';
 import { animationBounds, animationContentBounds, drawBoneOverlay, renderPlayer, type Bounds } from '../core/render/softRaster';
-import type { DbAnimationData, DbArmatureData, DbBoneTimeline, DbDisplayData, DbSkeletonData, DbSlotData, DbTextureAtlasData } from '../core/types';
+import type { DbAnimationData, DbArmatureData, DbColorTransform, DbDisplayData, DbSkeletonData, DbSlotData, DbTextureAtlasData } from '../core/types';
 import { blitRaster, cropRaster, decodePng, encodePng, type RasterImage } from '../tools/png';
 import { importCharacter } from '../tools/pipelineImport';
 import { validateSpineExport } from '../tools/spineValidate';
@@ -38,7 +38,7 @@ import { nodeSpineModule } from '../tools/spineModules';
 import { findEditorUrl, loadFromWorkspace, projectsDir, readManifest, requestEditorFocus, requestEditorSync, saveToWorkspace, safeTargetKey } from './workspace';
 import { collabMirrorId, isCollabKey, listActiveLocks, readEditorState } from './session';
 import type { EditorState } from './tools';
-import { capture, pushUndo, restore, stacksOf, type HistEntry } from './history';
+import { capture, pushUndo, restore, stacksOf } from './history';
 import { rebaseSlotDisplays } from '../core/bindCompensate';
 import { addIkConstraint, removeIkConstraint, setIkConstraint, validateIkConstraint } from '../core/ikEdit';
 import { blankMask, composePaint, strokeMask, type PaintDocument, type PaintLayer, type PaintStack } from './paintRaster';
@@ -49,6 +49,8 @@ export interface StudioState extends EditorState {
   page?: RasterImage | null;
   /** 工程在工作区或协作镜像中：每次写入后自动同步到编辑器对应 Tab */
   autoSync?: boolean;
+  /** 直接打开外部文件时，先绑定工作区或显式选择内存编辑。 */
+  requiresWorkspace?: boolean;
   /** 关联的编辑器 Tab ID（若从编辑器打开的 Tab 切入） */
   tabId?: string | null;
   lastSync?: { dir: string; rev?: number } | null;
@@ -58,36 +60,41 @@ export interface StudioState extends EditorState {
 const need = (s: StudioState): Player => { if (!s.player) throw new Error('no project open — call project_new / project_import / project_open first'); return s.player; };
 const armatureOf = (s: StudioState): DbArmatureData => need(s).skeleton.armature;
 
-function snapshot(s: StudioState): HistEntry | null {
-  const snap = capture(s);
-  if (!snap) return null;
-  pushUndo(s, snap);
-  stacksOf(s).redo.length = 0;
-  return snap;
-}
-function undoLast(s: StudioState, snap: HistEntry | null): void {
-  if (snap && s.player) restore(s, snap);
-  s.undo?.pop();
+export function assertWriteTarget(s: StudioState): void {
+  if (s.requiresWorkspace) {
+    throw new Error('当前文件尚未绑定工作区。请先用 project_save 保存到工作区，或用 project_open 按 name / activeTab / collabKey 打开协作工程。仅在内存编辑时可用 project_open({file, sync:false})。');
+  }
 }
 
-/** 写操作包装：checkpoint → 执行 → 失败回滚 → 成功则自动同步 */
+/** 写操作包装：拍快照，执行并同步，再提交撤销记录。 */
 export function write<T>(s: StudioState, fn: () => T, opts: { rebuild?: boolean } = {}): T & { synced?: string | null } {
-  const snap = snapshot(s);
+  assertWriteTarget(s);
+  const snap = capture(s);
+  const before = s.player && { animation: s.player.animation?.name, position: s.player.position, setup: s.player.setupPose };
   try {
     const out = fn();
     if (opts.rebuild !== false) s.player?.rebuildSkeleton();
     const synced = s.autoSync ? sync(s).dir : null;
+    if (snap) {
+      pushUndo(s, snap);
+      stacksOf(s).redo.length = 0;
+    }
     return { ...(out as object), synced, undoDepth: s.undo?.length ?? 0 } as unknown as T & { synced?: string | null };
   } catch (e) {
-    undoLast(s, snap);
+    if (snap) restore(s, snap);
+    if (before && s.player) {
+      if (before.animation && s.player.animation?.name !== before.animation) s.player.setAnimation(before.animation);
+      s.player.setupPose = before.setup;
+      s.player.seek(before.position);
+    }
     throw e;
   }
 }
 
-function sync(s: StudioState): { dir: string; rev?: number } {
+function sync(s: StudioState, name?: string): { dir: string; rev?: number } {
   const p = need(s);
   if (!s.tex || !s.page) throw new Error('project has no texture atlas yet');
-  const entry = saveToWorkspace(s.name ?? p.doc.name ?? 'project', serializeSkeletonData(p.doc), s.tex, encodePng(s.page));
+  const entry = saveToWorkspace(name ?? s.name ?? p.doc.name ?? 'project', serializeSkeletonData(p.doc), s.tex, encodePng(s.page));
   const paintFile = join(entry.dir, 'paint_layers.json');
   const pending = `${paintFile}.${process.pid}.tmp`;
   writeFileSync(pending, JSON.stringify(s.paint ?? { version: 1, stacks: {} }));
@@ -128,6 +135,7 @@ export function reloadFromWorkspace(s: StudioState, key: string): void {
 function setProject(s: StudioState, name: string, ske: unknown, tex: DbTextureAtlasData | null, page: RasterImage | null): void {
   s.player = new Player(ske, tex);
   s.name = name; s.tex = tex; s.page = page;
+  s.requiresWorkspace = false;
   s.undo = []; s.redo = []; s.undoDropped = 0;
   s.paint = { version: 1, stacks: {} };
 }
@@ -188,7 +196,7 @@ export function projectImport(s: StudioState, args: { path: string; name?: strin
 
 export async function projectOpen(
   s: StudioState,
-  args: { name?: string; tabId?: string; activeTab?: boolean; collabKey?: string; file?: string; texture?: string; image?: string },
+  args: { name?: string; tabId?: string; activeTab?: boolean; collabKey?: string; file?: string; texture?: string; image?: string; sync?: boolean },
   ctx?: { sessionId?: string; agentName?: string },
 ): Promise<unknown> {
   const editor = readEditorState(projectsDir());
@@ -289,22 +297,26 @@ export async function projectOpen(
 
   // 3) 按磁盘文件路径打开
   if (!args.file) throw new Error('give name (workspace project), activeTab/tabId (editor tab), or file');
-  const tex = args.texture ? JSON.parse(readFileSync(args.texture, 'utf8')) as DbTextureAtlasData : null;
-  const img = args.image ?? (tex && args.texture ? join(dirname(args.texture), tex.imagePath) : undefined);
+  const sibling = args.file.replace(/_ske\.json$/i, '_tex.json');
+  const texture = args.texture ?? (sibling !== args.file && existsSync(sibling) ? sibling : undefined);
+  const tex = texture ? JSON.parse(readFileSync(texture, 'utf8')) as DbTextureAtlasData : null;
+  const img = args.image ?? (tex && texture ? join(dirname(texture), tex.imagePath) : undefined);
   const page = img && existsSync(img) ? decodePng(readFileSync(img)) : null;
   const doc = JSON.parse(readFileSync(args.file, 'utf8'));
   setProject(s, String(doc.name ?? 'project'), doc, tex, page);
   s.autoSync = false; s.tabId = null; s.path = args.file;
-  return summary(s);
+  s.requiresWorkspace = args.sync !== false;
+  return { ...summary(s), writeMode: s.requiresWorkspace ? 'unbound' : 'memory' };
 }
 
 export function projectSave(s: StudioState, args: { name?: string }): unknown {
+  const r = sync(s, args.name || undefined);
   if (args.name) {
     s.name = args.name;
     s.tabId = null;
   }
   s.autoSync = true;
-  const r = sync(s);
+  s.requiresWorkspace = false;
   return { ...summary(s), dir: r.dir, rev: r.rev };
 }
 
@@ -898,6 +910,17 @@ function useAnimation(p: Player, name?: string) {
 
 type CF = { duration: number; tweenEasing?: number | null; curve?: number[]; x?: number; y?: number; rotate?: number; skew?: number };
 
+function keyNumber(input: unknown, field: string): number {
+  const value = animationNumber(input);
+  if (value === undefined) throw new Error(`${field} 必须是有限数字`);
+  return value;
+}
+
+function channelTween(easing: unknown) {
+  if (Array.isArray(easing)) return parseKeyTween(easing.map((value, i) => keyNumber(value, `easing[${i}]`)));
+  return parseKeyTween(animationNumber(easing) ?? easing);
+}
+
 /** 返回**新数组**：运行时按数组身份缓存展开后的旋转值（rotationCache），原地改会读到旧缓存 → NaN */
 function putKey(list: CF[], at: number, total: number, values: Partial<CF>, tween: { tweenEasing?: number | null; curve?: number[] }, identity: Partial<CF>): CF[] {
   const items: Array<{ at: number; f: CF }> = [];
@@ -928,52 +951,86 @@ function putKey(list: CF[], at: number, total: number, values: Partial<CF>, twee
  * rotate=角度（顺时针为正，y 向下）、x/y=位移、scaleX/scaleY=缩放倍率。
  * easing: 'linear' | 'stepped' | 数字（DB tweenEasing）| [x1,y1,x2,y2] bezier。
  */
-export function boneKey(s: StudioState, args: { bone: string; frame: number; animation?: string; rotate?: number; rotation?: number; shear?: number; x?: number; y?: number; scaleX?: number; scaleY?: number; easing?: unknown; curve?: unknown; remove?: boolean }): unknown {
-  const p = need(s);
-  return write(s, () => {
-    const anim = useAnimation(p, args.animation);
-    if (!p.skeleton.armature.bone.some((b) => b.name === args.bone)) throw new Error(`unknown bone: ${args.bone}`);
-    anim.bone ??= [];
-    let tl = anim.bone.find((t) => t.name === args.bone) as DbBoneTimeline | undefined;
-    if (!tl) { tl = { name: args.bone } as DbBoneTimeline; anim.bone.push(tl); }
-    if ((tl.frame?.length ?? 0) > 0) throw new Error(`${args.bone} uses the merged 4.x frame[] form; use bone_keyframe_set (absolute) instead`);
-    const at = Math.max(0, Math.min(anim.duration, Math.round(args.frame)));
-    const tween: { tweenEasing?: number | null; curve?: number[] } = {};
-    const easingVal = args.easing ?? args.curve;
-    if (easingVal === 'stepped') tween.tweenEasing = NaN;
-    else if (easingVal === 'linear') tween.tweenEasing = 0;
-    else if (easingVal === 'easeIn') { tween.curve = [0.42, 0, 1, 1]; tween.tweenEasing = 0; }
-    else if (easingVal === 'easeOut') { tween.curve = [0, 0, 0.58, 1]; tween.tweenEasing = 0; }
-    else if (easingVal === 'easeInOut') { tween.curve = [0.42, 0, 0.58, 1]; tween.tweenEasing = 0; }
-    else if (typeof easingVal === 'number') tween.tweenEasing = easingVal;
-    else if (Array.isArray(easingVal)) { tween.curve = easingVal as number[]; tween.tweenEasing = 0; }
-    const t = tl as DbBoneTimeline & { translateFrame?: CF[]; rotateFrame?: CF[]; scaleFrame?: CF[] };
-    const rotVal = args.rotate ?? args.rotation;
-    if (args.remove) {
-      for (const key of ['translateFrame', 'rotateFrame', 'scaleFrame'] as const) {
-        const list = t[key] ? t[key]!.map((f) => ({ ...f })) : null; if (!list?.length) continue;
-        t[key] = list;
-        let pos = 0; const idx = list.findIndex((f) => { const hit = Math.abs(pos - at) < 1e-6; pos += f.duration ?? 0; return hit; });
-        if (idx > 0) { list[idx - 1].duration += list[idx].duration; list.splice(idx, 1); }
-      }
-    } else {
-      if (args.x !== undefined || args.y !== undefined) t.translateFrame = putKey(t.translateFrame ?? [], at, anim.duration, { ...(args.x !== undefined ? { x: args.x } : {}), ...(args.y !== undefined ? { y: args.y } : {}) }, tween, { x: 0, y: 0 });
-      if (rotVal !== undefined || args.shear !== undefined) t.rotateFrame = putKey(t.rotateFrame ?? [], at, anim.duration, { ...(rotVal !== undefined ? { rotate: rotVal } : {}), ...(args.shear !== undefined ? { skew: args.shear } : {}) }, tween, { rotate: 0, ...(args.shear !== undefined || (t.rotateFrame ?? []).some((f) => f.skew !== undefined) ? { skew: 0 } : {}) });
-      if (args.scaleX !== undefined || args.scaleY !== undefined) t.scaleFrame = putKey(t.scaleFrame ?? [], at, anim.duration, { ...(args.scaleX !== undefined ? { x: args.scaleX } : {}), ...(args.scaleY !== undefined ? { y: args.scaleY } : {}) }, tween, { x: 1, y: 1 });
-    }
-    const keysOf = (l?: CF[]) => { let q = 0; return (l ?? []).map((f) => { const at0 = q; q += f.duration; return at0; }); };
-    return { bone: args.bone, animation: anim.name, frame: at, keys: { translate: keysOf(t.translateFrame), rotate: keysOf(t.rotateFrame), scale: keysOf(t.scaleFrame) } };
-  });
+interface BoneKeyArgs {
+  bone: string;
+  frame: number;
+  animation?: string;
+  rotate?: number;
+  rotation?: number;
+  shear?: number;
+  x?: number;
+  y?: number;
+  scaleX?: number;
+  scaleY?: number;
+  easing?: unknown;
+  curve?: unknown;
+  remove?: boolean;
 }
 
-/** 一次写多帧：keys=[{bone, frame, rotate?, x?, y?, scaleX?, scaleY?, easing?}]（也兼容 {bone, keyframes:[...]}） */
-export function boneKeys(s: StudioState, args: { animation?: string; bone?: string; keys?: Array<Parameters<typeof boneKey>[1]>; keyframes?: Array<Omit<Parameters<typeof boneKey>[1], 'bone'> & { bone?: string }> }): unknown {
-  const auto = s.autoSync; s.autoSync = false;
-  let n = 0;
-  const list = args.keys ?? (args.keyframes ?? []).map((k) => ({ ...k, bone: k.bone ?? args.bone ?? '' }));
-  try { for (const k of list) { boneKey(s, { animation: args.animation, ...k }); n++; } } finally { s.autoSync = auto; }
-  const synced = s.autoSync ? sync(s).dir : null;
-  return { written: n, synced };
+function applyBoneKey(p: Player, input: BoneKeyArgs) {
+  const args = { ...input, frame: keyNumber(input.frame, 'frame') };
+  for (const channel of ['x', 'y', 'rotate', 'rotation', 'shear', 'scaleX', 'scaleY'] as const) {
+    if (args[channel] !== undefined) args[channel] = keyNumber(args[channel], channel);
+  }
+  const anim = useAnimation(p, args.animation);
+  if (!p.skeleton.armature.bone.some((b) => b.name === args.bone)) throw new Error(`unknown bone: ${args.bone}`);
+  anim.bone ??= [];
+  let t = anim.bone.find((track) => track.name === args.bone);
+  if (!t) { t = { name: args.bone }; anim.bone.push(t); }
+  if (t.frame?.length) throw new Error(`${args.bone} uses the merged 4.x frame[] form; use bone_keyframe_set (absolute) instead`);
+  const at = Math.max(0, Math.min(anim.duration, Math.round(args.frame)));
+  if (args.remove) {
+    for (const channel of ['translateFrame', 'rotateFrame', 'scaleFrame'] as const) {
+      const list = t[channel]?.map((f) => ({ ...f }));
+      if (!list?.length) continue;
+      t[channel] = list;
+      let pos = 0;
+      const index = list.findIndex((f) => { const hit = Math.abs(pos - at) < 1e-6; pos += f.duration ?? 0; return hit; });
+      if (index > 0) { list[index - 1].duration += list[index].duration; list.splice(index, 1); }
+    }
+  } else {
+    const tween = channelTween(args.easing ?? args.curve);
+    const rotate = args.rotate ?? args.rotation;
+    if (args.x !== undefined || args.y !== undefined) {
+      t.translateFrame = putKey(t.translateFrame ?? [], at, anim.duration,
+        { ...(args.x !== undefined ? { x: args.x } : {}), ...(args.y !== undefined ? { y: args.y } : {}) }, tween, { x: 0, y: 0 });
+    }
+    if (rotate !== undefined || args.shear !== undefined) {
+      t.rotateFrame = putKey(t.rotateFrame ?? [], at, anim.duration,
+        { ...(rotate !== undefined ? { rotate } : {}), ...(args.shear !== undefined ? { skew: args.shear } : {}) }, tween,
+        { rotate: 0, ...(args.shear !== undefined || t.rotateFrame?.some((f) => f.skew !== undefined) ? { skew: 0 } : {}) });
+    }
+    if (args.scaleX !== undefined || args.scaleY !== undefined) {
+      t.scaleFrame = putKey(t.scaleFrame ?? [], at, anim.duration,
+        { ...(args.scaleX !== undefined ? { x: args.scaleX } : {}), ...(args.scaleY !== undefined ? { y: args.scaleY } : {}) }, tween, { x: 1, y: 1 });
+    }
+  }
+  const keysOf = (list?: CF[]) => { let pos = 0; return (list ?? []).map((f) => { const at = pos; pos += f.duration; return at; }); };
+  return { bone: args.bone, animation: anim.name, frame: at, keys: { translate: keysOf(t.translateFrame), rotate: keysOf(t.rotateFrame), scale: keysOf(t.scaleFrame) } };
+}
+
+export function boneKey(s: StudioState, args: BoneKeyArgs): unknown {
+  const p = need(s);
+  return write(s, () => applyBoneKey(p, args));
+}
+
+/** 批量写入共用一次撤销快照与同步，也兼容 {bone, keyframes:[...]}。 */
+export function boneKeys(s: StudioState, args: { animation?: string; bone?: string; keys?: BoneKeyArgs[]; keyframes?: Array<Omit<BoneKeyArgs, 'bone'> & { bone?: string }> }): unknown {
+  const p = need(s);
+  const list = args.keys ?? args.keyframes;
+  if (!Array.isArray(list) || list.length === 0) throw new Error('keys 必须是非空数组');
+  return write(s, () => {
+    for (let i = 0; i < list.length; i++) {
+      const key = list[i];
+      if (!key || typeof key !== 'object' || Array.isArray(key)) throw new Error(`keys[${i}] 必须是对象`);
+      try {
+        applyBoneKey(p, { ...key, bone: key.bone ?? args.bone ?? '', animation: key.animation ?? args.animation });
+      } catch (e) {
+        throw new Error(`keys[${i}] 失败: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return { written: list.length };
+  });
 }
 
 /** 组件形式（5.x displayFrame / colorFrame）的插槽键：按帧位置插入或覆盖，返回新数组 */
@@ -996,44 +1053,69 @@ function putSlotFrame<T extends { duration?: number }>(list: T[], at: number, to
  * 插槽关键帧。注：编辑器原有的 `setSlotDisplayKeyframe` 在空时间轴上追加时会把值写给「该帧之前」的区间
  * （见 docs/MCP.md「已知问题」），所以 MCP 这里直接写 5.x 组件时间轴。
  */
-export function slotKey(s: StudioState, args: { slot: string; frame: number; animation?: string; color?: Record<string, number>; attachment?: string; displayIndex?: number; easing?: unknown }): unknown {
+export function slotKey(s: StudioState, args: { slot: string; frame?: number; animation?: string; color?: DbColorTransform; removeColor?: boolean; attachment?: string; displayIndex?: number; easing?: unknown }): unknown {
   const p = need(s);
+  const color = args.color === undefined ? undefined : slotKeyColor(args.color);
+  const hasDisplay = args.attachment !== undefined || args.displayIndex !== undefined;
+  if (args.removeColor !== undefined && typeof args.removeColor !== 'boolean') throw new Error('removeColor 必须是布尔值');
+  if (args.removeColor && (color || hasDisplay)) throw new Error('removeColor: true 须单独使用');
+  if (!args.removeColor && !color && !hasDisplay) throw new Error('请提供 color、attachment、displayIndex，或用 removeColor: true 删除颜色轨道');
   return write(s, () => {
     const anim = useAnimation(p, args.animation);
     const arm = p.skeleton.armature;
     const slot = arm.slot.find((x) => x.name === args.slot);
     if (!slot) throw new Error(`unknown slot: ${args.slot}`);
+    let tl = anim.slot?.find((x) => x.name === args.slot);
+    if (args.removeColor) {
+      const removed = Boolean(tl?.colorFrame?.length || tl?.frame?.some((frame) => frame.color !== undefined));
+      if (tl) {
+        delete tl.colorFrame;
+        for (const frame of tl.frame ?? []) delete frame.color;
+        if (!tl.displayFrame?.length && !tl.frame?.length) anim.slot!.splice(anim.slot!.indexOf(tl), 1);
+      }
+      return { slot: args.slot, animation: anim.name, removedColor: removed };
+    }
+    const at = Math.max(0, Math.min(anim.duration, Math.round(keyNumber(args.frame, 'frame'))));
+    const displayIndex = resolveDisplay(arm, args);
+    const base = { aM: 100, rM: 100, gM: 100, bM: 100, ...slot.color };
+    const currentColor = color && sampleSlotTimeline(tl, at, slot.displayIndex ?? 0).color;
     anim.slot ??= [];
-    let tl = anim.slot.find((x) => x.name === args.slot);
     if (!tl) { tl = { name: args.slot }; anim.slot.push(tl); }
-    const at = Math.max(0, Math.min(anim.duration, Math.round(args.frame)));
     const out: Record<string, unknown> = { slot: args.slot, frame: at };
-    if ((tl.frame?.length ?? 0) > 0) {
+    const value = color && { ...base, ...currentColor, ...color };
+    if (tl.frame?.length && !tl.displayFrame?.length && !tl.colorFrame?.length) {
       // 4.x 合并帧形态：交给编辑器原有函数
-      if (args.color && !setSlotColorKeyframe(p, args.slot, at, { aM: 100, rM: 100, gM: 100, bM: 100, ...args.color })) throw new Error('color key failed');
-      const idx = resolveDisplay(arm, args);
-      if (idx !== undefined && !setSlotDisplayKeyframe(p, args.slot, at, idx)) throw new Error('display key failed');
+      if (value && !setSlotColorKeyframe(p, args.slot, at, value)) throw new Error('color key failed');
+      if (displayIndex !== undefined && !setSlotDisplayKeyframe(p, args.slot, at, displayIndex)) throw new Error('display key failed');
       return { ...out, form: 'merged' };
     }
-    if (args.color) {
-      const tween = args.easing === 'stepped' ? { tweenEasing: NaN } : Array.isArray(args.easing) ? { tweenEasing: 0, curve: args.easing as number[] } : { tweenEasing: typeof args.easing === 'number' ? args.easing : 0 };
-      const base = { aM: 100, rM: 100, gM: 100, bM: 100, ...(slot.color ?? {}) };
-      type ColorKey = { duration?: number; tweenEasing?: number; curve?: number[]; value?: Record<string, number> };
-      tl.colorFrame = putSlotFrame<ColorKey>((tl.colorFrame ?? []) as ColorKey[], at, anim.duration, { ...tween, value: { ...base, ...args.color } }, { duration: 0, tweenEasing: 0, value: base }) as never;
-      out.color = args.color;
+    if (value) {
+      const tween = channelTween(args.easing);
+      tl.colorFrame = putSlotFrame(tl.colorFrame ?? [], at, anim.duration,
+        { tweenEasing: tween.tweenEasing ?? 0, curve: tween.curve, value }, { duration: 0, tweenEasing: 0, value: base });
+      out.color = color;
     }
-    const idx = resolveDisplay(arm, args);
-    if (idx !== undefined) {
-      type DisplayKey = { duration?: number; value?: number };
-      tl.displayFrame = putSlotFrame<DisplayKey>((tl.displayFrame ?? []) as DisplayKey[], at, anim.duration, { value: idx }, { duration: 0, value: slot.displayIndex ?? 0 }) as never;
-      out.displayIndex = idx;
+    if (displayIndex !== undefined) {
+      tl.displayFrame = putSlotFrame(tl.displayFrame ?? [], at, anim.duration, { value: displayIndex }, { duration: 0, value: slot.displayIndex ?? 0 });
+      out.displayIndex = displayIndex;
     }
     return out;
   });
 }
 
+function slotKeyColor(input: DbColorTransform): DbColorTransform {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('color 必须是颜色通道对象');
+  const color: DbColorTransform = {};
+  for (const name of Object.keys(input)) {
+    const channel = SLOT_COLOR_CHANNELS.find((key) => key === name);
+    if (!channel) throw new Error(`未知颜色通道: color.${name}`);
+    if (input[channel] !== undefined) color[channel] = keyNumber(input[channel], `color.${channel}`);
+  }
+  return color;
+}
+
 function resolveDisplay(arm: DbArmatureData, args: { slot: string; attachment?: string; displayIndex?: number }): number | undefined {
-  if (args.attachment === undefined) return args.displayIndex;
+  if (args.attachment === undefined) return args.displayIndex === undefined ? undefined : keyNumber(args.displayIndex, 'displayIndex');
   if (args.attachment === '') return -1;
   const list = arm.skin?.[0]?.slot.find((x) => x.name === args.slot)?.display ?? [];
   const idx = list.findIndex((d) => (d.name ?? d.path) === args.attachment);
@@ -1131,7 +1213,7 @@ function validateFfdFrame(frame: number, anim: DbAnimationData): number {
   return Math.round(frame * 1000) / 1000;
 }
 
-function parseFfdTween(easingVal: unknown): { tweenEasing?: number | null; curve?: number[] } {
+function parseKeyTween(easingVal: unknown): { tweenEasing?: number | null; curve?: number[] } {
   if (easingVal === undefined || easingVal === null) return {};
   if (easingVal === 'stepped') return { tweenEasing: NaN };
   if (easingVal === 'linear') return { tweenEasing: 0 };
@@ -1192,7 +1274,7 @@ function applyFfdKey(p: Player, args: FfdKeyArgs): Record<string, unknown> {
     return { slot: args.slot, animation: anim.name, frame: at, removed: true, keys: res.keys };
   }
   const full = buildFfdFullVertices(args.slot, mesh.vertexCount, mesh.floatCount, args.vertices, args.offset);
-  const tween = parseFfdTween(args.easing ?? args.curve);
+  const tween = parseKeyTween(args.easing ?? args.curve);
   const keys = setFfdKeyframe(anim, args.slot, at, full, {
     name: mesh.display.name ?? mesh.display.path ?? args.slot,
     skin: mesh.skin?.name ?? '',

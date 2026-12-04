@@ -23,6 +23,7 @@ aiApply, aiPlan,
 import * as studio from './studio';
 import { isCollabKey, lockHolder, LockedError, readEditorState, Session } from './session';
 import { projectsDir, requestEditorSync, safeTargetKey, setWriteGuard } from './workspace';
+import { SLOT_COLOR_CHANNELS } from '../core/parse/ske';
 import type { StudioState } from './studio';
 import { readFileSync as readFile, existsSync as exists } from 'node:fs';
 import { dirname as dirOf, join as joinPath } from 'node:path';
@@ -103,6 +104,7 @@ const TOOLS: ToolDef[] = [
       // 有纹理就把图集页也载进来，渲染 / 导出 / 同步才能用
       const a = args as { texture?: string };
       state.tex = null; state.page = null; state.autoSync = false; state.name = String(state.player?.doc.name ?? 'project');
+      state.requiresWorkspace = false;
       if (a.texture && exists(a.texture)) {
         state.tex = JSON.parse(readFile(a.texture, 'utf8'));
         const png = joinPath(dirOf(a.texture), String(state.tex?.imagePath ?? ''));
@@ -387,6 +389,7 @@ async function handle(message: Record<string, unknown>): Promise<void> {
     session.noteTool(name, args);
     try {
       const current = workspaceProject();
+      if (WRITE_TOOLS.has(name) && !['project_new', 'project_import', 'project_save'].includes(name)) studio.assertWriteTarget(state);
       // project_new / project_import / project_save{name} 写的是新目标，由 saveToWorkspace 的写守卫检查
       if (WRITE_TOOLS.has(name) && current && !['project_new', 'project_import'].includes(name) && !(name === 'project_save' && args.name)) {
         const otherHolder = lockHolder(projectsDir(), current, session.id);
@@ -443,10 +446,28 @@ const bool = (description: string) => ({ type: 'boolean', description });
 const any = (description: string) => ({ description });
 const loose = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required });
 
+const keyEasing = {
+  description: '补间模式、数值，或贝塞尔控制点',
+  anyOf: [
+    { type: 'string', enum: ['linear', 'stepped', 'easeIn', 'easeOut', 'easeInOut'] },
+    { type: 'number' },
+    { type: 'array', items: { type: 'number' }, minItems: 4 },
+  ],
+};
+const boneKeyProperties = {
+  bone: str('骨骼'), frame: num('帧'), animation: str('动画（默认当前）'),
+  x: num('x 位移增量'), y: num('y 位移增量'), rotate: num('旋转增量（度，顺时针为正）'),
+  rotation: num('rotate 别名'), shear: num('斜切增量（度）'), scaleX: num('x 缩放倍率'), scaleY: num('y 缩放倍率'),
+  easing: keyEasing, curve: keyEasing, remove: bool('删除该帧'),
+};
+const slotKeyColorProperties = Object.fromEntries(SLOT_COLOR_CHANNELS.map((channel) => [channel,
+  num(channel.endsWith('M') ? '颜色乘数（100 为原值）' : '颜色偏移（0 为原值）'),
+]));
+
 const STUDIO_TOOLS: ToolDef[] = [
   { name: 'project_new', description: '新建空工程（root 骨骼 + idle 动画），放进工作区并开启自动同步。', inputSchema: obj({ name: str('工程名'), frameRate: num('帧率，默认 24') }, ['name']), run: (a) => studio.projectNew(state, a as never) },
   { name: 'project_import', description: '导入角色目录、DragonBones 目录、Spine 3.8 / 4.2 / 4.3 JSON 或 .skel（带图集或独立 PNG）、layers.json。可同步到工作区。', inputSchema: obj({ path: str('路径'), name: str('工程名（默认目录名）'), prefer: { type: 'string', enum: ['dragonbones', 'spine', 'layers'], description: '角色目录下优先用哪种来源' }, sync: bool('写入工作区并自动同步（默认 true）') }, ['path']), run: (a) => studio.projectImport(state, a as never) },
-  { name: 'project_open', description: '打开项目：支持编辑器当前活动页签（activeTab:true / tabId）、工作区工程（name）或磁盘 *_ske.json（file）。若目标已在软件中打开且有未保存改动，会自动先同步编辑器内存再打开，避免覆盖。', inputSchema: obj({ name: str('工作区工程名'), activeTab: bool('true=直接打开 BoneStudio 当前激活的项目页签（支持外部 .dbproj 协作镜像）'), tabId: str('打开 editor_tabs 返回的指定页签 ID'), collabKey: str('协作键（工作区名或 @collab:<id>）'), file: str('*_ske.json'), texture: str('*_tex.json'), image: str('图集 png（默认按 imagePath 找）') }, []), run: (a) => studio.projectOpen(state, a as never, { sessionId: session.id, agentName: session.rec.displayName }) },
+  { name: 'project_open', description: '打开编辑器页签（activeTab:true / tabId）、工作区工程（name）或磁盘 *_ske.json（file）。按 file 打开后，先用 project_save 绑定工作区再写入，或明确传 sync:false 进行内存编辑。编辑器未保存的改动会先同步再打开。', inputSchema: obj({ name: str('工作区工程名'), activeTab: bool('true=直接打开 BoneStudio 当前激活的项目页签（支持外部 .dbproj 协作镜像）'), tabId: str('打开 editor_tabs 返回的指定页签 ID'), collabKey: str('协作键（工作区名或 @collab:<id>）'), file: str('*_ske.json'), texture: str('*_tex.json（默认查找同名前缀的图集）'), image: str('图集 png（默认按 imagePath 找）'), sync: bool('仅用于 file，false=明确允许仅在内存编辑') }, []), run: (a) => studio.projectOpen(state, a as never, { sessionId: session.id, agentName: session.rec.displayName }) },
   { name: 'project_save', description: '保存到工作区 projects/<name>/ 并开启自动同步（编辑器对应项目页签会实时原地更新）。', inputSchema: obj({ name: str('另存为的名字') }, []), run: (a) => studio.projectSave(state, a as never) },
   { name: 'project_list', description: '列出工作区里的工程，并附带 BoneStudio 当前打开的项目页签列表。', inputSchema: obj({}, []), run: () => studio.projectList() },
   { name: 'editor_tabs', description: '查询 BoneStudio 软件当前打开的所有项目页签（含 activeTabId、来源类型、dirty 状态与锁定情况）。要操作用户正在看的工程时先调它。', inputSchema: obj({}, []), run: () => studio.editorTabs() },
@@ -491,9 +512,28 @@ const STUDIO_TOOLS: ToolDef[] = [
   { name: 'weights_set', description: '精确设置某个顶点的权重 {骨骼名: 权重}（自动归一化）。', inputSchema: loose({ slot: str('网格插槽'), vertex: num('顶点下标'), weights: { type: 'object' } }, ['slot', 'vertex', 'weights']), run: (a) => studio.weightsSet(state, a as never) },
   { name: 'animation_create', description: '新建动画（或从 from 复制），设置时长（帧）与循环次数（0=无限）。', inputSchema: obj({ name: str('动画名'), duration: num('帧数'), playTimes: num('0=循环'), from: str('复制自') }, ['name']), run: (a) => studio.animationCreate(state, a as never) },
   { name: 'animation_update', description: '改动画：时长 / 循环次数 / 重命名 / 删除。', inputSchema: obj({ animation: str('动画名'), duration: num('帧数'), playTimes: num('循环'), rename: str('新名字'), remove: bool('删除') }, ['animation']), run: (a) => studio.animationUpdate(state, a as never) },
-  { name: 'bone_key', description: '通道关键帧（相对绑定姿态的增量）：rotate（度，顺时针为正）/ shear（斜切度）/ x,y（像素，y 向下）/ scaleX,scaleY。easing: "linear"|"stepped"|数字|[x1,y1,x2,y2]。remove:true 删该帧。', inputSchema: loose({ bone: str('骨骼'), frame: num('帧'), animation: str('动画（默认当前）'), rotate: num('旋转增量'), shear: num('斜切增量（度，只加到 skX，导出 Spine shear）'), x: num('x 增量'), y: num('y 增量'), scaleX: num('x 缩放'), scaleY: num('y 缩放'), easing: any('补间'), remove: bool('删除该帧') }, ['bone', 'frame']), run: (a) => studio.boneKey(state, a as never) },
-  { name: 'bone_keys', description: '批量写通道关键帧：keys=[{bone, frame, rotate?, x?, y?, scaleX?, scaleY?, easing?}]（只同步一次）。', inputSchema: loose({ animation: str('动画'), keys: arr('关键帧列表', { type: 'object' }) }, ['keys']), run: (a) => studio.boneKeys(state, a as never) },
-  { name: 'slot_key', description: '插槽关键帧：颜色 {rM,gM,bM,aM 0-100}（受击闪红、淡出）或附件切换（眨眼换图，attachment 空串=隐藏）。', inputSchema: loose({ slot: str('插槽'), frame: num('帧'), animation: str('动画'), color: { type: 'object' }, attachment: str('附件名'), displayIndex: num('显示索引') }, ['slot', 'frame']), run: (a) => studio.slotKey(state, a as never) },
+  {
+    name: 'bone_key',
+    description: '通道关键帧（相对绑定姿态的增量）：rotate / shear（度）、x / y（像素）、scaleX / scaleY（倍率）。remove:true 删除该帧。',
+    inputSchema: loose(boneKeyProperties, ['bone', 'frame']),
+    run: (a) => studio.boneKey(state, a as never),
+  },
+  {
+    name: 'bone_keys',
+    description: '批量写通道关键帧。共用一次撤销记录和同步，任一项失败时整批回滚。',
+    inputSchema: loose({ animation: str('默认动画'), keys: arr('关键帧列表', loose(boneKeyProperties, ['bone', 'frame'])) }, ['keys']),
+    run: (a) => studio.boneKeys(state, a as never),
+  },
+  {
+    name: 'slot_key',
+    description: '写入插槽颜色、透明度或附件关键帧（attachment 空串=隐藏）。removeColor:true 删除该动画中指定插槽的整条颜色轨道。',
+    inputSchema: loose({
+      slot: str('插槽'), frame: num('帧（写入关键帧时必填）'), animation: str('动画'),
+      color: obj(slotKeyColorProperties, []), attachment: str('附件名'), displayIndex: num('显示索引'), easing: keyEasing,
+      removeColor: bool('true=删除整条颜色轨道，可省略 frame'),
+    }, ['slot']),
+    run: (a) => studio.slotKey(state, a as never),
+  },
   {
     name: 'ffd_key',
     description: '网格顶点变形（FFD）关键帧：写入相对绑定网格顶点的局部坐标偏移增量 [dx0, dy0, ...]（单位像素，y 向下；未加权网格为父骨骼局部坐标，加权网格为绑定顶点空间，顶点顺序与 mesh_detail 一致）。不传 offset 时 vertices 长度须严格等于 vertexCount×2；传 offset（浮点轴起始下标，顶点 i 对应 i×2）时仅覆盖该连续子区间、其余分量为 0。frame 须在 0..duration 范围内。easing: "linear"|"stepped"|"easeIn"|"easeOut"|"easeInOut"|数字|[x1,y1,x2,y2]。remove:true 删除该帧。走协同写锁与撤销栈并自动同步到已打开页签。',

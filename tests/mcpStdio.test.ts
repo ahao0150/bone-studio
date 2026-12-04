@@ -1,16 +1,172 @@
 /**
  * 真实 stdio 端到端：起 dist-mcp/server.js（先 `npm run build:mcp`），握手 → tools/list → 新建工程 → 渲染。
  */
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { DbSkeletonData } from '../src/core/types';
+import { decodePng, encodePng } from '../src/tools/png';
 // @ts-expect-error -- plain ESM helper without types
 import { startMcp } from '../tools/mcp-client.mjs';
 
 const SERVER = join(__dirname, '..', 'dist-mcp', 'server.js');
 
+async function withJumpProject(run: (mcp: ReturnType<typeof startMcp>, dir: string, file: string) => Promise<void>) {
+  const root = resolve(tmpdir());
+  const dir = mkdtempSync(join(root, 'bs-mcp-jump-'));
+  const mcp = startMcp({ BONESTUDIO_PROJECTS: dir });
+  try {
+    await mcp.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+    await mcp.call('project_new', { name: 'pirate-fixture', frameRate: 24 });
+    await mcp.call('bone_create', { name: 'hip', parent: 'root', y: -182 });
+    await mcp.call('animation_create', { name: 'jump', duration: 24 });
+    await run(mcp, dir, join(dir, 'pirate-fixture', 'pirate-fixture_ske.json'));
+  } finally {
+    await mcp.call('session_release', {});
+    mcp.close();
+    if (dirname(dir) === root) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+function jumpFromFile(file: string) {
+  const doc = JSON.parse(readFileSync(file, 'utf8')) as DbSkeletonData;
+  return doc.armature[0].animation!.find((anim) => anim.name === 'jump')!;
+}
+
 describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
+  it('骨骼关键帧保存为数字，整批撤销或回滚', () => withJumpProject(async (mcp, _dir, file) => {
+    const before = readFileSync(file, 'utf8');
+    const written = await mcp.call('bone_keys', {
+      animation: 'jump',
+      keys: [
+        { bone: 'hip', frame: 6, y: '24', x: '-1.5', rotation: '20', shear: '-2', scaleX: '1.25', scaleY: '0.75' },
+        { bone: 'hip', frame: 12, y: 30, easing: ['0.25', 0, '0.75', 1] },
+      ],
+    });
+    const timeline = jumpFromFile(file).bone![0];
+    expect(timeline.translateFrame?.[1]).toMatchObject({ x: -1.5, y: 24 });
+    expect(timeline.rotateFrame?.[1]).toMatchObject({ rotate: 20, skew: -2 });
+    expect(timeline.scaleFrame?.[1]).toMatchObject({ x: 1.25, y: 0.75 });
+    expect(timeline.translateFrame?.[2]).toMatchObject({ y: 30, curve: [0.25, 0, 0.75, 1] });
+    const pose = await mcp.call('bone_transform_get', { bone: 'hip', frame: 6 });
+    expect(pose.transform.y).toBe(-158);
+    expect(written).toMatchObject({ written: 2, synced: dirname(file) });
+    const after = readFileSync(file, 'utf8');
+    await mcp.call('history_undo');
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    const history = await mcp.call('history_status');
+    const error = await mcp.request('tools/call', { name: 'bone_keys', arguments: {
+      animation: 'jump', keys: [{ bone: 'hip', frame: 6, y: 24 }, { bone: 'hip', frame: 12, y: '30px' }],
+    } });
+    expect(error.isError).toBe(true);
+    expect(error.content[0].text).toContain('keys[1] 失败: y 必须是有限数字');
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(await mcp.call('history_status')).toEqual(history);
+    expect((await mcp.call('animation_detail', { animation: 'jump' })).bones).toEqual([]);
+    await mcp.call('history_redo');
+    expect(readFileSync(file, 'utf8')).toBe(after);
+
+    await mcp.call('bone_key', { animation: 'jump', bone: 'hip', frame: 6, y: 24 });
+    expect(jumpFromFile(file).bone![0].translateFrame).toEqual(timeline.translateFrame);
+    const { tools } = await mcp.request('tools/list', {});
+    const input = tools.find((tool: { name: string }) => tool.name === 'bone_keys').inputSchema;
+    expect(input.properties.keys.items.required).toEqual(['bone', 'frame']);
+    for (const channel of ['frame', 'x', 'y', 'rotate', 'rotation', 'shear', 'scaleX', 'scaleY']) {
+      expect(input.properties.keys.items.properties[channel].type).toBe('number');
+    }
+  }));
+
+  it('插槽颜色关键帧按数值降低透明度，单独清除颜色轨道', () => withJumpProject(async (mcp, dir, file) => {
+    const image = join(dir, 'shadow.png');
+    const rgba = new Uint8Array(8 * 8 * 4);
+    for (let offset = 0; offset < rgba.length; offset += 4) rgba.set([90, 150, 210, 255], offset);
+    writeFileSync(image, encodePng({ width: 8, height: 8, rgba }));
+    await mcp.call('image_add', { file: image, bone: 'root', slot: 'shadow' });
+    const slot = { animation: 'jump', slot: 'shadow' };
+    await mcp.call('slot_key', { ...slot, frame: 10, color: { rM: '80', gM: 100, bM: 60, aM: '100', rO: '-6' } });
+    await mcp.call('slot_key', { ...slot, frame: 14, color: { aM: '25' } });
+    await mcp.call('slot_key', { ...slot, frame: 18, attachment: '' });
+    const track = jumpFromFile(file).slot![0];
+    expect(track.colorFrame?.slice(1).map((key) => key.value)).toEqual([
+      { rM: 80, gM: 100, bM: 60, aM: 100, rO: -6 },
+      { rM: 80, gM: 100, bM: 60, aM: 25, rO: -6 },
+    ]);
+
+    // 旧版落盘的字符串颜色重开后也能正确采样和重写。
+    const legacy = JSON.parse(readFileSync(file, 'utf8'));
+    legacy.armature[0].animation.find((anim: { name: string }) => anim.name === 'jump').slot[0].colorFrame[1].value.rM = '80';
+    writeFileSync(file, JSON.stringify(legacy));
+    await mcp.call('project_open', { name: 'pirate-fixture' });
+    const pixel = async (frame: number) => {
+      const out = join(dir, 'render.png');
+      await mcp.call('render_frame', { animation: 'jump', frame, out, background: 'transparent', width: 32, height: 32, bounds: [-4, -4, 4, 4] });
+      const offset = (16 * 32 + 12) * 4;
+      return Array.from(decodePng(readFileSync(out)).rgba.slice(offset, offset + 4));
+    };
+    expect(await pixel(10)).toEqual([72, 150, 126, 255]);
+    expect(await pixel(12)).toEqual([72, 150, 126, 159]);
+    expect(await pixel(14)).toEqual([72, 150, 126, 64]);
+
+    const before = readFileSync(file, 'utf8');
+    const error = await mcp.request('tools/call', { name: 'slot_key', arguments: { ...slot, frame: 10, color: { aM: '' } } });
+    expect(error.isError).toBe(true);
+    expect(error.content[0].text).toContain('color.aM 必须是有限数字');
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    await expect(mcp.call('slot_key', { ...slot, frame: 10 })).rejects.toThrow('removeColor: true');
+    expect(await mcp.call('slot_key', { ...slot, removeColor: true })).toMatchObject({ removedColor: true });
+    expect(jumpFromFile(file).slot![0]).toEqual({ name: 'shadow', displayFrame: track.displayFrame });
+    expect(await pixel(14)).toEqual([90, 150, 210, 255]);
+    expect(await pixel(18)).toEqual([0, 0, 0, 0]);
+    await mcp.call('history_undo');
+    expect(jumpFromFile(file).slot![0]).toEqual(track);
+    const { tools } = await mcp.request('tools/list', {});
+    const color = tools.find((tool: { name: string }) => tool.name === 'slot_key').inputSchema.properties.color;
+    for (const channel of ['aM', 'rM', 'gM', 'bM', 'aO', 'rO', 'gO', 'bO']) {
+      expect(color.properties[channel].type).toBe('number');
+    }
+  }));
+
+  it('按文件打开后显式报告关键帧未绑定工作区', () => withJumpProject(async (mcp, dir, file) => {
+    const key = { animation: 'jump', bone: 'hip', frame: 6, y: 24 };
+    const before = readFileSync(file, 'utf8');
+    expect(await mcp.call('project_open', { file })).toMatchObject({ workspace: null, writeMode: 'unbound' });
+    const error = await mcp.request('tools/call', { name: 'bone_key', arguments: key });
+    expect(error.isError).toBe(true);
+    expect(error.content[0].text).toContain('尚未绑定工作区');
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(await mcp.call('history_status')).toMatchObject({ undoDepth: 0 });
+
+    expect(await mcp.call('project_open', { file, sync: false })).toMatchObject({ workspace: null, writeMode: 'memory' });
+    expect(await mcp.call('bone_key', key)).toMatchObject({ synced: null });
+    expect(readFileSync(file, 'utf8')).toBe(before);
+
+    const collab = join(dir, '.collab', 'pirate-mirror');
+    expect(await mcp.call('project_save', { name: '@collab:pirate-mirror' })).toMatchObject({ dir: collab });
+    expect(await mcp.call('project_open', { collabKey: '@collab:pirate-mirror' })).toMatchObject({ workspace: collab });
+    expect(await mcp.call('bone_key', { ...key, frame: 12, y: 8 })).toMatchObject({ synced: collab });
+    expect(jumpFromFile(join(collab, 'pirate-mirror_ske.json')).bone![0].translateFrame?.map((frame) => frame.y)).toEqual([0, 24, 8]);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  }));
+
+  it('兼容旧文件中的骨骼和合并颜色关键帧', () => withJumpProject(async (mcp, _dir, file) => {
+    await mcp.call('slot_create', { name: 'shadow', bone: 'root' });
+    const legacy = JSON.parse(readFileSync(file, 'utf8'));
+    const jump = legacy.armature[0].animation.find((anim: { name: string }) => anim.name === 'jump');
+    jump.bone = [{ name: 'hip', translateFrame: [{ duration: 6, y: 0 }, { duration: 18, y: '24' }] }];
+    jump.slot = [{ name: 'shadow', frame: [{ duration: 10, displayIndex: 0 }, { duration: 14, displayIndex: -1, color: { rM: '80', aM: '100' } }] }];
+    writeFileSync(file, JSON.stringify(legacy));
+
+    await mcp.call('project_open', { name: 'pirate-fixture' });
+    await mcp.call('render_frame', { animation: 'jump', frame: 6, out: join(dirname(file), 'legacy.png'), width: 32, height: 32 });
+    expect((await mcp.call('bone_transform_get', { bone: 'hip', frame: 6 })).transform.y).toBe(-158);
+    const slot = { animation: 'jump', slot: 'shadow' };
+    await mcp.call('slot_key', { ...slot, frame: 10, color: { aM: '25' } });
+    expect(jumpFromFile(file).bone![0].translateFrame?.[1].y).toBe(24);
+    expect(jumpFromFile(file).slot![0].frame![1]).toMatchObject({ duration: 14, displayIndex: -1, color: { rM: 80, aM: 25 } });
+    await mcp.call('slot_key', { ...slot, removeColor: true });
+    expect(jumpFromFile(file).slot![0].frame).toEqual([{ duration: 10, displayIndex: 0 }, { duration: 14, displayIndex: -1, tweenEasing: 0 }]);
+  }));
   it('negotiates, lists tools and drives a project', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bs-stdio-'));
     const mcp = startMcp({ BONESTUDIO_PROJECTS: dir });
@@ -47,8 +203,6 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
 
       // mesh_auto 端到端：加图 → 自动生成网格 → 检查顶点数与内点 → 一次撤销回到图片
       const autoPngPath = join(dir, 'blob.png');
-      const { encodePng } = await import('../src/tools/png');
-      const { writeFileSync } = await import('node:fs');
       const blobRgba = new Uint8Array(64 * 64 * 4);
       for (let y = 8; y < 56; y++) {
         for (let x = 8; x < 56; x++) {
