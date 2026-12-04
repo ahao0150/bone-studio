@@ -132,6 +132,16 @@ const TOOLS: ToolDef[] = [
     run: () => animationsList(state),
   },
   {
+    name: 'set_current_animation',
+    description: '显式切换本 MCP 会话的当前动画，返回与 animations_list 相同的字段。bone_key / bone_keys 仍需显式指定写入目标。',
+    inputSchema: obj({ animation: str('动画名') }, ['animation']),
+    annotations: { idempotentHint: true },
+    run: (args) => {
+      studio.setCurrentAnimation(state, args as never);
+      return animationsList(state);
+    },
+  },
+  {
     name: 'bone_transform_get',
     description: '读取某骨骼在指定帧的绝对变换（x/y/skX/skY/scX/scY）、关键帧位置与当前世界矩阵。',
     inputSchema: obj({ bone: str('骨骼名'), frame: num('帧号，缺省用当前播放头') }, ['bone']),
@@ -454,8 +464,9 @@ const keyEasing = {
     { type: 'array', items: { type: 'number' }, minItems: 4 },
   ],
 };
+const boneKeyClamp = bool('显式允许把越界帧限制在 0..duration，并返回钳制警告（默认 false）');
 const boneKeyProperties = {
-  bone: str('骨骼'), frame: num('帧'), animation: str('动画（默认当前）'),
+  bone: str('骨骼'), frame: num('帧号，有效范围 0..duration（含末帧）'), animation: str('显式指定的目标动画'), clamp: boneKeyClamp,
   x: num('x 位移增量'), y: num('y 位移增量'), rotate: num('旋转增量（度，顺时针为正）'),
   rotation: num('rotate 别名'), shear: num('斜切增量（度）'), scaleX: num('x 缩放倍率'), scaleY: num('y 缩放倍率'),
   easing: keyEasing, curve: keyEasing, remove: bool('删除该帧'),
@@ -514,14 +525,18 @@ const STUDIO_TOOLS: ToolDef[] = [
   { name: 'animation_update', description: '改动画：时长 / 循环次数 / 重命名 / 删除。', inputSchema: obj({ animation: str('动画名'), duration: num('帧数'), playTimes: num('循环'), rename: str('新名字'), remove: bool('删除') }, ['animation']), run: (a) => studio.animationUpdate(state, a as never) },
   {
     name: 'bone_key',
-    description: '通道关键帧（相对绑定姿态的增量）：rotate / shear（度）、x / y（像素）、scaleX / scaleY（倍率）。remove:true 删除该帧。',
-    inputSchema: loose(boneKeyProperties, ['bone', 'frame']),
+    description: '写指定动画的通道关键帧（相对绑定姿态的增量）：rotate / shear（度）、x / y（像素）、scaleX / scaleY（倍率）。remove:true 删除该帧。返回 animation、resolvedFrame、warnings 和 diff。',
+    inputSchema: loose(boneKeyProperties, ['animation', 'bone', 'frame']),
     run: (a) => studio.boneKey(state, a as never),
   },
   {
     name: 'bone_keys',
-    description: '批量写通道关键帧。共用一次撤销记录和同步，任一项失败时整批回滚。',
-    inputSchema: loose({ animation: str('默认动画'), keys: arr('关键帧列表', loose(boneKeyProperties, ['bone', 'frame'])) }, ['keys']),
+    description: '批量写通道关键帧。每条目标动画取该条 animation 或批次 animation。共用一次撤销和同步，失败时返回出错的下标并回滚整批。返回逐条落点、警告和 diff。',
+    inputSchema: {
+      ...loose({ animation: str('未单独指定动画的批量项使用此值'), clamp: boneKeyClamp,
+        keys: arr('关键帧列表', loose(boneKeyProperties, ['bone', 'frame'])) }, ['keys']),
+      anyOf: [{ required: ['animation'] }, { properties: { keys: { items: { required: ['animation'] } } } }],
+    },
     run: (a) => studio.boneKeys(state, a as never),
   },
   {

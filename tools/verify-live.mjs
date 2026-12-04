@@ -33,7 +33,7 @@ try {
   // 写锁：B 打开吕布并尝试写 → 被拒；读 / 渲染照常
   await B.call('project_open', { name: 'lubu_q34' });
   let lockErr = '';
-  try { await B.call('bone_key', { bone: 's_torso', frame: 0, rotate: 5 }); } catch (e) { lockErr = e.message; }
+  try { await B.call('bone_key', { bone: 's_torso', frame: 0, animation: anim, rotate: 5 }); } catch (e) { lockErr = e.message; }
   check(`lock blocks other session: "${lockErr.slice(0, 90)}…"`, lockErr.includes('Cursor·吕布动画师'));
   await B.call('render_frame', { out: '/tmp/live_b2.png', frame: 0 });
   check('lock does not block render', existsSync('/tmp/live_b2.png'));

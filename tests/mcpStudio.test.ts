@@ -63,6 +63,7 @@ describe('MCP studio tools', () => {
       { bone: 'arm', frame: 0, rotate: 0 }, { bone: 'arm', frame: 12, rotate: 60, easing: [0.25, 0, 0.75, 1] }, { bone: 'arm', frame: 24, rotate: 0 },
       { bone: 'body', frame: 0, x: 0, y: 0 }, { bone: 'body', frame: 12, x: 10, y: -8, scaleX: 1.1, scaleY: 0.9 }, { bone: 'body', frame: 24, x: 0, y: 0, scaleX: 1, scaleY: 1 },
     ] });
+    studio.setCurrentAnimation(s, { animation: 'swing' });
     studio.slotKey(s, { slot: 'torso', frame: 0, color: { rM: 100, gM: 100, bM: 100 } });
     studio.slotKey(s, { slot: 'torso', frame: 6, color: { rM: 100, gM: 30, bM: 30 } });
     studio.slotKey(s, { slot: 'eye', frame: 10, attachment: 'eye_closed' });
@@ -76,7 +77,7 @@ describe('MCP studio tools', () => {
     p.seek(12);
     expect(Math.abs(arm.world[0] - arm0[0])).toBeGreaterThan(0.1);
     const depth = s.undo!.length;
-    studio.boneKey(s, { bone: 'arm', frame: 6, rotate: 99 });
+    studio.boneKey(s, { animation: 'swing', bone: 'arm', frame: 6, rotate: 99 });
     expect(s.undo!.length).toBe(depth + 1);
   });
 

@@ -95,7 +95,7 @@ export function bonesList(state: EditorState): unknown {
 export function animationsList(state: EditorState): unknown {
   const player = requirePlayer(state);
   return {
-    current: player.animation?.name ?? null,
+    current: player.currentAnimationName() || null,
     names: player.animationNames(),
     duration: player.duration,
     frameRate: player.frameRate,

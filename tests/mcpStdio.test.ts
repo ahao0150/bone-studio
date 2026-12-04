@@ -49,9 +49,12 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
     expect(timeline.rotateFrame?.[1]).toMatchObject({ rotate: 20, skew: -2 });
     expect(timeline.scaleFrame?.[1]).toMatchObject({ x: 1.25, y: 0.75 });
     expect(timeline.translateFrame?.[2]).toMatchObject({ y: 30, curve: [0.25, 0, 0.75, 1] });
+    await mcp.call('set_current_animation', { animation: 'jump' });
     const pose = await mcp.call('bone_transform_get', { bone: 'hip', frame: 6 });
     expect(pose.transform.y).toBe(-158);
-    expect(written).toMatchObject({ written: 2, synced: dirname(file) });
+    expect(written).toMatchObject({ animation: 'jump', written: 2, synced: dirname(file),
+      diff: [{ animation: 'jump', boneTracks: [{ bone: 'hip', change: 'added', frames: [0, 6, 12] }] }],
+    });
     const after = readFileSync(file, 'utf8');
     await mcp.call('history_undo');
     expect(readFileSync(file, 'utf8')).toBe(before);
@@ -70,11 +73,80 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
     await mcp.call('bone_key', { animation: 'jump', bone: 'hip', frame: 6, y: 24 });
     expect(jumpFromFile(file).bone![0].translateFrame).toEqual(timeline.translateFrame);
     const { tools } = await mcp.request('tools/list', {});
+    expect(tools.find((tool: { name: string }) => tool.name === 'bone_key').inputSchema.required).toContain('animation');
     const input = tools.find((tool: { name: string }) => tool.name === 'bone_keys').inputSchema;
     expect(input.properties.keys.items.required).toEqual(['bone', 'frame']);
     for (const channel of ['frame', 'x', 'y', 'rotate', 'rotation', 'shear', 'scaleX', 'scaleY']) {
       expect(input.properties.keys.items.properties[channel].type).toBe('number');
     }
+  }));
+
+  it('通道键显式指定动画，越界整批回滚并保护末帧', () => withJumpProject(async (mcp, _dir, file) => {
+    await mcp.call('animation_create', { name: 'die', duration: 48 });
+    await mcp.call('bone_keys', { animation: 'idle', keys: [
+      { bone: 'hip', frame: 0, rotate: 0 },
+      { bone: 'hip', frame: 12, rotate: 1.8, easing: [0.42, 0, 0.58, 1] },
+      { bone: 'hip', frame: 24, rotate: 0 },
+    ] });
+    await mcp.call('render_frame', { animation: 'die', frame: 30, out: join(dirname(file), 'die.png'), width: 16, height: 16 });
+    const dieBefore = JSON.parse(readFileSync(file, 'utf8')).armature[0].animation.find((a: { name: string }) => a.name === 'die');
+    const key = { bone: 'hip', frame: 23, rotate: 33 };
+    const written = await mcp.call('bone_key', { ...key, animation: 'idle' });
+    expect(await mcp.call('animations_list')).toMatchObject({ current: 'die', duration: 48 });
+    expect(written).toMatchObject({ animation: 'idle', frame: 23, resolvedFrame: 23, warnings: [], diff: [
+      { animation: 'idle', boneTracks: [{ bone: 'hip', change: 'modified', frames: [23] }] },
+    ] });
+
+    const baseline = readFileSync(file, 'utf8');
+    const idle = JSON.parse(baseline).armature[0].animation.find((a: { name: string }) => a.name === 'idle');
+    expect(idle.bone[0].rotateFrame.at(-1)).toMatchObject({ rotate: 0, duration: 0 });
+    expect(idle.bone[0].rotateFrame[1].curve).toEqual([0.42, 0, 0.58, 1]);
+    const history = await mcp.call('history_status');
+    const tooLate = { ...key, frame: 26, rotate: 99 };
+    await expect(mcp.call('bone_key', tooLate)).rejects.toThrow('animation is required; current=die');
+    await expect(mcp.call('bone_key', { ...key, animation: 'die_v9_nonexistent' })).rejects.toThrow('unknown animation: die_v9_nonexistent');
+    await expect(mcp.call('bone_key', { ...key, animation: 'idle', frame: -0.1 })).rejects.toThrow('frame -0.1 out of range');
+    await expect(mcp.call('bone_key', { ...key, animation: 'idle', frame: 24.1 })).rejects.toThrow('frame 24.1 out of range');
+    await expect(mcp.call('bone_keys', { keys: [tooLate] })).rejects.toThrow('keys[0] 失败: animation is required; current=die');
+    await expect(mcp.call('bone_keys', { keys: [
+      { ...tooLate, animation: 'die' },
+      { ...tooLate, animation: 'idle' },
+    ] })).rejects.toThrow('keys[1] 失败: frame 26 out of range');
+    await expect(mcp.call('bone_keys', { animation: 'idle', clamp: true, keys: [
+      { ...tooLate, clamp: false },
+    ] })).rejects.toThrow('keys[0] 失败: frame 26 out of range');
+    expect(readFileSync(file, 'utf8')).toBe(baseline);
+    expect(await mcp.call('history_status')).toEqual(history);
+    expect((await mcp.call('animation_detail', { animation: 'die' })).bones).toEqual(dieBefore.bone);
+
+    const batch = await mcp.call('bone_keys', { animation: 'die', clamp: true, keys: [
+      { ...tooLate, frame: 28 },
+      { ...tooLate, animation: 'idle' },
+    ] });
+    expect(batch).toMatchObject({ animation: null, written: 2, undoDepth: history.undoDepth + 1,
+      keys: [
+        { index: 0, animation: 'die', bone: 'hip', resolvedFrame: 28, warnings: [] },
+        { index: 1, animation: 'idle', bone: 'hip', resolvedFrame: 24, warnings: [
+          { code: 'frame_clamped', clampedFrom: 26, clampedTo: 24 },
+          { code: 'closing_key_overwritten', channels: ['rotate'] },
+        ] },
+      ],
+      diff: [
+        { animation: 'die', boneTracks: [{ bone: 'hip', change: 'added', frames: [0, 28] }] },
+        { animation: 'idle', boneTracks: [{ bone: 'hip', change: 'modified', frames: [24] }] },
+      ],
+    });
+    await mcp.call('history_undo');
+    expect(readFileSync(file, 'utf8')).toBe(baseline);
+    expect(await mcp.call('set_current_animation', { animation: 'idle' })).toMatchObject({ current: 'idle', duration: 24 });
+    expect(await mcp.call('animations_list')).toMatchObject({ current: 'idle', duration: 24 });
+    await expect(mcp.call('bone_key', key)).rejects.toThrow('animation is required; current=idle');
+    await expect(mcp.call('set_current_animation', { animation: 'missing' })).rejects.toThrow('unknown animation: missing');
+    const closing = await mcp.call('bone_key', { animation: 'idle', bone: 'hip', frame: 24, rotate: 2 });
+    expect(closing).toMatchObject({ resolvedFrame: 24, warnings: [{ code: 'closing_key_overwritten', channels: ['rotate'] }] });
+    const perKey = await mcp.call('bone_keys', { keys: [{ animation: 'die', ...key, frame: 29.6 }] });
+    expect(perKey).toMatchObject({ animation: 'die', keys: [{ animation: 'die', resolvedFrame: 30 }] });
+    expect(await mcp.call('animations_list')).toMatchObject({ current: 'idle' });
   }));
 
   it('插槽颜色关键帧按数值降低透明度，单独清除颜色轨道', () => withJumpProject(async (mcp, dir, file) => {
@@ -190,7 +262,7 @@ describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
       const rel = await mcp.call('session_release', {});
       expect(rel.released).toContain('stdio');
       expect(existsSync(join(dir, 'stdio', '.lock'))).toBe(false);
-      await mcp.call('bone_key', { bone: 'b1', frame: 12, rotate: 30 });
+      await mcp.call('bone_key', { animation: 'idle', bone: 'b1', frame: 12, rotate: 30 });
       const boneDetail = await mcp.call('animation_detail', {});
       const b1Row = boneDetail.bones.find((b: { bone: string }) => b.bone === 'b1');
       expect(b1Row.keyCount).toBe(2);

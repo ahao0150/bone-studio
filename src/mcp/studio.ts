@@ -30,7 +30,7 @@ import { emptySkeleton } from '../core/project/newProject';
 import { displayPivotOffset, Skeleton } from '../core/runtime/skeleton';
 import { apply, invert, matFromTransform, multiply, type Mat2D } from '../core/runtime/math';
 import { animationBounds, animationContentBounds, drawBoneOverlay, renderPlayer, type Bounds } from '../core/render/softRaster';
-import type { DbAnimationData, DbArmatureData, DbColorTransform, DbDisplayData, DbSkeletonData, DbSlotData, DbTextureAtlasData } from '../core/types';
+import type { DbAnimationData, DbArmatureData, DbBoneTimeline, DbColorTransform, DbDisplayData, DbSkeletonData, DbSlotData, DbTextureAtlasData } from '../core/types';
 import { blitRaster, cropRaster, decodePng, encodePng, type RasterImage } from '../tools/png';
 import { importCharacter } from '../tools/pipelineImport';
 import { validateSpineExport } from '../tools/spineValidate';
@@ -908,6 +908,22 @@ function useAnimation(p: Player, name?: string) {
   return p.animation;
 }
 
+function requireAnimationName(p: Player, name: unknown): string {
+  if (typeof name !== 'string' || !name.trim()) {
+    throw new Error(`animation is required; current=${p.currentAnimationName() || '(none)'}`);
+  }
+  return name;
+}
+
+export function setCurrentAnimation(s: StudioState, args: { animation: string }): void {
+  const p = need(s);
+  const name = requireAnimationName(p, args.animation);
+  if (!p.animationNames().includes(name)) throw new Error(`unknown animation: ${name}`);
+  if (p.currentAnimationName() !== name) p.setAnimation(name);
+  p.setupPose = false;
+  p.seek(p.position);
+}
+
 type CF = { duration: number; tweenEasing?: number | null; curve?: number[]; x?: number; y?: number; rotate?: number; skew?: number };
 
 function keyNumber(input: unknown, field: string): number {
@@ -965,71 +981,149 @@ interface BoneKeyArgs {
   easing?: unknown;
   curve?: unknown;
   remove?: boolean;
+  clamp?: boolean;
+}
+
+const boneKeyChannels = {
+  translate: 'translateFrame', rotate: 'rotateFrame', scale: 'scaleFrame',
+} as const;
+type BoneKeyChannel = keyof typeof boneKeyChannels;
+type BoneKeyWarning =
+  | { code: 'frame_clamped'; clampedFrom: number; clampedTo: number }
+  | { code: 'closing_key_overwritten'; channels: BoneKeyChannel[] };
+
+function componentKeyStarts(list: CF[] = []): number[] {
+  let pos = 0;
+  return list.map((f) => { const at = pos; pos += f.duration ?? 0; return at; });
 }
 
 function applyBoneKey(p: Player, input: BoneKeyArgs) {
+  const name = requireAnimationName(p, input.animation);
+  const arm = p.skeleton.armature;
+  const anim = p.multiArmature && name === p.currentAnimationName()
+    ? p.animation : arm.animation?.find((a) => a.name === name);
+  if (!anim) throw new Error(`unknown animation: ${name}`);
+  const animation = p.multiArmature ? p.currentAnimationName() : anim.name;
   const args = { ...input, frame: keyNumber(input.frame, 'frame') };
+  const { duration } = anim;
+  const outOfRange = args.frame < 0 || args.frame > duration;
+  if (outOfRange && args.clamp !== true) {
+    throw new Error(`frame ${args.frame} out of range for animation "${animation}" (0..${duration}); pass clamp:true to clamp`);
+  }
+  const at = args.frame >= duration ? duration : Math.max(0, Math.min(duration, Math.round(args.frame)));
+  const warnings: BoneKeyWarning[] = [];
+  if (outOfRange) warnings.push({ code: 'frame_clamped', clampedFrom: args.frame, clampedTo: at });
   for (const channel of ['x', 'y', 'rotate', 'rotation', 'shear', 'scaleX', 'scaleY'] as const) {
     if (args[channel] !== undefined) args[channel] = keyNumber(args[channel], channel);
   }
-  const anim = useAnimation(p, args.animation);
-  if (!p.skeleton.armature.bone.some((b) => b.name === args.bone)) throw new Error(`unknown bone: ${args.bone}`);
-  anim.bone ??= [];
-  let t = anim.bone.find((track) => track.name === args.bone);
-  if (!t) { t = { name: args.bone }; anim.bone.push(t); }
+  if (!arm.bone.some((b) => b.name === args.bone)) throw new Error(`unknown bone: ${args.bone}`);
+  const existing = anim.bone?.find((track) => track.name === args.bone);
+  const t: DbBoneTimeline = existing ?? { name: args.bone };
   if (t.frame?.length) throw new Error(`${args.bone} uses the merged 4.x frame[] form; use bone_keyframe_set (absolute) instead`);
-  const at = Math.max(0, Math.min(anim.duration, Math.round(args.frame)));
+  const frames = new Set<number>();
   if (args.remove) {
-    for (const channel of ['translateFrame', 'rotateFrame', 'scaleFrame'] as const) {
-      const list = t[channel]?.map((f) => ({ ...f }));
-      if (!list?.length) continue;
-      t[channel] = list;
-      let pos = 0;
-      const index = list.findIndex((f) => { const hit = Math.abs(pos - at) < 1e-6; pos += f.duration ?? 0; return hit; });
-      if (index > 0) { list[index - 1].duration += list[index].duration; list.splice(index, 1); }
+    for (const field of Object.values(boneKeyChannels)) {
+      const list = t[field];
+      if (!list) continue;
+      const index = componentKeyStarts(list).findIndex((pos) => Math.abs(pos - at) < 1e-6);
+      if (index <= 0) continue;
+      const next = list.map((f) => ({ ...f }));
+      next[index - 1].duration += next[index].duration;
+      next.splice(index, 1);
+      t[field] = next;
+      frames.add(at);
     }
   } else {
     const tween = channelTween(args.easing ?? args.curve);
     const rotate = args.rotate ?? args.rotation;
+    const overwritten: BoneKeyChannel[] = [];
+    const writeChannel = (channel: BoneKeyChannel, values: Partial<CF>, identity: Partial<CF>) => {
+      const field = boneKeyChannels[channel];
+      const list = t[field] ?? [];
+      if (at === duration && componentKeyStarts(list).some((pos) => Math.abs(pos - at) < 1e-6)) overwritten.push(channel);
+      if (list.length === 0 && at > 0) frames.add(0);
+      t[field] = putKey(list, at, duration, values, tween, identity);
+      frames.add(at);
+    };
     if (args.x !== undefined || args.y !== undefined) {
-      t.translateFrame = putKey(t.translateFrame ?? [], at, anim.duration,
-        { ...(args.x !== undefined ? { x: args.x } : {}), ...(args.y !== undefined ? { y: args.y } : {}) }, tween, { x: 0, y: 0 });
+      writeChannel('translate', { ...(args.x !== undefined ? { x: args.x } : {}), ...(args.y !== undefined ? { y: args.y } : {}) }, { x: 0, y: 0 });
     }
     if (rotate !== undefined || args.shear !== undefined) {
-      t.rotateFrame = putKey(t.rotateFrame ?? [], at, anim.duration,
-        { ...(rotate !== undefined ? { rotate } : {}), ...(args.shear !== undefined ? { skew: args.shear } : {}) }, tween,
+      writeChannel('rotate', { ...(rotate !== undefined ? { rotate } : {}), ...(args.shear !== undefined ? { skew: args.shear } : {}) },
         { rotate: 0, ...(args.shear !== undefined || t.rotateFrame?.some((f) => f.skew !== undefined) ? { skew: 0 } : {}) });
     }
     if (args.scaleX !== undefined || args.scaleY !== undefined) {
-      t.scaleFrame = putKey(t.scaleFrame ?? [], at, anim.duration,
-        { ...(args.scaleX !== undefined ? { x: args.scaleX } : {}), ...(args.scaleY !== undefined ? { y: args.scaleY } : {}) }, tween, { x: 1, y: 1 });
+      writeChannel('scale', { ...(args.scaleX !== undefined ? { x: args.scaleX } : {}), ...(args.scaleY !== undefined ? { y: args.scaleY } : {}) }, { x: 1, y: 1 });
     }
+    if (overwritten.length) warnings.push({ code: 'closing_key_overwritten', channels: overwritten });
   }
-  const keysOf = (list?: CF[]) => { let pos = 0; return (list ?? []).map((f) => { const at = pos; pos += f.duration; return at; }); };
-  return { bone: args.bone, animation: anim.name, frame: at, keys: { translate: keysOf(t.translateFrame), rotate: keysOf(t.rotateFrame), scale: keysOf(t.scaleFrame) } };
+  if (!existing && frames.size) (anim.bone ??= []).push(t);
+  if (p.animation === anim && frames.size) p.setupPose = false;
+  const change = existing ? 'modified' as const : 'added' as const;
+  return { animation, bone: args.bone, resolvedFrame: at, warnings, track: t, change, frames };
+}
+
+type BoneKeyResult = ReturnType<typeof applyBoneKey>;
+
+function boneKeyDiff(results: BoneKeyResult[]) {
+  const animations = new Map<string, Map<string, { bone: string; change: BoneKeyResult['change']; frames: Set<number> }>>();
+  for (const result of results) {
+    const { animation, bone, change, frames } = result;
+    if (!frames.size) continue;
+    let tracks = animations.get(animation);
+    if (!tracks) animations.set(animation, tracks = new Map());
+    const prior = tracks.get(bone);
+    if (prior) for (const frame of frames) prior.frames.add(frame);
+    else tracks.set(bone, { bone, change, frames });
+  }
+  return Array.from(animations, ([animation, tracks]) => ({
+    animation,
+    boneTracks: Array.from(tracks.values(), ({ bone, change, frames }) => ({ bone, change, frames: [...frames].sort((a, b) => a - b) })),
+  }));
 }
 
 export function boneKey(s: StudioState, args: BoneKeyArgs): unknown {
   const p = need(s);
-  return write(s, () => applyBoneKey(p, args));
+  return write(s, () => {
+    const result = applyBoneKey(p, args);
+    const { animation, bone, resolvedFrame, track, warnings } = result;
+    return {
+      animation, bone, frame: resolvedFrame, resolvedFrame, warnings, diff: boneKeyDiff([result]),
+      keys: {
+        translate: componentKeyStarts(track.translateFrame),
+        rotate: componentKeyStarts(track.rotateFrame),
+        scale: componentKeyStarts(track.scaleFrame),
+      },
+    };
+  });
 }
 
 /** 批量写入共用一次撤销快照与同步，也兼容 {bone, keyframes:[...]}。 */
-export function boneKeys(s: StudioState, args: { animation?: string; bone?: string; keys?: BoneKeyArgs[]; keyframes?: Array<Omit<BoneKeyArgs, 'bone'> & { bone?: string }> }): unknown {
+export function boneKeys(s: StudioState, args: { animation?: string; clamp?: boolean; bone?: string; keys?: BoneKeyArgs[]; keyframes?: Array<Omit<BoneKeyArgs, 'bone'> & { bone?: string }> }): unknown {
   const p = need(s);
   const list = args.keys ?? args.keyframes;
   if (!Array.isArray(list) || list.length === 0) throw new Error('keys 必须是非空数组');
   return write(s, () => {
-    for (let i = 0; i < list.length; i++) {
-      const key = list[i];
-      if (!key || typeof key !== 'object' || Array.isArray(key)) throw new Error(`keys[${i}] 必须是对象`);
+    const results = list.map((key, index) => {
+      if (!key || typeof key !== 'object' || Array.isArray(key)) throw new Error(`keys[${index}] 必须是对象`);
       try {
-        applyBoneKey(p, { ...key, bone: key.bone ?? args.bone ?? '', animation: key.animation ?? args.animation });
+        return applyBoneKey(p, {
+          ...key,
+          bone: key.bone ?? args.bone ?? '',
+          animation: key.animation === undefined ? args.animation : key.animation,
+          clamp: key.clamp === undefined ? args.clamp : key.clamp,
+        });
       } catch (e) {
-        throw new Error(`keys[${i}] 失败: ${e instanceof Error ? e.message : String(e)}`);
+        throw new Error(`keys[${index}] 失败: ${e instanceof Error ? e.message : String(e)}`);
       }
-    }
-    return { written: list.length };
+    });
+    const animations = new Set(results.map((result) => result.animation));
+    return {
+      animation: animations.size === 1 ? results[0].animation : null,
+      written: results.length,
+      keys: results.map(({ animation, bone, resolvedFrame, warnings }, index) => ({ index, animation, bone, resolvedFrame, warnings })),
+      diff: boneKeyDiff(results),
+    };
   });
 }
 

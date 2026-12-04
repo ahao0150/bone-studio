@@ -81,7 +81,7 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | `mesh_create` / `mesh_auto` | `mesh_create`：图片 → cols×rows 均匀矩形网格；`mesh_auto`：与编辑器「编辑网格 → 自动生成」同源，按贴图 Alpha 追踪轮廓（`density` 1~5）+ 可选六角内点（`interior`）+ 外扩（`padding`）+ 约束三角剖分，支持图片或重生成已有网格 |
 | `weights_auto` / `weights_set` | 按到骨骼线段的距离自动蒙皮（每顶点 ≤ N 根）/ 精确改某顶点权重 |
 | `animation_create` / `animation_update` | 新建（可复制）/ 改时长、循环、改名、删除 |
-| `bone_key` / `bone_keys` | **通道关键帧**（相对绑定姿态的增量：rotate / x,y / scaleX,scaleY；easing = linear / stepped / 数字 / bezier[4]）；批量版只同步一次 |
+| `bone_key` / `bone_keys` | **通道关键帧**（相对绑定姿态的增量：rotate / x,y / scaleX,scaleY；easing = linear / stepped / 数字 / bezier[4]）。必须显式指定目标动画，批量版失败时整批回滚。 |
 | `slot_key` | 插槽颜色键（受击闪红、淡出）/ 附件切换键（眨眼换图，空串 = 隐藏） |
 | `ffd_key` / `ffd_keys` / `ffd_get` | **网格顶点变形（FFD）**关键帧：写入相对绑定网格顶点的局部坐标偏移增量 `[dx0, dy0, ...]`（未加权=父骨骼局部坐标，加权=绑定顶点空间）；不传 `offset` 时长度须严格等于 `vertexCount×2`，传 `offset`（浮点轴起始下标）时仅覆盖连续子区间、其余置 0；`frame` 严格校验 `0..duration`；`ffd_keys` 整批共用一次撤销快照且只同步一次；`ffd_get` 只读采样自检 |
 | `event_key` | 事件帧（导出到 Spine `events`） |
@@ -90,6 +90,12 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | `spine_export` | 导出 Spine 骨架、`.atlas` 和 PNG。导入的 Spine 元件默认使用源版本。普通工程默认使用 4.2，也可选 3.8、4.1、4.3 或旧版 3.6。源二进制可按源版本回导。 |
 | `dragonbones_export` | DragonBones 5.5 包 |
 | `editor_url` / `editor_screenshot` | 编辑器深链（live）/ 无头 Chrome 打开编辑器截图（验证编辑器里的预览） |
+
+#### 骨骼通道关键帧的落点
+
+- `bone_key` 必须传 `animation`。`bone_keys` 中每条键取自己的 `animation`，缺省时取批次参数。两处都缺时，错误包含会话当前动画和出错项的下标。写入其他动画后，`animations_list.current` 仍指向原来的播放动画。
+- 帧号范围包含 `0` 和动画的 `duration`。超出范围会报错，显式传 `clamp: true` 才接受越界值，并返回 `frame_clamped` 警告以及 `clampedFrom`、`clampedTo`。覆盖末帧已有通道键时返回 `closing_key_overwritten` 及对应通道。
+- 单条响应直接返回 `animation`、`resolvedFrame`、`warnings`。批量响应在 `keys` 中按输入顺序返回这些字段，附带从零开始的 `index`。跨动画批次的顶层 `animation` 为 `null`。两种响应的 `diff` 都按动画列出新增或修改的骨轨道及帧号。
 
 ### 核心工具（原有 19 个）
 
@@ -104,6 +110,7 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | `bones_tree` | 骨骼**层级树**：按绘制顺序缩进，带 `depth`、父级、长度、当前动画是否有关键帧 | — |
 | `slots_list` | 槽位：名称、父骨骼、当前显示索引、显示对象数、z 序、混合模式、颜色变换 | — |
 | `animations_list` | 动画名列表、当前动画、时长、帧率 | — |
+| `set_current_animation` | 切换本 MCP 会话的当前动画，返回与 `animations_list` 相同的字段 | `animation`（必填） |
 | `animation_detail` | 某条动画的**完整关键帧表**（逐骨骼：支持 5.x `translateFrame`/`rotateFrame`/`scaleFrame` 与 4.x `frame[]`，按累计 `duration` 换算真实帧号 + 时长 + 变换 + 缓动），另附槽位/FFD/IK 时间轴帧号与计数 | `animation` |
 | `mesh_detail` | 某槽位网格的顶点、三角形、轮廓边与绑定骨骼列表 | `slot`（必填） |
 | `bone_transform_get` | 某骨骼在某帧的**绝对**变换 + 关键帧位置 + 世界矩阵 | `bone`（必填）、`frame` |

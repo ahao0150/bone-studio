@@ -182,9 +182,9 @@ describe('6 render_frame 骨骼叠加层', () => {
 describe('7 Spine 导出 bezier 与编辑器一致', () => {
   for (const [label, easing] of [['steep single bezier', [0.1, 0.8, 0.3, 1]], ['multi-segment bezier', [0.2, 0, 0.3, 0.6, 0.5, 0.5, 0.7, 0.4, 0.8, 1]], ['cosine in-out (tweenEasing 1.6)', 1.6]] as const) {
     it(label, () => {
-      studio.boneKey(s, { bone: 'arm', frame: 0, rotate: 0, x: 0, easing });
-      studio.boneKey(s, { bone: 'arm', frame: 10, rotate: 90, x: 40, easing });
-      studio.boneKey(s, { bone: 'arm', frame: 20, rotate: 0, x: 0 });
+      studio.boneKey(s, { animation: 'idle', bone: 'arm', frame: 0, rotate: 0, x: 0, easing });
+      studio.boneKey(s, { animation: 'idle', bone: 'arm', frame: 10, rotate: 90, x: 40, easing });
+      studio.boneKey(s, { animation: 'idle', bone: 'arm', frame: 20, rotate: 0, x: 0 });
       const doc = JSON.parse(serializeSkeletonData(s.player!.doc)) as DbSkeletonData;
       const r = exportSpine4(doc, { version: '4.2', texture: s.tex!, images: './' });
       const v = validateSpineExport(r.json, r.atlas, doc, s.tex!);
@@ -193,8 +193,8 @@ describe('7 Spine 导出 bezier 与编辑器一致', () => {
     });
   }
   it('keeps a plain bezier when it is exactly representable (QuadOut)', () => {
-    studio.boneKey(s, { bone: 'arm', frame: 0, rotate: 0, easing: 1 });
-    studio.boneKey(s, { bone: 'arm', frame: 10, rotate: 90 });
+    studio.boneKey(s, { animation: 'idle', bone: 'arm', frame: 0, rotate: 0, easing: 1 });
+    studio.boneKey(s, { animation: 'idle', bone: 'arm', frame: 10, rotate: 90 });
     const doc = JSON.parse(serializeSkeletonData(s.player!.doc)) as DbSkeletonData;
     const r = exportSpine4(doc, { version: '4.2', texture: s.tex!, images: './' });
     const anim = (r.json.animations as Record<string, { bones: Record<string, { rotate: Array<{ curve?: unknown }> }> }>);
@@ -244,8 +244,8 @@ describe('§10.3 追加：继承开关 / 斜切键 / 绘制顺序键 / 渲染裁
     expect(b.inheritRotation).toBeUndefined();
   });
   it('bone_key shear (10.3-9) exports as Spine shear and validates', () => {
-    studio.boneKey(s, { bone: 'arm', frame: 0, shear: 0 });
-    studio.boneKey(s, { bone: 'arm', frame: 12, shear: 20, rotate: 10 });
+    studio.boneKey(s, { animation: 'idle', bone: 'arm', frame: 0, shear: 0 });
+    studio.boneKey(s, { animation: 'idle', bone: 'arm', frame: 12, shear: 20, rotate: 10 });
     const doc = JSON.parse(serializeSkeletonData(s.player!.doc)) as DbSkeletonData;
     const r = exportSpine4(doc, { version: '4.2', texture: s.tex!, images: './' });
     const anims = r.json.animations as Record<string, { bones?: Record<string, Record<string, unknown>> }>;

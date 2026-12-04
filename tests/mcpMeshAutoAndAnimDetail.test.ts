@@ -165,7 +165,7 @@ describe('MCP mesh_auto (自动生成网格)', () => {
   it('works cleanly with weights_auto, ffd_key, and Spine 4.2 validation', () => {
     const m = studio.meshAuto(s, { slot: 'body', density: 3, interior: true }) as { vertices: number; hull: number };
     studio.weightsAuto(s, { slot: 'body', bones: ['body_bone', 'top_bone'] });
-    studio.boneKey(s, { bone: 'top_bone', frame: 12, rotate: 25 });
+    studio.boneKey(s, { animation: 'idle', bone: 'top_bone', frame: 12, rotate: 25 });
     const exp = studio.spineExport(s, { outDir: join(dir, 'sp42'), version: '4.2', validate: true }) as {
       json: string; validation: { ok: boolean; maxVertexErrorPx: number };
     };
@@ -268,11 +268,11 @@ describe('MCP animation_detail 骨骼与槽位关键帧统计', () => {
     studio.slotKey(s, { slot: 'badge', frame: 16, color: { aM: 30 } });
 
     // 错峰通道：translate [0, 12, 48] + rotate [0, 6, 24]（含 stepped 与 bezier）
-    studio.boneKey(s, { bone: 'head', frame: 0, x: 0, y: 0 });
-    studio.boneKey(s, { bone: 'head', frame: 12, x: 10, y: -4, easing: 'stepped' });
-    studio.boneKey(s, { bone: 'head', frame: 48, x: 0, y: 0 });
-    studio.boneKey(s, { bone: 'head', frame: 6, rotate: 15, easing: [0.25, 0, 0.75, 1] });
-    studio.boneKey(s, { bone: 'head', frame: 24, rotate: 0 });
+    studio.boneKey(s, { animation: 'idle', bone: 'head', frame: 0, x: 0, y: 0 });
+    studio.boneKey(s, { animation: 'idle', bone: 'head', frame: 12, x: 10, y: -4, easing: 'stepped' });
+    studio.boneKey(s, { animation: 'idle', bone: 'head', frame: 48, x: 0, y: 0 });
+    studio.boneKey(s, { animation: 'idle', bone: 'head', frame: 6, rotate: 15, easing: [0.25, 0, 0.75, 1] });
+    studio.boneKey(s, { animation: 'idle', bone: 'head', frame: 24, rotate: 0 });
 
     // 手动注入一条 4.x 合并帧轨道以验证向后兼容
     const idle = s.player!.skeleton.armature.animation![0];

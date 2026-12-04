@@ -6,7 +6,9 @@
 - `duration` 单位是帧，帧率取工程设置（`project_new` 默认 24fps，可用 `frameRate` 改）。
 - `playTimes: 0` 无限循环，`1` 播一次。编辑器里预览一次性动作时，循环播放更方便观察；交付时按用途设定即可。
 - 关键帧补间 `easing`：`"linear"`、`"stepped"`、数字，或三次贝塞尔 `[x1, y1, x2, y2]`。
-- `bone_keys` 一次写一批骨骼关键帧且只同步一次；`ffd_keys` 一次写一批网格顶点变形（FFD）关键帧，共用一次撤销快照且只同步一次。
+- `bone_key` 必须传 `animation`。`bone_keys` 可在批次或每条键上传 `animation`，每条键都须有明确目标；一条失败时整批回滚。用 `set_current_animation { animation }` 切换本 MCP 会话的播放动画，用 `animations_list` 查看 `current`。
+- 骨骼通道键的帧号范围为 `0..duration`。确实需要钳制越界帧时显式传 `clamp: true`。检查 `resolvedFrame`（批量在 `keys` 中逐条返回）、`warnings` 和 `diff`，确认实际动画和帧号，并留意末帧覆盖警告。
+- `bone_keys` 和 `ffd_keys` 各自共用一次撤销快照且只同步一次。
 - 其它时间轴：`slot_key`（颜色/透明度、换图、隐藏）、`ffd_key` / `ffd_keys` / `ffd_get`（网格顶点变形动画，偏移增量语义详见 `mesh` 章节）、`draw_order_key`（中途换层）、`event_key`（事件/音效）。
 
 ## 💡 怎么把动作做“活”
