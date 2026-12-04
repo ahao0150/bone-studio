@@ -5,9 +5,9 @@ import { readCovers } from '../core/project/covers';
 import { ACCEPT_OPEN_PROJECT, ACCEPT_IMPORT_ASSET, isImageFile } from './fileTypes';
 import { FOLDER_INPUT_ATTRS, collectDroppedFiles, hasFileTransfer } from './folderFiles';
 import { addBoneBetween } from '../core/boneEdit';
-import { HeadButton, MenuBar, Panel, StatusBar, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
+import { DocumentControls, HeadButton, MenuBar, Panel, Tabs, ToolRail, type MenuDef, type ToolId, TOOLS, STRUCTURE_MESH_TOOLS } from './chrome';
 import { InfoPanel, ProjectBrowser, PropertiesPanel, SpineFeaturePanel } from './panels';
-import { StageFrameCounter, StageStatsMetrics } from './app/StageHudViews';
+import { StageSelectionStatus } from './app/StageHudViews';
 import { TimelineDock } from './TimelineDock';
 import { addEventFrame, eventsAt, removeEventFrame, updateEventParams } from '../core/eventEdit';
 import { allTrackRefs } from '../core/trackKeyEdit';
@@ -15,14 +15,14 @@ import { ffdKeyAt } from '../core/ffdEdit';
 import { setTweenRotate } from '../core/curveEdit';
 import { BoneFramePanel } from './BoneFramePanel';
 import { EventPanel } from './EventPanel';
-import { CurvePanel } from './CurvePanel';
+import { CurveDock } from './CurvePanel';
 import { SheetPanel, SheetProperties, SheetToolbar } from './SheetPanel';
 import { SheetFrameBar } from './SheetFrameBar';
 import { SymbolLibraryTree } from './SymbolLibraryTree';
 import { DrawOrderPanel } from './DrawOrderPanel';
 import { useStageMenuStyle } from './app/useStageMenuFit';
 import { useAgentDock } from './app/useAgentDock';
-import { AgentDockSlot, buildAgentEditorContext } from './app/AgentDockSlot';
+import { AgentDockSlot, AgentRail, buildAgentEditorContext } from './app/AgentDockSlot';
 import type { EditorContextSnapshot } from '../agent/types';
 import { BUILTIN_AI_AGENT_PLUGIN_ID } from '../plugins/registry';
 import { findConflict, labelOf, readHotkeys, writeHotkeys } from '../core/hotkeys';
@@ -111,7 +111,7 @@ export function App() {
 
   /** 舞台过滤器条（官方 StageFilterBar 的 6 个开关），落在 localStorage */
   const [stageFilter, setStageFilter] = useState<StageFilter>(() => readStageFilter(window.localStorage));
-  const [showLeft, setShowLeft] = useState(true);
+  const [showLeft, setShowLeft] = useState(() => window.matchMedia('(min-width: 1680px) and (min-height: 1040px)').matches);
   const [showRight, setShowRight] = useState(true);
   const [showTimeline, setShowTimeline] = useState(true);
   const [hiddenSlots, setHiddenSlots] = useState<Set<string>>(new Set());
@@ -155,6 +155,7 @@ export function App() {
   const [libraryHighlight, setLibraryHighlight] = useState<string | null>(null);
   const [tlTab, setTlTab] = useState('timeline');
   const [leftBottomTab, setLeftBottomTab] = useState<'curve' | 'info'>('curve');
+  const [curveExpanded, setCurveExpanded] = useState(false);
   const [query, setQuery] = useState('');
   /**
    * 外部注入的舞台悬停高亮（官方 `StageNotification.ROLLOVER_BONE` / `ROLLOVER_SLOT` 的
@@ -179,10 +180,10 @@ export function App() {
       return prev?.kind === 'slot' && prev.name === name ? prev : { kind: 'slot', name };
     });
   }, []);
-  const [tlHeight, setTlHeight] = useState(260);
+  const [tlHeight, setTlHeight] = useState(200);
   // 官方编辑器每个区域都能拉伸；尺寸记在 localStorage 里，刷新后保持
-  const [leftWidth, setLeftWidth] = useStoredSize('leftWidth', 286);
-  const [rightWidth, setRightWidth] = useStoredSize('rightWidth', 300);
+  const [leftWidth, setLeftWidth] = useStoredSize('leftWidth', 208);
+  const [rightWidth, setRightWidth] = useStoredSize('rightWidth', 218);
   const [leftTop, setLeftTop] = useStoredSize('leftTop', 330);
   const [rightTop, setRightTop] = useStoredSize('rightTop', 360);
   const [notice, setNotice] = useState<string | null>(null);
@@ -448,7 +449,7 @@ export function App() {
     trackSelect, selectIkTrack, selectTrackRow, selectAllKeys,
     shiftFrames, selectColumnKeys,
     toggleKey, seek, stepFrames, jumpKey, togglePlay,
-    animations, currentAnimation, duration, position,
+    animations, currentAnimation, position,
     curveTarget, curveState,
     applyCurvePreset, editCurve, copyCurrentCurve, pasteCopiedCurve,
     createAnimation, duplicateAnimation, dropAnimation, reorderAnimations,
@@ -679,7 +680,7 @@ export function App() {
     orderPending, orderKeyed, orderKeyState, applyDrawOrder, moveDrawOrder, toggleOrderKey,
     reorderFromMenu, changeSlotOrder, applySlotPattern,
     values, slotPose, weightShares, keyAtFrame, ikEntry, ikChainLocked,
-    channelKeyed, ikKeyed, ikView, boneCount, docName, stageBackground,
+    channelKeyed, ikKeyed, ikView, docName, stageBackground,
   } = useSlotAndOrderActions({
     player, playerRef, editMode, editModeRef, position, modelVersion, keyMap, currentAnimation,
     selectedBone, selectedSlot, weightVertex, orderDraft, backgroundId,
@@ -770,9 +771,10 @@ export function App() {
     onShowPlugins: () => setShowPlugins(true),
   });
 
+  const activeDocument = documents.find((doc) => doc.id === activeDocId);
   const agentEditorCtx = buildAgentEditorContext({
     showWelcome, docName, fallbackName: projectNameRef.current || '',
-    collabKey: documents.find((d) => d.id === activeDocId)?.collabKey,
+    collabKey: activeDocument?.collabKey,
     player, editMode, currentAnimation, position, selectedBone, selectedSlot, workspaceDir: desktopWs.workspaceDir,
   });
   agentCtxRef.current = agentEditorCtx;
@@ -796,6 +798,12 @@ export function App() {
   });
 
   const toolDef = TOOLS.find((entry) => entry.id === tool) ?? TOOLS[0];
+  const selectionName = selectedSlot ?? selectedBone;
+  const selectionPose = selectedSlot ? slotPose : values;
+  const selectionCount = selectedSlot ? selectedSlots.size : selectedBones.size;
+  const saveStatus = readonlyMode ? '只读' : activeDocument?.dirty ? '未保存'
+    : activeDocument?.workspaceName || activeDocument?.externalPath || activeDocument?.project || activeDocument?.sampleDir
+      ? '已保存' : '尚未保存';
   const canCreateUnderBone = editMode === 'armature' && !sheetEditing && !!selectedBone;
   const sceneDeleteEnabled = !sheetEditing && (
     selectedBones.size > 0 || selectedSlots.size > 0
@@ -895,19 +903,13 @@ export function App() {
       <MenuBar
         title="BoneStudio"
         menus={readonlyMode ? readonlyMenus(menus, aiCollab.allowPreviewProjectIO) : menus}
-        editMode={editMode}
-        onEditMode={changeEditMode}
-        showEditMode={!showWelcome}
-        allowArmatureMode={!sheetEditing}
         right={(
           <TitlebarActions
             showWelcome={showWelcome}
             player={player}
-            sheetEditing={sheetEditing}
-            boneCount={boneCount}
             mcpReady={desktopWs.mcpReady}
             activeAgentCount={Math.max(aiCollab.activeAgentCount, desktopWs.activeAgentCount)}
-            agentPluginEnabled={agentPluginEnabled}
+            agentPluginEnabled={agentPluginEnabled && showWelcome}
             agentOpen={agentDock.open}
             onToggleAgent={() => agentDock.setOpen((prev) => !prev)}
             availableUpdate={desktopWs.availableUpdate}
@@ -1102,50 +1104,16 @@ export function App() {
             )}
           </Panel>
           {editMode === 'animation' && !sheetEditing && (
-            <>
-          <Sash
-            axis="y"
-            value={leftTop}
-            min={96}
-            max={860}
-            onChange={setLeftTop}
-            title="拖动调整「属性」与「曲线编辑器」的高度"
-          />
-          <div className="dock left-bottom">
-            <Tabs
-              tabs={[{ id: 'curve', name: '曲线编辑器' }, { id: 'info', name: '统计' }]}
-              active={leftBottomTab}
-              onChange={(id) => setLeftBottomTab(id === 'info' ? 'info' : 'curve')}
-              tools={(
-                <HeadButton
-                  icon="menu"
-                  title="面板菜单"
-                  onClick={() => setNotice('曲线编辑器：选中关键帧后在此编辑它之后的动画曲线（台阶 / 线性 / 渐入 / 渐出 / 渐入渐出）。')}
-                />
-              )}
+            <CurveDock
+              active={leftBottomTab} onTab={setLeftBottomTab}
+              expanded={curveExpanded} onExpanded={setCurveExpanded}
+              split={leftTop} onSplit={setLeftTop}
+              target={curveTarget} state={curveState} onPreset={applyCurvePreset} onEdit={editCurve}
+              onCopy={copyCurrentCurve} onPaste={pasteCopiedCurve} hasClipboard={curveClipboard !== null}
+              onHelp={() => setNotice('选中关键帧后可编辑它之后的动画曲线。')}
+              info={<InfoPanel player={player} currentAnimation={currentAnimation}
+                atlasRegions={player?.atlas?.regions.length ?? 0} decode={decodeStats} />}
             />
-            <div className="dock-body">
-              {leftBottomTab === 'curve' ? (
-                <CurvePanel
-                  target={curveTarget}
-                  state={curveState}
-                  onPreset={applyCurvePreset}
-                  onEdit={editCurve}
-                  onCopy={copyCurrentCurve}
-                  onPaste={pasteCopiedCurve}
-                  hasClipboard={curveClipboard !== null}
-                />
-              ) : (
-                <InfoPanel
-                  player={player}
-                  currentAnimation={currentAnimation}
-                  atlasRegions={player?.atlas?.regions.length ?? 0}
-                  decode={decodeStats}
-                />
-              )}
-            </div>
-          </div>
-            </>
           )}
         </div>
 
@@ -1160,6 +1128,17 @@ export function App() {
         />
 
         <Viewer
+          documentControls={!showWelcome && (
+            <DocumentControls mode={editMode} allowArmatureMode={!sheetEditing} onChangeMode={changeEditMode}
+              propertiesOpen={showLeft} onToggleProperties={() => setShowLeft((value) => !value)}
+              canUndo={!readonlyMode && historyState.canUndo} canRedo={!readonlyMode && historyState.canRedo}
+              onUndo={undo} onRedo={redo} saveStatus={saveStatus} />
+          )}
+          selectionStatus={
+            <StageSelectionStatus tool={parentPick ? '设置父级' : toolDef.name}
+              hint={parentPick ? '点击新父级骨骼，按 Esc 取消' : toolDef.hint}
+              name={selectionName} count={selectionCount} pose={selectionPose} />
+          }
           meshEditorBar={meshEditMode && meshEditSlot ? (
             <MeshEditorBar
               slot={meshEditSlot}
@@ -1202,7 +1181,7 @@ export function App() {
               onFlip={flipSheetFrame}
               onApplyAll={applySheetFrameToAll}
             />
-          ) : (
+          ) : (selectedBone || slotPose) && !readonlyMode ? (
             <TransformBar
               label={selectedBone ?? (slotPose ? selectedSlot : null)}
               values={selectedBone ? values : slotPose}
@@ -1220,8 +1199,8 @@ export function App() {
               playbackLock={player?.playing ?? false}
               transformLocked={!!ikChainLocked}
             />
-          )}
-        onion={onion}
+          ) : null}
+          onion={onion}
           onionPrev={onionPrev}
           onionNext={onionNext}
           onionBefore={onionBefore}
@@ -1340,9 +1319,6 @@ export function App() {
           }}
           onFocusArea={setFocusArea}
           externalHover={sceneHover}
-          duration={duration}
-          position={position}
-          frameRate={player?.frameRate ?? 24}
           docName={docName}
           animationName={currentAnimation}
           armatureName={player?.skeleton.armature.name ?? ''}
@@ -1517,6 +1493,8 @@ export function App() {
           <Panel title="动画" icon="play" bodyClassName="dock-body" className="h-0">
             <AnimationPanel
               names={animations}
+              animations={player?.skeleton.armature.animation}
+              frameRate={player?.frameRate ?? 24}
               current={currentAnimation}
               onSelect={selectAnimation}
               onAdd={createAnimation}
@@ -1530,6 +1508,9 @@ export function App() {
       </div>
       {agentPluginEnabled && agentDock.open && (
         <AgentDockSlot dock={agentDock} editorContext={agentEditorCtx} player={player} showWelcome={showWelcome} modelVersion={modelVersion} />
+      )}
+      {agentPluginEnabled && !showWelcome && (
+        <AgentRail open={agentDock.open} onToggle={() => agentDock.setOpen((value) => !value)} />
       )}
       </div>
 
@@ -1582,7 +1563,7 @@ export function App() {
             multiFrame,
             onMultiFrame: (value) => { setMultiFrame(value); flash(value ? '编辑多帧：开（改一个选中的关键帧，其余选中的一起加同样的增量）' : '编辑多帧：关'); },
             onPrune: pruneKeys,
-            onCurveEditor: () => { setLeftBottomTab('curve'); flash('曲线编辑器在左下：选中关键帧后编辑它之后的曲线'); },
+            onCurveEditor: () => { setShowLeft(true); setLeftBottomTab('curve'); setCurveExpanded(true); },
             onionBefore,
             onionAfter,
             onOnionRange: (before, after) => { setOnionBefore(before); setOnionAfter(after); },
@@ -1665,31 +1646,6 @@ export function App() {
         agentPluginEnabled={agentPluginEnabled}
         onAddSlotToAiChat={agentPluginEnabled ? (slot) => agentDock.addSlotsToChat(selectedSlots.has(slot) && selectedSlots.size > 1 ? [...selectedSlots] : [slot]) : undefined}
       />
-      {!showWelcome && (
-      <StatusBar>
-        <span className="dot" />
-        {parentPick ? (
-          <>
-            <span>设置父级</span>
-            <span className="muted">点击新父级骨骼（舞台 / 工程面板 / 时间轴均可，Esc 取消）</span>
-          </>
-        ) : (
-          <>
-            <span>{toolDef.name}</span>
-            <span className="muted">{toolDef.hint}</span>
-          </>
-        )}
-        <span className="spacer" />
-        {selectedBone && values && (
-          <span className="metric">
-            {selectedBone} · X {values.x.toFixed(1)} · Y {values.y.toFixed(1)} · 旋转 {values.skX.toFixed(1)}°
-          </span>
-        )}
-        <span className="metric">缩放 {(scale * 100).toFixed(0)}%</span>
-        <StageStatsMetrics />
-        <StageFrameCounter duration={duration} />
-      </StatusBar>
-      )}
       <AppDialogs
         player={player} atlasUrl={atlasUrl}
         hasTexture={Boolean(atlasUrl && textureData && player?.atlas)}

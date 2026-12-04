@@ -7,8 +7,6 @@ import { getDesktopBridge } from './desktopBridge';
 export interface TitlebarActionsProps {
   showWelcome: boolean;
   player: Player | null;
-  sheetEditing: boolean;
-  boneCount: number;
   mcpReady: boolean;
   activeAgentCount: number;
   agentPluginEnabled?: boolean;
@@ -25,8 +23,6 @@ export interface TitlebarActionsProps {
 export function TitlebarActions({
   showWelcome,
   player,
-  sheetEditing,
-  boneCount,
   mcpReady,
   activeAgentCount,
   agentPluginEnabled = false,
@@ -77,9 +73,6 @@ export function TitlebarActions({
           ))}
         </select>
       )}
-      {!showWelcome && player && !sheetEditing && (
-        <span className="muted" style={{ padding: '0 6px' }}>{`${boneCount} 骨骼`}</span>
-      )}
       {!showWelcome && !!spine && (
         <span className="muted" data-spine-preview="" title="原生 Spine 运行时驱动，支持编辑约束、裁剪、图像序列并按对应版本导出">
           {`Spine ${spine.version} 原生${spine.features.length ? '编辑' : '直驱'}`}
@@ -114,7 +107,8 @@ export function TitlebarActions({
           type="button"
           className={`agent-nav-pill${agentOpen ? ' on' : ''}`}
           data-titlebar-agent=""
-          title={agentOpen ? '收起右侧 AI 对话面板' : '打开右侧 AI 对话面板'}
+          aria-expanded={agentOpen}
+          title={agentOpen ? '收起 AI 对话（Ctrl+J）' : '打开 AI 对话（Ctrl+J）'}
           onClick={onToggleAgent}
         >
           <Icon name="panelRight" size={12} />

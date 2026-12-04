@@ -2,6 +2,7 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, 
 import { resolveEffectiveTransformMode } from '../../core/multiTransform';
 import { niceStep, rulerTicks } from '../stageRuler';
 import type { ToolId } from '../chrome';
+import { Icon } from '../icons';
 import { RULER_STEP_X, RULER_STEP_Y, type StageGizmoKind } from './stageTypes';
 
 export interface StageOverlaysProps {
@@ -118,6 +119,12 @@ export function StageOverlays({
         style={{ cursor, background }}
         data-tool={tool}
       >
+        {handleGizmo && readonlyMode && (
+          <span className="stage-selection-lock" data-stage-selection-lock=""
+            style={{ left: handleGizmo.x, top: handleGizmo.y }} title="只读 · 此处无法变换">
+            <Icon name="lock" size={13} />
+          </span>
+        )}
         {handleGizmo && !playing && !readonlyMode && effectiveTool && (
           <div
             className="bone-gizmo"

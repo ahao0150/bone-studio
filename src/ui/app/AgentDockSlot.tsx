@@ -4,6 +4,7 @@ import type { Player } from '../../core/player';
 import { AgentDock } from '../../plugins/builtin/aiAgent/AgentDock';
 import type { AgentMentionItem } from '../../plugins/builtin/aiAgent/AgentMentionMenu';
 import { Sash } from '../Sash';
+import { Icon } from '../icons';
 import type { useAgentDock } from './useAgentDock';
 
 export function buildAgentMentionCatalog(player: Player | null, showWelcome: boolean): AgentMentionItem[] {
@@ -69,6 +70,18 @@ export function buildAgentEditorContext(params: {
     editMode,
     workspaceDir: params.workspaceDir || undefined,
   };
+}
+
+export function AgentRail({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <aside className="agent-rail" aria-label="AI 助手">
+      <button type="button" className="head-btn" data-agent-rail-toggle="" aria-label="AI 对话"
+        aria-expanded={open} title="AI 对话（Ctrl+J）" onClick={onToggle}
+        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
+        <Icon name="sparkle" size={16} />
+      </button>
+    </aside>
+  );
 }
 
 export function AgentDockSlot({

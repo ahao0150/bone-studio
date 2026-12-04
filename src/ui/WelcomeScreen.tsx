@@ -48,11 +48,30 @@ function ago(at: number): string {
 
 type PreviewAnimation = (kind: 'sample' | 'file' | 'workspace', name: string) => Promise<{ frames: string[]; interval: number } | null>;
 
+function isBlankCover(image: HTMLImageElement): boolean {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 24;
+  const context = canvas.getContext('2d');
+  if (!context) return false;
+  try {
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 4; i < pixels.length; i += 4) {
+      if (Math.abs(pixels[i] - pixels[0]) > 3 || Math.abs(pixels[i + 1] - pixels[1]) > 3
+        || Math.abs(pixels[i + 2] - pixels[2]) > 3 || Math.abs(pixels[i + 3] - pixels[3]) > 3) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 封面：静止时显示封面图，`playing` 时取第一个动画的帧序列循环播放。 */
 function Cover({ url, label, playing, load }: { url?: string; label: string; playing: boolean; load?: () => ReturnType<PreviewAnimation> }) {
   const [anim, setAnim] = useState<{ frames: string[]; interval: number } | null>(null);
   const [frame, setFrame] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [unavailable, setUnavailable] = useState<string>();
   useEffect(() => {
     if (!playing || !load) { setFrame(0); return; }
     let alive = true;
@@ -71,9 +90,74 @@ function Cover({ url, label, playing, load }: { url?: string; label: string; pla
   const shown = playing && anim ? anim.frames[frame % anim.frames.length] : url;
   return (
     <div className="wl-cover" data-welcome-playing={playing && anim ? '' : undefined}>
-      {shown ? <img src={shown} alt={label} draggable={false} /> : <span className="wl-cover-wait">生成预览…</span>}
+      {shown && shown !== unavailable ? (
+        <img src={shown} alt={label} draggable={false} onError={() => setUnavailable(shown)}
+          onLoad={(event) => { if (shown === url && isBlankCover(event.currentTarget)) setUnavailable(shown); }} />
+      ) : (
+        <span className="wl-cover-empty" data-welcome-cover-empty="">
+          <Icon name="image" size={20} />
+          无预览
+        </span>
+      )}
       {playing && loading && <span className="wl-cover-badge">载入动画…</span>}
       {playing && anim && <span className="wl-cover-badge">▶ 预览</span>}
+    </div>
+  );
+}
+
+function WorkspaceCardActions({ name, onReveal, onRename, onCopy, onDelete }: {
+  name: string;
+  onReveal?: (name: string) => void;
+  onRename?: (name: string) => void;
+  onCopy?: (name: string) => void;
+  onDelete?: (name: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const firstAction = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    firstAction.current?.querySelector('button')?.focus({ preventScroll: true });
+    const dismiss = (event: PointerEvent) => {
+      if (!host.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('pointerdown', dismiss);
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('keydown', escape, true);
+    };
+  }, [open]);
+
+  if (!onReveal && !onRename && !onCopy && !onDelete) return null;
+  const run = (action: (name: string) => void) => {
+    setOpen(false);
+    trigger.current?.focus();
+    action(name);
+  };
+  return (
+    <div className="wl-project-actions" ref={host} onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+      <button ref={trigger} type="button" className="wl-project-more" data-welcome-project-menu={name}
+        aria-expanded={open} aria-label={`${name}的项目操作`} title="项目操作" onClick={() => setOpen((value) => !value)}>
+        <Icon name="menu" size={14} />
+      </button>
+      {open && <div ref={firstAction} className="wl-project-menu" role="group" aria-label="项目操作" data-welcome-project-actions="">
+        {onReveal && <button type="button" data-welcome-project-reveal="" onClick={() => run(onReveal)}><Icon name="folder" size={13} />打开所在目录</button>}
+        {onRename && <button type="button" data-welcome-project-rename="" onClick={() => run(onRename)}><Icon name="edit" size={13} />重命名</button>}
+        {onCopy && <button type="button" data-welcome-ai-new={name} onClick={() => run(onCopy)}><Icon name="copy" size={13} />创建副本</button>}
+        {onDelete && <button type="button" className="danger" data-welcome-ai-delete={name} onClick={() => run(onDelete)}><Icon name="trash" size={13} />删除工程</button>}
+      </div>}
     </div>
   );
 }
@@ -147,6 +231,7 @@ export function WelcomeScreen({
 }) {
   const [section, setSection] = useState<HubSection>('workspace');
   const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<'updated' | 'name'>('updated');
   const [hoveredWs, setHoveredWs] = useState<string | null>(null);
   const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const hubScroll = useRef<HTMLDivElement>(null);
@@ -172,8 +257,9 @@ export function WelcomeScreen({
   }, [workspaceProjects]);
 
   const filteredWorkspace = useMemo(
-    () => (needle ? allWorkspace.filter((p) => p.name.toLowerCase().includes(needle)) : allWorkspace),
-    [allWorkspace, needle],
+    () => allWorkspace.filter((project) => project.name.toLowerCase().includes(needle)).sort((a, b) =>
+      (sort === 'updated' ? b.mtime - a.mtime : 0) || a.name.localeCompare(b.name, 'zh-CN', { numeric: true })),
+    [allWorkspace, needle, sort],
   );
   const filteredAi = useMemo(
     () => {
@@ -264,13 +350,10 @@ export function WelcomeScreen({
     return (
       <div
         key={project.name}
-        className={`wl-card${isAi ? ' wl-card-ai' : ''}`}
-        role="button"
-        tabIndex={0}
+        className={`wl-card wl-workspace-card${isAi ? ' wl-card-ai' : ''}`}
         data-welcome-card={isAi ? 'ai' : 'workspace'}
         data-welcome-name={project.name}
         onClick={() => onOpenAiProject?.(project.name)}
-        onKeyDown={(event) => openCardOnKey(event, () => onOpenAiProject?.(project.name))}
         onMouseEnter={() => setHoveredWs(project.name)}
         onMouseLeave={() => setHoveredWs((cur) => (cur === project.name ? null : cur))}
       >
@@ -282,38 +365,15 @@ export function WelcomeScreen({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
             <span className={`wl-status${locked ? ' locked' : isAi ? ' ai' : ''}`}>
               <span className="wl-status-dot" />
-              {locked ? `${locked} 编辑中` : isAi ? 'AI · MCP' : '本地工程'}
+              {locked ? `${locked} 编辑中` : isAi ? 'AI 协作工程' : '本地工程'}
             </span>
             {project.mtime > 0 && <span className="wl-tag">{ago(project.mtime)}</span>}
           </div>
-          <div className="wl-card-actions" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-            {onRevealProject && (
-              <button className="wl-act-btn" title="在资源管理器中打开目录" onClick={() => onRevealProject(project.name)}>
-                <Icon name="folder" size={11} />
-              </button>
-            )}
-            {onRenameProject && (
-              <button className="wl-act-btn" title="重命名工程" onClick={() => onRenameProject(project.name)}>
-                <Icon name="edit" size={11} />
-              </button>
-            )}
-            {onNewFromAiProject && (
-              <button className="wl-act-btn" data-welcome-ai-new={project.name} title="基于它新建副本" onClick={() => onNewFromAiProject(project.name)}>
-                <Icon name="copy" size={11} />
-              </button>
-            )}
-          </div>
         </div>
-        {onDeleteAiProject && (
-          <button
-            className="wl-remove"
-            data-welcome-ai-delete={project.name}
-            title="删除工程（磁盘目录一起删除）"
-            onClick={(event) => { event.stopPropagation(); onDeleteAiProject(project.name); }}
-          >
-            <Icon name="x" size={11} />
-          </button>
-        )}
+        <button type="button" className="wl-project-open" data-welcome-project-open={project.name}
+          aria-label={`打开项目 ${project.name}`} onKeyDown={(event) => event.stopPropagation()} />
+        <WorkspaceCardActions name={project.name} onReveal={onRevealProject} onRename={onRenameProject}
+          onCopy={onNewFromAiProject} onDelete={onDeleteAiProject} />
       </div>
     );
   };
@@ -402,11 +462,6 @@ export function WelcomeScreen({
         <div className="wl-hub">
           {/* 左侧工作室导航栏 */}
           <aside className="wl-sidebar">
-            <div className="wl-brand">
-              <span className="wl-brand-mark" aria-hidden="true"><Icon name="logo" size={16} /></span>
-              <span className="wl-title">BoneStudio</span>
-            </div>
-
             <nav className="wl-nav" aria-label="项目">
               {([['workspace', 'folder'], ['recent', 'refresh'], ['ai', 'sparkle'], ['samples', 'layers']] as const).map(([id, icon]) => (
                 <button key={id} className={`wl-nav-item${section === id ? ' on' : ''}`} data-hub-nav={id}
@@ -453,19 +508,26 @@ export function WelcomeScreen({
             <div className="wl-scroll" ref={hubScroll}>
               <h1 className="wl-heading" data-hub-title="">{hubTitles[section]}</h1>
               <div className="wl-hub-bar">
-                {projectActions}
                 <div className="wl-search-wrap" role="search">
                   <Icon name="search" size={15} className="wl-search-icon" />
                   <input type="search" className="wl-search" data-welcome-search="" value={query}
                     placeholder="搜索项目…" aria-label="搜索项目" onChange={(event) => setQuery(event.target.value)} />
                 </div>
+                {projectActions}
               </div>
               {section === 'workspace' && (
                 <>
                   <section className="wl-section">
-                    <h2 className="wl-head">本地项目<span className="wl-count">{filteredWorkspace.length}</span></h2>
+                    <div className="wl-section-head">
+                      <h2 className="wl-head">本地项目<span className="wl-count">{filteredWorkspace.length}</span></h2>
+                      <select className="chip" data-welcome-sort="" aria-label="项目排序" value={sort}
+                        onChange={(event) => setSort(event.target.value === 'name' ? 'name' : 'updated')}>
+                        <option value="updated">最近修改</option>
+                        <option value="name">项目名称</option>
+                      </select>
+                    </div>
                     {filteredWorkspace.length > 0 ? (
-                      <div className="wl-grid">{filteredWorkspace.map(renderWorkspaceCard)}</div>
+                      <div className="wl-grid wl-project-grid">{filteredWorkspace.map(renderWorkspaceCard)}</div>
                     ) : (
                       <div className="wl-empty-card"><Icon name="folder" size={17} />{needle ? '没有匹配的项目' : '工作区暂无项目'}</div>
                     )}
@@ -477,7 +539,7 @@ export function WelcomeScreen({
                         最近打开的外部项目
                         <span className="wl-count">{filteredExternalRecents.length}</span>
                       </h2>
-                      <div className="wl-grid">
+                      <div className="wl-grid wl-external-grid">
                         {filteredExternalRecents.map(renderRecentHubCard)}
                       </div>
                     </section>

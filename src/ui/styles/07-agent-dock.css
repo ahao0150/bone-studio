@@ -4,6 +4,7 @@
    ========================================================================== */
 
 .workspace-shell {
+  position: relative;
   display: flex;
   flex-direction: row;
   min-height: 0;
@@ -20,6 +21,24 @@
 .workspace-shell > .sash-agent {
   flex: 0 0 5px;
   cursor: ew-resize;
+}
+
+.agent-rail {
+  flex: 0 0 40px;
+  display: flex; justify-content: center; align-items: flex-start;
+  margin-top: 5px; padding-top: 5px;
+  background: var(--bg-panel); border-left: 1px solid var(--line);
+}
+.agent-rail .head-btn { width: 29px; height: 29px; }
+.agent-rail .head-btn[aria-expanded="true"] {
+  background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent-soft);
+}
+
+@media (max-width: 85rem) {
+  .workspace-shell:has(> .agent-rail) > .sash-agent { display: none; }
+  .workspace-shell:has(> .agent-rail) > .agent-dock {
+    position: absolute; inset: 0 40px 0 auto; z-index: 14; max-width: calc(100% - 40px);
+  }
 }
 
 .agent-dock {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { createPortal } from 'react-dom';
 import { Icon } from './icons';
 import { StageView, type StageStats } from './StageView';
-import { StagePlayheadMetrics } from './app/StageHudViews';
+import { StageStatsMetrics } from './app/StageHudViews';
 import type { Player } from '../core/player';
 import type { ToolId } from './chrome';
 import type { BoneTransformValues } from '../core/editing';
@@ -185,9 +185,8 @@ export interface ViewerProps {
   onStats?: (stats: StageStats) => void;
   /** 外部注入的悬停高亮（场景树行 hover → 舞台，§113）：直接透传给 StageView */
   externalHover?: { kind: 'bone' | 'slot'; name: string } | null;
-  duration: number;
-  position: number;
-  frameRate: number;
+  documentControls?: ReactNode;
+  selectionStatus?: ReactNode;
   docName: string;
   animationName: string;
   armatureName: string;
@@ -206,8 +205,8 @@ export function Viewer(props: ViewerProps) {
     player, atlasUrl, showBones, background, backgroundId, backgrounds, onBackground, hiddenSlots, lockedBones, settings, onion, onionPrev, onionNext, onionBefore, onionAfter, showFrameBorder, guides, onGuidesChange, showGuides, transformSpace, stageFilter, onStageFilterToggle, sheetMode,
     documents, activeDocId, onActivateDoc, onCloseDoc, onCloseOtherDocs, onCloseAllDocs, onRevealDoc, transformBar, meshEditorBar,
     samples, recents, onNewProject, onLoadRecent, selectedBone, onSelectBone, onSelectSlot, scale, onScaleChange,
-    fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, onImageFileDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats, duration, position,
-    frameRate, error, onDismissError, onOpenFiles, onLoadSample, onFit,
+    fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot, onPaintWeight, weightVertex, onClearWeightVertex, onMeshVertexMove, onMeshVertexRemove, onMeshEdgeAdd, onMeshVertexInsertInside, onMeshLineToggle, onOutlineComplete, meshEditSlot, selectedMeshVertices, onSelectMeshVertices, selectedSlot, bboxMode, weightBonePick, onAddWeightBone, ikTargetPick, onPickIkTarget, onBBoxAddEdge, onBBoxDeletePoint, selectedBones, onToggleBone, onSelectBonesRect, onStageContextMenu, onRegionDrop, onImageFileDrop, ffdMode, onFfdModeChange, onFfdVertexMove, onCreateBone, onFocusArea, onStats,
+    error, onDismissError, onOpenFiles, onLoadSample, onFit, documentControls, selectionStatus,
   } = props;
   const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const dismissErrorRef = useRef(onDismissError);
@@ -229,12 +228,13 @@ export function Viewer(props: ViewerProps) {
   const gridTool = tool === 'mesh' || tool === 'meshAdd' || tool === 'meshDelete' || tool === 'meshOutline';
   const showingWelcome = Boolean(props.welcome) || !player;
   const docTabs: Array<{ id: string; name: string; pinned?: boolean; dirty?: boolean; aiLockedBy?: string | null; aiTool?: string | null }> = [
-    { id: '__welcome', name: '欢迎', pinned: true },
+    { id: '__welcome', name: '工作区', pinned: true },
     ...(documents ?? []),
   ];
   const activeTabId = showingWelcome ? '__welcome' : (activeDocId ?? '__welcome');
   return (
     <div className="center">
+      <div className="document-bar">
       <div className="doc-tabs" role="group" aria-label="项目页签">
         {docTabs.map((doc) => (
           <div
@@ -322,6 +322,8 @@ export function Viewer(props: ViewerProps) {
           </>,
           document.body,
         )}
+      </div>
+      {documentControls}
       </div>
       {error && (
         <div className="load-error" data-load-error="" role="alert">
@@ -463,6 +465,8 @@ export function Viewer(props: ViewerProps) {
         {!showingWelcome && props.stageOverlay}
       </div>
       {!showingWelcome && <div className="viewer-footer">
+        {selectionStatus}
+        <span className="spacer" />
         <button className="head-btn" title="适应窗口 (F)" onClick={onFit} disabled={!player}><Icon name="fit" size={13} /></button>
         <button className="head-btn zoom-step" title="缩小" onClick={() => onScaleChange(scale / 1.25)} disabled={!player}>－</button>
         <button type="button" className="metric hl zoom-reset" data-zoom-reset title="恢复 100%" disabled={!player} onClick={() => onScaleChange(1)}>{(scale * 100).toFixed(0)}%</button>
@@ -496,9 +500,7 @@ export function Viewer(props: ViewerProps) {
           </>
         )}
         {divider}
-        <span>{player ? `${duration} 帧 @ ${frameRate} fps` : '—'}</span>
-        <span className="spacer" />
-        <StagePlayheadMetrics frameRate={frameRate} />
+        <StageStatsMetrics />
       </div>}
     </div>
   );

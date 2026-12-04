@@ -151,17 +151,10 @@ export interface MenuDef {
 }
 
 export function MenuBar({
-  title, menus, editMode, onEditMode, showEditMode = true, allowArmatureMode = true, right,
+  title, menus, right,
 }: {
   title: string;
   menus: MenuDef[];
-  /** 官方 StagePanel.ArmatureMode / StagePanel.AnimationMode 的编辑模式机（Ctrl+Tab 切换） */
-  editMode: 'armature' | 'animation';
-  onEditMode: (mode: 'armature' | 'animation') => void;
-  /** 欢迎页不显示「骨架装配 / 动画制作」 */
-  showEditMode?: boolean;
-  /** 序列帧元件没有骨架可装配，顶栏不提供「骨架装配」 */
-  allowArmatureMode?: boolean;
   right?: ReactNode;
 }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -291,27 +284,62 @@ export function MenuBar({
           </div>
         ))}
       </div>
-      <div className="menubar-center">
-        {showEditMode && (
-          <div className="workbar" data-workbar="">
-            {([['armature', '骨架装配'], ['animation', '动画制作']] as const)
-              .filter(([id]) => allowArmatureMode || id !== 'armature')
-              .map(([id, name]) => (
-              <button
-                key={id}
-                className={`worklink${editMode === id ? ' active' : ''}`}
-                onClick={() => onEditMode(id)}
-                title={allowArmatureMode ? `${name}（Ctrl+Tab 切换）` : name}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
       <div className="menubar-right">
         {right}
       </div>
+    </div>
+  );
+}
+
+function WorkspaceModes({ mode, allowArmatureMode, onChange }: {
+  mode: 'armature' | 'animation';
+  allowArmatureMode: boolean;
+  onChange: (mode: 'armature' | 'animation') => void;
+}) {
+  return (
+    <div className="workbar" data-workbar="" role="group" aria-label="编辑模式">
+      {([['armature', '骨架装配'], ['animation', '动画制作']] as const)
+        .filter(([id]) => allowArmatureMode || id !== 'armature')
+        .map(([id, label]) => (
+          <button key={id} type="button" className={`worklink${mode === id ? ' active' : ''}`}
+            data-work-mode={id} aria-pressed={mode === id}
+            title={allowArmatureMode ? `${label}（Ctrl+Tab 切换）` : label}
+            onClick={() => onChange(id)}>
+            {label}
+          </button>
+        ))}
+    </div>
+  );
+}
+
+export function DocumentControls({
+  mode, allowArmatureMode, onChangeMode, propertiesOpen, onToggleProperties,
+  canUndo, canRedo, onUndo, onRedo, saveStatus,
+}: {
+  mode: 'armature' | 'animation';
+  allowArmatureMode: boolean;
+  onChangeMode: (mode: 'armature' | 'animation') => void;
+  propertiesOpen: boolean;
+  onToggleProperties: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  saveStatus: string;
+}) {
+  return (
+    <div className="document-controls" role="group" aria-label="编辑工作区"
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
+      <HeadButton dataHook="toggle-properties" icon="layers" title="属性面板" pressed={propertiesOpen} onClick={onToggleProperties} />
+      <WorkspaceModes mode={mode} allowArmatureMode={allowArmatureMode} onChange={onChangeMode} />
+      <div className="history-controls" role="group" aria-label="编辑历史">
+        <HeadButton dataHook="undo" icon="undo" title="撤销（Ctrl+Z）" disabled={!canUndo} onClick={onUndo} />
+        <HeadButton dataHook="redo" icon="redo" title="重做（Ctrl+Y）" disabled={!canRedo} onClick={onRedo} />
+      </div>
+      <span className="document-save-state" data-save-state={saveStatus}>
+        <Icon name={saveStatus === '只读' ? 'lock' : 'save'} size={12} />
+        <span>{saveStatus}</span>
+      </span>
     </div>
   );
 }
@@ -373,6 +401,7 @@ export function HeadButton({
       data-head-btn={dataHook}
       data-pressed={pressed === undefined ? undefined : (pressed ? 'on' : 'off')}
       aria-pressed={pressed}
+      aria-label={title}
       title={title}
       disabled={disabled}
       onClick={onClick}

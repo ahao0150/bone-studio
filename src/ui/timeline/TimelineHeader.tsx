@@ -29,6 +29,7 @@ export interface TimelineHeaderProps {
   rulerRef: Ref<HTMLDivElement>;
   onRulerPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   position: number;
+  duration: number;
   autoKey: boolean;
   onAutoKey: (value: boolean) => void;
   multiFrame: boolean;
@@ -101,14 +102,14 @@ export function TimelineHeader(props: TimelineHeaderProps) {
         {ticks.map((tick) => (
           <span
             key={`t-${tick.frame}`}
-            className={`dbtl-tick${tick.long ? ' long' : ''}`}
+            className={`dbtl-tick${tick.long ? ' long' : ''}${tick.frame > props.duration ? ' beyond' : ''}`}
             style={{ left: tick.x, top: TL.LABEL_H - (tick.long ? TL.LONG_LINE : TL.SHORT_LINE) - 2, height: tick.long ? TL.LONG_LINE : TL.SHORT_LINE }}
           />
         ))}
         {labels.map((tick) => (
           <span
             key={`l-${tick.frame}`}
-            className={`dbtl-tick-label${tick.frame === current ? ' current' : inLoop(tick.frame) ? ' loop' : ''}`}
+            className={`dbtl-tick-label${tick.frame === current ? ' current' : inLoop(tick.frame) ? ' loop' : ''}${tick.frame > props.duration ? ' beyond' : ''}`}
             style={{ left: tick.x }}
           >
             {tick.frame}

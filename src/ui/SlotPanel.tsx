@@ -243,15 +243,15 @@ export function SlotPanel({
       <div className="prop-group" data-slot-weights={weightSig}>
         <div className="group-head">
           <Icon name={kind.icon} size={12} />
-          <span>资源属性</span>
+          <span>当前显示资源</span>
           <span className="spacer" />
           <button
             className="link"
             data-swap-image-open=""
             title={armatureMode
-              ? '替换图片（官方 Property.display.changeAsset / SwapImageWindow）'
+              ? '替换当前显示资源使用的图片'
               : (armatureLock || '替换图片只在骨架装配模式下可用（Ctrl+Tab 切换）')}
-            disabled={!armatureMode || !player.atlas}
+            disabled={!armatureMode || !player.atlas || !current}
             onClick={() => onSwapImage?.(displayIndex)}
           >
             替换图片
@@ -259,7 +259,7 @@ export function SlotPanel({
         </div>
         <div className="prop-row">
           <span className="ico"><Icon name="layers" size={12} /></span>
-          <span className="label">名字</span>
+          <span className="label">名称</span>
           <span className="muted" data-slot-display-name={current?.name ?? ''}>{current?.name ?? '（无）'}</span>
           <span />
         </div>

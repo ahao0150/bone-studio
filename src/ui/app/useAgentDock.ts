@@ -17,8 +17,6 @@ import { formatSlotMentionTokens } from '../../plugins/builtin/aiAgent/AgentMent
 import { applyStreamEventToMessages } from '../../plugins/builtin/aiAgent/streamParts';
 import { useStoredSize } from '../Sash';
 
-const OPEN_KEY = 'bonestudio.layout.agentOpen';
-
 export interface UseAgentDockParams {
   enabled: boolean;
   getEditorContext: () => EditorContextSnapshot;
@@ -27,24 +25,17 @@ export interface UseAgentDockParams {
 
 export function useAgentDock(params: UseAgentDockParams) {
   const { enabled, getEditorContext, flash } = params;
-  const [open, setOpenState] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(OPEN_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const setOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
-    setOpenState((prev) => {
-      const value = typeof next === 'function' ? next(prev) : next;
-      try {
-        window.localStorage.setItem(OPEN_KEY, value ? '1' : '0');
-      } catch {
-        /* ignore */
-      }
-      return value;
-    });
-  }, []);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'j') return;
+      event.preventDefault();
+      if (!event.repeat) setOpen((value) => !value);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enabled]);
 
   const [width, setWidth] = useStoredSize('agentWidth', 370);
   const [config, setConfig] = useState<AgentConfig | null>(null);

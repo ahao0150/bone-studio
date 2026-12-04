@@ -1,5 +1,6 @@
 import { Icon } from '../icons';
 import { PLAY_RATE } from '../timelineLayout';
+import { useStageHud } from '../app/stageHud';
 
 /**
  * 页签栏右侧（`_978/TimelinePanel.as:363-405` 的 `_2527`），从左到右：
@@ -38,7 +39,9 @@ const toFrame = (value: string, max: number) => Math.max(0, Math.min(max, Math.r
 
 export function TimelineTransport(props: TimelineTransportProps) {
   const { disabled, position, duration, frameRate } = props;
-  const frame = Math.round(position);
+  const hud = useStageHud();
+  const frame = Math.max(0, Math.min(duration, Math.round(props.playing ? hud.position : position)));
+  const fps = Math.max(1, frameRate);
   const rate = rateIndex(props.speed);
   const field = (
     label: string, title: string, on: boolean, toggle: () => void,
@@ -50,6 +53,7 @@ export function TimelineTransport(props: TimelineTransportProps) {
         className={hook === 'current' ? 'tl-frame dbtl-num' : 'dbtl-num'}
         value={value ?? ''}
         disabled={disabled}
+        aria-label={hook === 'current' ? label : `${label}帧`}
         inputMode="numeric"
         onChange={(event) => onValue(toFrame(event.target.value, duration))}
         data-tl-range-input={hook}
@@ -58,7 +62,7 @@ export function TimelineTransport(props: TimelineTransportProps) {
   );
   return (
     <div className="dbtl-transport">
-      {field('当前', '播放时自动滚动时间轴', props.follow, () => props.onFollow(!props.follow), frame, props.onSeek, 'current')}
+      {field('当前帧', '播放时自动滚动时间轴', props.follow, () => props.onFollow(!props.follow), frame, props.onSeek, 'current')}
       {field('开始', '设置循环播放的起点为当前帧\n再次点击取消', props.loopStart !== null,
         () => props.onLoopStart(props.loopStart !== null ? null : frame), props.loopStart, (v) => props.onLoopStart(v), 'start')}
       {field('结束', '设置循环播放的终点为当前帧\n再次点击取消', props.loopEnd !== null,
@@ -88,10 +92,10 @@ export function TimelineTransport(props: TimelineTransportProps) {
       />
       <span className="dbtl-readout rate">x{PLAY_RATE[rate]}</span>
       <span className="dbtl-sep" />
-      <span className="dbtl-lab">时间:</span>
-      <span className="dbtl-readout">{(position / Math.max(1, frameRate)).toFixed(2)} s</span>
-      <span className="dbtl-lab">帧率:</span>
-      <span className="dbtl-readout">{frameRate}</span>
+      <span className="dbtl-readout dbtl-clip-readout" data-tl-clip-readout=""
+        title="当前播放时间 · 动画总帧数 · 项目帧率">
+        {(frame / fps).toFixed(2)} 秒 · 共 {duration} 帧 · {frameRate} fps
+      </span>
     </div>
   );
 }

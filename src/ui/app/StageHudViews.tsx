@@ -3,33 +3,33 @@
  */
 import { useStageHud } from './stageHud';
 
-/** 状态栏：「绘制对象 / 渲染耗时 / FPS」 */
+export function StageSelectionStatus({ tool, hint, name, count, pose }: {
+  tool: string;
+  hint: string;
+  name: string | null;
+  count: number;
+  pose: { x: number; y: number } | null;
+}) {
+  return (
+    <div className="stage-status" data-stage-status="">
+      <span className="stage-current-tool" title={hint}>{tool}</span>
+      {name && (
+        <span className="stage-selection" data-stage-selection="" title={name}>
+          {count > 1 ? `已选 ${count} 个 · ` : ''}{name}
+          {pose && ` · X ${pose.x.toFixed(1)} · Y ${pose.y.toFixed(1)}`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** 舞台渲染性能与时间轴使用各自的帧率。 */
 export function StageStatsMetrics() {
   const hud = useStageHud();
   return (
-    <>
-      <span className="metric">{hud.items} 对象</span>
-      <span className="metric">{hud.ms.toFixed(1)} ms</span>
-      <span className="metric">{hud.fps.toFixed(0)} fps</span>
-    </>
+    <span className="metric stage-render-metric" data-stage-render-metric=""
+      title={`绘制 ${hud.items} 个对象 · 每帧 ${hud.ms.toFixed(1)} ms`}>
+      渲染 {hud.fps.toFixed(0)} fps
+    </span>
   );
-}
-
-/** 舞台底栏：「播放头 / 渲染耗时 / 绘制对象」 */
-export function StagePlayheadMetrics({ frameRate }: { frameRate: number }) {
-  const hud = useStageHud();
-  const fps = Math.max(1, frameRate);
-  return (
-    <>
-      <span className="metric">{hud.position.toFixed(1)}f / {(hud.position / fps).toFixed(2)}s</span>
-      <span className="metric">渲染 {hud.ms.toFixed(1)} ms</span>
-      <span className="metric">{hud.items} 对象</span>
-    </>
-  );
-}
-
-/** 状态栏右侧：「当前帧 / 总帧」 */
-export function StageFrameCounter({ duration }: { duration: number }) {
-  const hud = useStageHud();
-  return <span className="metric">{Math.round(hud.position)} / {duration} 帧</span>;
 }

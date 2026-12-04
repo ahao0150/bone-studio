@@ -22,7 +22,7 @@ input, select, textarea, .btn, .chip, .searchbox, .number-field {
 }
 .menubar {
   position: relative; z-index: 15;
-  height: auto; min-height: 44px; gap: 8px;
+  height: auto; min-height: 40px; gap: 8px;
   background: var(--studio-structural);
   backdrop-filter: var(--studio-blur);
   border-color: var(--glass-border); box-shadow: var(--inner-highlight);
@@ -34,7 +34,7 @@ input, select, textarea, .btn, .chip, .searchbox, .number-field {
   box-shadow: var(--hd-shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .menu-item > button, .worklink { font-weight: 560; }
-.menubar .workbar {
+.workbar {
   background: var(--bg-sunken); border-radius: 9px; padding: 2px;
 }
 .worklink { border-radius: 7px; }
@@ -134,6 +134,12 @@ input, select, textarea, .btn, .chip, .searchbox, .number-field {
 }
 .viewer-footer .metric, .statusbar .metric { color: var(--text-dim); font-family: var(--mono); }
 .viewer-footer .vf-divider, .dbtl-sep { background: var(--line); }
+.viewer-footer { height: 24px; flex: none; gap: 6px; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+.viewer-footer > :not(.stage-status, .spacer) { flex: none; }
+.stage-status { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.stage-current-tool { flex: none; color: var(--text-bright); }
+.stage-selection { overflow: hidden; text-overflow: ellipsis; }
+.viewer-footer .stage-render-metric { color: var(--text-mute); font-size: 10px; }
 .viewer-empty { color: var(--text-mute); }
 .viewer-empty .drop-hint {
   border: 1px dashed var(--line-strong); background: var(--bg-panel);
@@ -148,11 +154,35 @@ input, select, textarea, .btn, .chip, .searchbox, .number-field {
 }
 .doc-tabs {
   align-items: center; flex: none;
-  height: auto; min-height: 36px; padding: 4px 7px; gap: 4px;
+  height: auto; min-height: 32px; padding: 2px 7px; gap: 4px;
   overflow-x: auto; scrollbar-width: thin;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--line); box-shadow: none;
 }
+.document-bar {
+  display: flex; align-items: center; flex: none; min-width: 0;
+  background: var(--bg-panel); border-bottom: 1px solid var(--line);
+}
+.document-bar .doc-tabs { flex: 1 1 auto; min-width: 0; border: 0; }
+.document-controls, .history-controls { display: flex; align-items: center; gap: 3px; flex: none; }
+.document-controls { padding: 0 7px 0 4px; gap: 7px; }
+.document-controls .head-btn { width: 24px; height: 24px; }
+.document-controls .head-btn[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent-soft); }
+.document-controls .worklink { padding: 2px 7px; }
+.history-controls { padding-inline: 5px; border-inline: 1px solid var(--line); }
+.document-save-state {
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  color: var(--text-dim); font-size: 11px;
+}
+.document-save-state[data-save-state="未保存"],
+.document-save-state[data-save-state="尚未保存"] { color: var(--warn); }
+.dock.left:has(> [data-curve-dock="collapsed"]) > .panel { flex: 1 1 auto; }
+.dock.left > [data-curve-dock="collapsed"] { min-height: 0; flex: 0 0 auto; margin-top: 5px; }
+[data-curve-dock="collapsed"] .tabs { border-bottom: 0; }
+.left-bottom .tabs > button { flex: none; padding-inline: 6px; white-space: nowrap; }
+.curve-disclosure { max-width: 100%; padding-inline: 5px; white-space: nowrap; }
+.curve-empty { padding: 10px; color: var(--text-dim); }
+.anim-duration { flex: none; font-family: var(--mono); color: var(--text-dim); font-size: 10px; }
 .doc-tabs .doc-tab, .doc-tabs .doc-tab.pinned {
   flex: 0 0 auto; max-width: 18rem; min-width: 0; gap: 1px;
   padding: 0; margin: 0;
@@ -364,6 +394,52 @@ input, select, textarea, .btn, .chip, .searchbox, .number-field {
 .wl-ws-box { background: var(--bg-panel); border: 1px solid var(--line-soft); border-radius: var(--studio-panel-radius); }
 .wl-act-btn { border: 1px solid var(--line-soft); background: var(--bg-elevated); color: var(--text-dim); }
 .wl-act-btn:hover { background: var(--bg-hover); border-color: var(--line-strong); color: var(--text-bright); }
+.wl-hub-bar {
+  position: relative; z-index: auto; margin: 0; padding: 0;
+  background: transparent; backdrop-filter: none;
+}
+.wl-hub-bar::after { display: none; }
+.wl-hub-bar .wl-search-wrap { max-width: 22rem; }
+.wl-scroll { gap: clamp(1rem, 1.65vw, 1.5rem); }
+.wl-scroll > .wl-heading { padding-block-start: clamp(1rem, 2.8vh, 2rem); }
+.wl-section-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.wl-project-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: .75rem; }
+.wl-project-grid .wl-cover { aspect-ratio: 2 / 1; }
+.wl-project-grid .wl-cover img { object-fit: contain; padding: 3px; }
+.wl-project-grid .wl-meta { padding: .5rem .625rem .6rem; }
+.wl-cover-empty {
+  position: absolute; inset: .5rem; display: grid; place-content: center; justify-items: center; gap: .35rem;
+  border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); color: var(--text-dim); font-size: 11px;
+}
+.wl-workspace-card { overflow: visible; }
+.wl-workspace-card > .wl-cover { border-radius: var(--studio-dialog-radius) var(--studio-dialog-radius) 0 0; }
+.wl-workspace-card:has(.wl-project-menu) { z-index: 2; }
+.wl-project-open { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
+.wl-project-open:focus-visible { outline-offset: -2px; }
+.wl-project-actions { position: absolute; top: .4rem; right: .4rem; }
+.wl-project-more, .wl-project-menu {
+  background: var(--bg-panel); border: 1px solid var(--line-strong); box-shadow: var(--hd-shadow-sm);
+}
+.wl-project-more {
+  display: grid; place-items: center; width: 26px; height: 26px; padding: 0; cursor: pointer;
+  color: var(--text-dim); border-radius: var(--radius-sm);
+}
+.wl-project-more:is(:hover, [aria-expanded="true"]) { color: var(--text-bright); background: var(--bg-hover); }
+.wl-project-menu {
+  position: absolute; top: 30px; right: 0; display: grid; min-width: max-content; padding: 3px;
+  border-radius: var(--radius-md); box-shadow: var(--shadow-float);
+}
+.wl-project-menu button {
+  display: flex; align-items: center; gap: 7px; padding: 6px 8px; text-align: left; cursor: pointer;
+  color: var(--text); border: 0; border-radius: var(--radius-sm); background: transparent;
+}
+.wl-project-menu button:hover { color: var(--text-bright); background: var(--bg-hover); }
+.wl-project-menu button.danger { color: var(--rec); }
+.wl-project-menu button.danger:hover { background: var(--danger-bg); }
+.wl-external-grid .wl-card { grid-template: minmax(64px, auto) / 64px minmax(0, 1fr); }
+.wl-external-grid .wl-cover { width: 64px; height: 100%; aspect-ratio: auto; border-bottom: 0; border-right: 1px solid var(--line); }
+.wl-external-grid .wl-cover-empty { inset: 4px; gap: 2px; font-size: 9px; }
+.wl-external-grid .wl-meta { padding-right: 1.9rem; }
 
 /* ---------- 10. AI / MCP 状态件 ---------- */
 .mcp-hero-banner {
@@ -394,6 +470,12 @@ input, select, textarea, .btn, .chip, .searchbox, .number-field {
 .bone-gizmo .gizmo-center { background: var(--accent-soft); border: 1px solid var(--bg-app); }
 .bone-gizmo .gizmo-rotate-ring { border: 1px solid var(--rec); }
 .bone-gizmo .gizmo-rotate { background: var(--rec); border-color: var(--bg-app); }
+.stage-selection-lock {
+  position: absolute; z-index: 1; transform: translate(5px, -100%);
+  display: grid; place-items: center; width: 24px; height: 24px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+  color: var(--text-bright); background: var(--bg-panel);
+}
 .bone-gizmo .gizmo-move-x.gizmo-handle:hover,
 .bone-gizmo .gizmo-move-y.gizmo-handle:hover { filter: brightness(1.12); }
 
@@ -408,9 +490,17 @@ input, select, textarea, .btn, .chip, .searchbox, .number-field {
     gap: 3px 5px; padding-block: 4px;
   }
   .menubar-left { grid-column: 1 / -1; flex-wrap: wrap; min-width: 0; }
-  .menubar-center { justify-self: start; }
+  .menubar-right { grid-column: 1 / -1; }
   .menubar .brand > span:last-child { display: none; }
   .menubar-right .muted { display: none; }
+}
+
+@media (max-width: 55rem) {
+  .document-bar { flex-wrap: wrap; }
+  .document-bar .doc-tabs { flex-basis: 100%; }
+  .document-controls { flex: 1 1 auto; padding-bottom: 3px; }
+  .document-save-state { margin-left: auto; }
+  .viewer-footer .stage-render-metric { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

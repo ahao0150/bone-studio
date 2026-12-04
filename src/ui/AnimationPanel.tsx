@@ -1,8 +1,11 @@
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Icon } from './icons';
+import type { DbAnimationData } from '../core/types';
 
 export interface AnimationPanelProps {
   names: string[];
+  animations?: DbAnimationData[];
+  frameRate: number;
   current: string;
   onSelect: (name: string) => void;
   onAdd: () => void;
@@ -17,7 +20,8 @@ export interface AnimationPanelProps {
  * 按住一行拖动可调整顺序。
  */
 export function AnimationPanel(props: AnimationPanelProps) {
-  const { names, current, onSelect, onAdd, onClone, onDelete, onReorder } = props;
+  const { names, animations, frameRate, current, onSelect, onAdd, onClone, onDelete, onReorder } = props;
+  const durations = new Map(animations?.map((animation) => [animation.name, animation.duration]));
   const [query, setQuery] = useState('');
   const [dragName, setDragName] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ name: string; after: boolean } | null>(null);
@@ -116,6 +120,9 @@ export function AnimationPanel(props: AnimationPanelProps) {
           >
             <span className="anim-icon"><Icon name={name === current ? 'play' : 'layers'} size={11} /></span>
             <span className="anim-name">{name}</span>
+            {durations.has(name) && <span className="anim-duration" data-anim-duration="">
+              {durations.get(name)} 帧 · {((durations.get(name) ?? 0) / Math.max(1, frameRate)).toFixed(2)} 秒
+            </span>}
             <button
               className="anim-del"
               title="删除动画"

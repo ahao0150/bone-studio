@@ -365,11 +365,11 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 }
 
 /* ---------- app frame ---------- */
-.app { display: grid; grid-template-rows: auto 1fr auto auto; height: 100%; background: var(--bg-app); }
+.app { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; background: var(--bg-app); }
 
 /* ---------- menu bar ---------- */
 .menubar {
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 40px; padding: 0 10px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 40px; padding: 0 10px;
   background: var(--bg-header);
   border-bottom: 1px solid var(--line-strong);
   box-shadow: var(--inner-highlight);
@@ -388,9 +388,6 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 }
 .menubar-left {
   display: flex; align-items: center; gap: 2px; white-space: nowrap; justify-self: start;
-}
-.menubar-center {
-  display: flex; align-items: center; justify-content: center; justify-self: center;
 }
 .menubar-right {
   display: flex; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; justify-self: end;
@@ -487,7 +484,7 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 }
 .menu-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
 .menubar .doc-title { flex: 1; text-align: center; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 12px; }
-.menubar .workbar {
+.workbar {
   display: inline-flex; align-items: center; gap: 2px; padding: 2px;
   white-space: nowrap; flex-shrink: 0;
   background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-md);
@@ -529,17 +526,19 @@ button:focus-visible { outline: 1px solid var(--accent-soft); outline-offset: 1p
 
 /* ---------- workspace frame ---------- */
 .workspace {
-  display: grid; grid-template-columns: 42px var(--left-w, 286px) 5px minmax(0, 1fr) 5px var(--right-w, 300px);
+  --dock-left: min(var(--left-w, 208px), 31vw);
+  --dock-right: min(var(--right-w, 218px), 31vw);
+  display: grid; grid-template-columns: 42px var(--dock-left) 5px minmax(0, 1fr) 5px var(--dock-right);
   min-height: 0; background: var(--bg-app); padding: 5px 5px 0;
 }
 
-.workspace.no-left { grid-template-columns: 42px minmax(0, 1fr) 5px var(--right-w, 300px); }
-.workspace.no-right { grid-template-columns: 42px var(--left-w, 286px) 5px minmax(0, 1fr); }
+.workspace.no-left { grid-template-columns: 42px minmax(0, 1fr) 5px var(--dock-right); }
+.workspace.no-right { grid-template-columns: 42px var(--dock-left) 5px minmax(0, 1fr); }
 .workspace.no-left.no-right { grid-template-columns: 42px minmax(0, 1fr); }
 /* 序列帧：没有骨骼工具条，第一列直接是左栏 */
-.workspace.mode-sheet { grid-template-columns: var(--left-w, 286px) 5px minmax(0, 1fr) 5px var(--right-w, 300px); }
-.workspace.mode-sheet.no-left { grid-template-columns: minmax(0, 1fr) 5px var(--right-w, 300px); }
-.workspace.mode-sheet.no-right { grid-template-columns: var(--left-w, 286px) 5px minmax(0, 1fr); }
+.workspace.mode-sheet { grid-template-columns: var(--dock-left) 5px minmax(0, 1fr) 5px var(--dock-right); }
+.workspace.mode-sheet.no-left { grid-template-columns: minmax(0, 1fr) 5px var(--dock-right); }
+.workspace.mode-sheet.no-right { grid-template-columns: var(--dock-left) 5px minmax(0, 1fr); }
 .workspace.mode-sheet.no-left.no-right { grid-template-columns: minmax(0, 1fr); }
 .workspace.no-left .dock.left, .workspace.no-left > .sash-left { display: none; }
 .workspace.no-right .dock.right, .workspace.no-right > .sash-right { display: none; }

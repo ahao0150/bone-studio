@@ -1,7 +1,9 @@
-import { useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { useMemo, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { CurvePresetName, CurveState } from '../core/curveEdit';
 import { CURVE_PRESETS, curveSamples } from '../core/curveEdit';
 import { Icon, type IconName } from './icons';
+import { HeadButton, Tabs } from './chrome';
+import { Sash } from './Sash';
 
 const PRESET_ICONS: Record<CurvePresetName, IconName> = {
   step: 'curveStep',
@@ -20,6 +22,46 @@ export interface CurvePanelProps {
   onCopy: () => void;
   onPaste: () => void;
   hasClipboard: boolean;
+}
+
+export function CurveDock({
+  active, onTab, expanded, onExpanded, split, onSplit, onHelp, info, ...curve
+}: CurvePanelProps & {
+  active: 'curve' | 'info';
+  onTab: (tab: 'curve' | 'info') => void;
+  expanded: boolean;
+  onExpanded: (expanded: boolean) => void;
+  split: number;
+  onSplit: (split: number) => void;
+  onHelp: () => void;
+  info: ReactNode;
+}) {
+  const showBody = active === 'info' || Boolean(curve.state) || expanded;
+  const changeTab = (id: string) => {
+    onTab(id === 'info' ? 'info' : 'curve');
+    if (id === 'curve' && !curve.state) onExpanded(true);
+  };
+  return (
+    <>
+      {showBody && <Sash axis="y" value={split} min={96} max={860} onChange={onSplit}
+        title="拖动调整属性与曲线编辑器的高度" />}
+      <div className="dock left-bottom" data-curve-dock={showBody ? 'expanded' : 'collapsed'}>
+        <Tabs tabs={[{ id: 'curve', name: '曲线编辑器' }, { id: 'info', name: '统计' }]}
+          active={active} onChange={changeTab}
+          tools={active === 'curve' && !curve.state ? (
+            <button type="button" className="chip curve-disclosure" data-curve-disclosure=""
+              aria-expanded={showBody} onClick={() => onExpanded(!expanded)}>
+              {showBody ? '收起' : '无曲线 · 展开'}
+            </button>
+          ) : <HeadButton icon="menu" title="曲线编辑帮助" onClick={onHelp} />}
+        />
+        {showBody && <div className="dock-body">
+          {active === 'info' ? info : curve.state ? <CurvePanel {...curve} />
+            : <div className="curve-empty">选中关键帧后编辑曲线</div>}
+        </div>}
+      </div>
+    </>
+  );
 }
 
 const W = 240;

@@ -275,7 +275,7 @@ export function TimelineDock(props: TimelineDockProps) {
           <TimelineTransport
             disabled={disabled}
             position={position}
-            duration={duration}
+            duration={player?.duration ?? 0}
             frameRate={player?.frameRate ?? 24}
             playing={playing}
             reverse={!!player?.reverse}
@@ -318,6 +318,7 @@ export function TimelineDock(props: TimelineDockProps) {
           rulerRef={view.rulerRef}
           onRulerPointerDown={view.onRulerPointerDown}
           position={position}
+          duration={duration}
           {...props.headerTools}
         />
         <div className="dbtl-body" ref={view.bodyRef}>

@@ -35,10 +35,10 @@ export function displayKindOf(player: Player | null, slotName: string, displayIn
   return { label: '图片', icon: 'image' };
 }
 
-/** 行首固定列宽：两个 14px 按钮，缩进加在它右边，圆点才能排成竖线。 */
+/** 行首固定列宽，显隐和锁定按钮跟随对齐，缩进从它们右侧开始。 */
 export const SCENE_FLAG_GUTTER = 30;
 
-/** 眼睛管显隐，指针管能否选中。开着时 CSS 画成圆点。 */
+/** 眼睛控制显隐，锁控制能否选中。 */
 export function SceneFlags({
   id, visible, selectable, onToggleVisible, onToggleSelectable,
 }: {
@@ -68,7 +68,7 @@ export function SceneFlags({
         title={selectable ? '设为不可选' : '设为可选'}
         onClick={(event) => { event.stopPropagation(); onToggleSelectable(); }}
       >
-        <Icon name="cursor" size={11} />
+        <Icon name={selectable ? 'unlock' : 'lock'} size={11} />
       </button>
     </span>
   );
@@ -110,7 +110,7 @@ export function ArmatureFlags({
         title="全部可选（Shift：可选反选）"
         onClick={(event) => run(event, onSelectable)}
       >
-        <Icon name="cursor" size={11} />
+        <Icon name={allSelectable ? 'unlock' : 'lock'} size={11} />
       </button>
     </span>
   );
