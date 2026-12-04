@@ -53,16 +53,17 @@ export function CurvePanel(props: CurvePanelProps) {
     }).join(' ');
 
   const dragHandle = (event: ReactPointerEvent<SVGCircleElement>, index: 0 | 1) => {
-    if (state?.kind !== 'curve') return;
-    if (svgRef.current) svgRef.current.dataset.dragging = '1';
+    const svg = svgRef.current;
+    if (!svg || state?.kind !== 'curve') return;
+    svg.dataset.dragging = '1';
     event.stopPropagation();
     event.preventDefault();
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
     const move = (moveEvent: PointerEvent) => {
-      const t = (moveEvent.clientX - rect.left - PAD) / (rect.width - PAD * 2);
-      const value = 1 - (moveEvent.clientY - rect.top - PAD) / (rect.height - PAD * 2);
+      const matrix = svg.getScreenCTM();
+      if (!matrix) return;
+      const point = new DOMPoint(moveEvent.clientX, moveEvent.clientY).matrixTransform(matrix.inverse());
+      const t = (point.x - PAD) / (W - PAD * 2);
+      const value = (H - PAD - point.y) / (H - PAD * 2);
       const next = [...points];
       const at = index * 2;
       next[at] = Math.round(Math.max(0, Math.min(1, t)) * 1000) / 1000;
@@ -72,7 +73,7 @@ export function CurvePanel(props: CurvePanelProps) {
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      if (svgRef.current) delete svgRef.current.dataset.dragging;
+      delete svg.dataset.dragging;
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -123,7 +124,7 @@ export function CurvePanel(props: CurvePanelProps) {
         ref={svgRef}
         className="curve-canvas"
         viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
+        preserveAspectRatio="xMidYMid meet"
         data-testid="curve-canvas"
         data-curve={points.join(",")}
         data-kind={state?.kind ?? "none"}

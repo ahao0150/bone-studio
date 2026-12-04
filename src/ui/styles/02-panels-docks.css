@@ -20,6 +20,8 @@
   border: 1px solid var(--line); border-radius: var(--radius-md);
   box-shadow: var(--inner-highlight); overflow: hidden;
 }
+/* 矮窗口优先保留曲线绘图区和预设按钮的操作空间。 */
+.dock.left-bottom:has(> .dock-body > .curve-panel) { min-height: 200px; }
 .dock.left-bottom > .dock-body:has(> .curve-panel) { display: flex; flex-direction: column; }
 /* 骨架装配模式：动画相关面板整体不渲染，属性面板占满左列 */
 .dock.left.mode-armature > .panel, .dock.left.mode-sheet > .panel { flex: 1 1 auto; }
@@ -55,7 +57,8 @@
   color: var(--text-dim); font-family: var(--mono); font-size: 10px;
 }
 .curve-canvas {
-  flex: 1 1 0; min-height: 76px; width: 100%; background: var(--bg-sunken);
+  flex: 0 1 auto; min-height: 76px; width: 100%; aspect-ratio: 8 / 5;
+  background: var(--bg-sunken);
   border: 1px solid var(--line-soft); border-radius: var(--radius);
   box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35); touch-action: none;
 }
