@@ -10,8 +10,8 @@ import {
   sanitizeAttachmentFileName,
 } from './attachments';
 import { createLocalTools, isPathInside, resolveToolPath, type LocalToolMeta } from './localTools';
-import { type ExposedMcpTool, McpHub } from './mcpHub';
-import { AgentConfigStore } from './configStore';
+import { BUILTIN_AGENT_SESSION_NAME, type ExposedMcpTool, McpHub } from './mcpHub';
+import { AgentConfigStore, BUILTIN_MCP_ID } from './configStore';
 import { AgentSessionStore, deriveSessionTitle } from './sessionStore';
 import { buildSystemPrompt } from './systemPrompt';
 import { createThinkTagSplitter } from './thinkSplitter';
@@ -763,6 +763,14 @@ export class AgentRuntime {
     const { tools: localTools, meta: localMeta } = createLocalTools(() => workspaceRoot);
     localMeta.set(ASK_USER_TOOL_NAME, askUserToolMeta());
     const exposedMcp: ExposedMcpTool[] = this.options.mcpHub.listAgentTools();
+    // 每轮开工把当前任务同步到编辑器「AI 协作」面板；会话名由 McpHub 固定为项目名，模型改不了
+    const taskLine = prompt.replace(/\s+/g, ' ').trim();
+    void this.options.mcpHub
+      .callTool(BUILTIN_MCP_ID, 'session_set', {
+        name: BUILTIN_AGENT_SESSION_NAME,
+        task: taskLine ? (taskLine.length > 40 ? `${taskLine.slice(0, 40)}…` : taskLine) : '附件处理',
+      })
+      .catch(() => { /* 面板同步失败不影响对话 */ });
     const mcpByName = new Map(exposedMcp.map((m) => [m.tool.name, m]));
     const allTools: AgentTool<any>[] = [
       ...localTools,

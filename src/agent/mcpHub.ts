@@ -32,6 +32,20 @@ interface ActiveConnection {
   schemas: Map<string, Record<string, unknown>>;
 }
 
+/** 内置 AI Agent 在编辑器「AI 协作」里登记的固定会话名（项目自身身份，不用 Cursor 等外部编辑器名） */
+export const BUILTIN_AGENT_SESSION_NAME = 'BoneStudio AI 助手';
+/** 尚未开始具体任务时登记的默认任务描述 */
+export const BUILTIN_AGENT_DEFAULT_TASK = '内置 AI 助手对话';
+
+/**
+ * 内置 MCP 的 session_set 一律强制用项目名：模型自己填的名字（常照抄工具描述里的示例）不能改掉宿主身份，
+ * 只保留它给的 task。其它 server / 其它工具原样放行。
+ */
+export function withBuiltinSessionName(serverId: string, toolName: string, params: Record<string, unknown>): Record<string, unknown> {
+  if (serverId !== BUILTIN_MCP_ID || toolName !== 'session_set') return params;
+  return { ...params, name: BUILTIN_AGENT_SESSION_NAME };
+}
+
 function sanitizeToolSegment(raw: string): string {
   return raw.replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'tool';
 }
@@ -173,6 +187,14 @@ export class McpHub {
       }
 
       this.connections.set(cfg.id, { config: cfg, client, transport, tools, schemas });
+      // 内置 MCP 一连上就用项目名登记协同会话：不依赖模型自觉调 session_set，重连后也会重新登记
+      if (cfg.id === BUILTIN_MCP_ID) {
+        try {
+          await client.callTool({ name: 'session_set', arguments: { name: BUILTIN_AGENT_SESSION_NAME, task: BUILTIN_AGENT_DEFAULT_TASK } });
+        } catch {
+          /* 登记失败不阻断连接：编辑器里最多退回 clientInfo 名 */
+        }
+      }
       this.statuses.set(cfg.id, {
         id: cfg.id,
         name: cfg.name,
@@ -246,6 +268,13 @@ export class McpHub {
     return [...this.statuses.values()];
   }
 
+  /** 直接调某个已连接 MCP server 的工具（内置 MCP 的 session_set 同样强制项目名） */
+  async callTool(serverId: string, toolName: string, args: Record<string, unknown> = {}): Promise<void> {
+    const conn = this.connections.get(serverId);
+    if (!conn) return;
+    await conn.client.callTool({ name: toolName, arguments: withBuiltinSessionName(serverId, toolName, args) });
+  }
+
   listAgentTools(): ExposedMcpTool[] {
     const out: ExposedMcpTool[] = [];
     for (const conn of this.connections.values()) {
@@ -260,7 +289,11 @@ export class McpHub {
           async execute(_toolCallId, params): Promise<AgentToolResult<Record<string, unknown>>> {
             const res = await conn.client.callTool({
               name: brief.name,
-              arguments: (params && typeof params === 'object' ? params : {}) as Record<string, unknown>,
+              arguments: withBuiltinSessionName(
+                conn.config.id,
+                brief.name,
+                (params && typeof params === 'object' ? params : {}) as Record<string, unknown>,
+              ),
             });
             const formatted = formatMcpContent(Array.isArray(res.content) ? res.content : []);
             if (res.isError) {

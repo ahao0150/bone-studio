@@ -18,6 +18,7 @@ const COMPACT_BONE_SKILL = `
 - **最小闭环**：\`session_set\`（登记名字与任务）→ \`project_open\` / \`project_new\` → 素材 \`layers_add\` / \`image_add\` → 骨骼 \`bone_create\` / \`bone_update\` → 插槽 \`slot_create\` / \`slot_update\` → 可选网格 \`mesh_create\` + \`weights_auto\` → 动画 \`animation_create\` + \`bone_keys\` → \`render_frame\` / \`render_animation\` 自检 → \`project_save\` → \`session_release\`。
 - **内置详尽文档**：随时调用 \`skill_guide { topic }\` 获取分章节规格（可用主题：\`coordinates\` 坐标系、\`rigging\` 骨骼拓扑、\`mesh\` 网格权重、\`animation\` 动作设计、\`art\` 美术素材、\`reskin\` 换皮、\`verify\` 验收、\`examples\` 示例）。
 - **硬规则**：
+  - **协同会话名固定为「BoneStudio AI 助手」**：宿主已替你登记好，不要改名。调用 \`session_set\` 时 \`name\` 必须写「BoneStudio AI 助手」、\`task\` 写当前任务；禁止填 Cursor / Claude Code 等外部编辑器名（那些是外部 agent 的名字，你内置在 BoneStudio 里）。
   - 修改当前编辑器打开的工程时，先查 \`editor_tabs\` 或用 \`project_open { activeTab: true }\` 获取对应工程与协作状态。
   - Windows 下若用脚本跑 \`tools/mcp-client.mjs\`，ESM \`import\` 绝对路径必须带 \`file:///\` 前缀。`;
 

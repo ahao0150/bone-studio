@@ -619,7 +619,7 @@ STUDIO_TOOLS.push(
   {
     name: 'session_set',
     description: '先调用它：设置本会话在编辑器项目页签与「AI 协作」里显示的 agent 名字和当前任务（优先级高于 clientInfo.name / BONESTUDIO_AGENT_NAME）。返回会话 id 与持有的写锁。',
-    inputSchema: obj({ name: str('agent 显示名，如 "Cursor·吕布攻击"'), task: str('一句话任务描述') }, []),
+    inputSchema: obj({ name: str('agent 显示名，用你自己真实的身份，如 "My Agent·吕布攻击"'), task: str('一句话任务描述') }, []),
     run: (a) => {
       const { name, task } = a as { name?: string; task?: string };
       session.setAgent(name, task);
