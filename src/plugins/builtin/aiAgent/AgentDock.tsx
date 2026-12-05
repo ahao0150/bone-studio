@@ -11,7 +11,11 @@ import {
 import { formatAttachmentSize, getAttachmentExtLabel } from '../../../agent/attachments';
 import type {
   AgentConfig,
+  AgentDelivery,
+  AgentQueueAction,
+  AgentQueueState,
   AgentSessionSummary,
+  AgentTokenRateEvent,
   ApprovalDecision,
   ChatAttachment,
   ChatMessage,
@@ -22,9 +26,11 @@ import type {
   PendingAsk,
   PermissionMode,
   ProviderTemplate,
+  QueuedInput,
 } from '../../../agent/types';
 import { hasFileTransfer } from '../../../ui/folderFiles';
 import { Icon } from '../../../ui/icons';
+import { AgentDeliverySplit } from './AgentDeliverySplit';
 import {
   AgentMentionMenu,
   filterMentionItems,
@@ -34,6 +40,7 @@ import {
   type AgentMentionTab,
 } from './AgentMentionMenu';
 import { AgentMessageList } from './AgentMessageList';
+import { AgentQueueBar } from './AgentQueueBar';
 import { AgentSettingsDrawer } from './AgentSettingsDrawer';
 import { prepareChatAttachment, snapshotFilesWithPaths, type DroppedFileInput } from './attachmentClient';
 
@@ -62,6 +69,10 @@ export interface AgentDockProps {
   mentionItems?: AgentMentionItem[];
   pendingDraft?: { text: string; seq: number } | null;
   onConsumePendingDraft?: () => void;
+  /** 待发送队列与输出速度读数（均来自服务端事件） */
+  queue: AgentQueueState;
+  tokenRate: AgentTokenRateEvent | null;
+  onQueueAction: (action: AgentQueueAction, itemId?: string) => Promise<boolean>;
   settingsOpen: boolean;
   settingsTab: 'models' | 'mcp' | 'prompt';
   onOpenSettings: (tab?: 'models' | 'mcp' | 'prompt') => void;
@@ -70,7 +81,7 @@ export interface AgentDockProps {
   onCreateSession: () => Promise<string | null>;
   onSelectSession: (id: string) => void;
   onDeleteSession: (id: string) => Promise<void>;
-  onSendMessage: (prompt: string, attachments?: ChatAttachment[]) => Promise<boolean>;
+  onSendMessage: (prompt: string, attachments?: ChatAttachment[], delivery?: AgentDelivery) => Promise<boolean>;
   onAbortRun: () => Promise<void>;
   onApproveTool: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
   onAnswerAsk: (askId: string, selected: string[], custom?: string, cancelled?: boolean) => Promise<void>;
@@ -104,6 +115,9 @@ export function AgentDock(props: AgentDockProps) {
     mentionItems = [],
     pendingDraft,
     onConsumePendingDraft,
+    queue,
+    tokenRate,
+    onQueueAction,
     settingsOpen,
     settingsTab,
     onOpenSettings,
@@ -131,6 +145,8 @@ export function AgentDock(props: AgentDockProps) {
   const [mentionTab, setMentionTab] = useState<AgentMentionTab>('all');
   const [mentionIndex, setMentionIndex] = useState(0);
   const [dismissedAtStart, setDismissedAtStart] = useState<number | null>(null);
+  // 「立即发送」要等当前回复停下才返回，期间禁用队列按钮防止重复提交
+  const [queueBusy, setQueueBusy] = useState(false);
   const dragDepthRef = useRef(0);
   const consumedDraftSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -243,7 +259,8 @@ export function AgentDock(props: AgentDockProps) {
     });
   }, [input]);
 
-  const handleSubmit = async () => {
+  // 空闲时任何投递方式都等同直接发送；运行中 auto = 加入队列，去向由服务端裁决
+  const handleSubmit = async (delivery: AgentDelivery = 'auto') => {
     const trimmed = input.trim();
     if (trimmed === '/clear') {
       setInput('');
@@ -253,17 +270,55 @@ export function AgentDock(props: AgentDockProps) {
       return;
     }
     if (!trimmed && attachments.length === 0) return;
-    if (isRunning || attachingCount > 0) return;
+    if (attachingCount > 0) return;
     const sentPrompt = trimmed;
     const sentFiles = [...attachments];
     setInput('');
     setCursorPos(0);
     setAttachments([]);
-    const ok = await onSendMessage(sentPrompt, sentFiles);
+    const ok = await onSendMessage(sentPrompt, sentFiles, delivery);
     if (!ok) {
       setInput(sentPrompt);
       setCursorPos(sentPrompt.length);
       setAttachments(sentFiles);
+    }
+  };
+
+  const restoreToComposer = (item: QueuedInput) => {
+    setInput((prev) => (prev && !/\n$/.test(prev) ? `${prev}\n${item.text}` : `${prev}${item.text}`));
+    if (item.attachments.length > 0) {
+      setAttachments((prev) => [...prev, ...item.attachments].slice(-MAX_ATTACHMENTS));
+    }
+  };
+
+  // 仅当服务端确认已移出队列才移回输入框：否则可能与自动续发撞车造成同一条消息发两遍
+  const removeQueued = async (itemId: string) => {
+    const item = queue.items.find((it) => it.id === itemId);
+    if (!item || !(await onQueueAction('remove', itemId))) return;
+    restoreToComposer(item);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const pos = el.value.length;
+      el.setSelectionRange(pos, pos);
+      setCursorPos(pos);
+    });
+  };
+
+  const clearQueued = async () => {
+    const items = [...queue.items];
+    if (!(await onQueueAction('clear'))) return;
+    items.forEach(restoreToComposer);
+  };
+
+  // resume / send_now 可能要等当前回复停下，期间锁定队列按钮
+  const runQueueAction = async (action: AgentQueueAction, itemId?: string) => {
+    setQueueBusy(true);
+    try {
+      await onQueueAction(action, itemId);
+    } finally {
+      setQueueBusy(false);
     }
   };
 
@@ -300,7 +355,9 @@ export function AgentDock(props: AgentDockProps) {
 
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
       ev.preventDefault();
-      void handleSubmit();
+      // Ctrl/Alt+Enter 只在回复进行中有区别（空闲时都等同发送）
+      const delivery: AgentDelivery = ev.ctrlKey || ev.metaKey ? 'now' : ev.altKey ? 'steer' : 'auto';
+      void handleSubmit(delivery);
     }
   };
 
@@ -457,6 +514,7 @@ export function AgentDock(props: AgentDockProps) {
         chatError={chatError}
         mcpConnectedCount={mcpConnectedCount}
         hasApiKey={hasApiKey}
+        tokenRate={tokenRate}
         onPickStarter={(prompt) => { void onSendMessage(prompt); }}
         onOpenSettings={(tab) => onOpenSettings(tab ?? 'models')}
         onApprove={(id, decision) => { void onApproveTool(id, decision); }}
@@ -464,6 +522,14 @@ export function AgentDock(props: AgentDockProps) {
       />
 
       <div className="agent-composer-wrap">
+        <AgentQueueBar
+          queue={queue}
+          busy={queueBusy}
+          onRemove={(itemId) => { void removeQueued(itemId); }}
+          onSendNow={(itemId) => { void runQueueAction('send_now', itemId); }}
+          onResume={() => { void runQueueAction('resume'); }}
+          onClear={() => { void clearQueued(); }}
+        />
         <div className="agent-context-bar" data-agent-context-bar="">
           <span className="agent-context-chip" title="随对话自动同步给 AI 的当前编辑器上下文">
             {editorContext.projectName
@@ -579,7 +645,9 @@ export function AgentDock(props: AgentDockProps) {
             className="agent-textarea"
             data-agent-input=""
             rows={3}
-            placeholder="输入需求，支持 @ 引用骨骼/插槽/动画、/ 快捷指令、拖入或粘贴图片与文件（Enter 发送，Shift+Enter 换行）"
+            placeholder={isRunning
+              ? 'AI 正在回复：Enter 加入队列，Ctrl+Enter 立即发送，Alt+Enter 引导当前任务（Shift+Enter 换行）'
+              : '输入需求，支持 @ 引用骨骼/插槽/动画、/ 快捷指令、拖入或粘贴图片与文件（Enter 发送，Shift+Enter 换行）'}
             value={input}
             onChange={(e) => {
               setInput(e.target.value);
@@ -616,58 +684,66 @@ export function AgentDock(props: AgentDockProps) {
               <option value="auto">全自动</option>
             </select>
             <span className="spacer" />
-            <button
-              type="button"
-              className="head-btn agent-at-btn"
-              data-agent-mention-btn=""
-              title="引用当前工程的骨骼、插槽或动画 (@)"
-              onClick={openMentionTrigger}
-            >
-              @
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              data-agent-file-input=""
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const items = e.target.files ? snapshotFilesWithPaths(e.target.files) : [];
-                if (items.length > 0) void addFileInputs(items);
-                e.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              className="head-btn"
-              data-agent-attach-btn=""
-              title="附加图片或文件（支持 WebP 自动转 PNG、TXT/HTML 纯文本、PSD 路径）"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Icon name="paperclip" size={13} />
-            </button>
-            {isRunning ? (
+            <div className="agent-composer-actions">
               <button
                 type="button"
-                className="btn btn-danger agent-send-btn"
-                data-agent-stop=""
-                onClick={() => { void onAbortRun(); }}
+                className="head-btn agent-at-button"
+                data-agent-mention-btn=""
+                title="引用当前工程的骨骼、插槽或动画 (@)"
+                onClick={openMentionTrigger}
               >
-                <Icon name="stop" size={11} />
-                <span>停止</span>
+                @
               </button>
-            ) : (
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                data-agent-file-input=""
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const items = e.target.files ? snapshotFilesWithPaths(e.target.files) : [];
+                  if (items.length > 0) void addFileInputs(items);
+                  e.target.value = '';
+                }}
+              />
               <button
                 type="button"
-                className="btn btn-primary agent-send-btn"
-                data-agent-send=""
-                disabled={attachingCount > 0 || (!input.trim() && attachments.length === 0)}
-                onClick={() => { void handleSubmit(); }}
+                className="head-btn"
+                data-agent-attach-btn=""
+                title="附加图片或文件（支持 WebP 自动转 PNG、TXT/HTML 纯文本、PSD 路径）"
+                onClick={() => fileInputRef.current?.click()}
               >
-                <Icon name="send" size={12} />
-                <span>发送</span>
+                <Icon name="paperclip" size={13} />
               </button>
-            )}
+              {isRunning ? (
+                <>
+                  <AgentDeliverySplit
+                    disabled={attachingCount > 0 || (!input.trim() && attachments.length === 0)}
+                    onPick={(delivery) => { void handleSubmit(delivery); }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-danger agent-stop-btn"
+                    data-agent-stop=""
+                    title="仅停止当前这一轮回复，队列中的后续消息会保留，需手动继续"
+                    onClick={() => { void onAbortRun(); }}
+                  >
+                    <Icon name="stop" size={12} />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary agent-send-btn"
+                  data-agent-send=""
+                  disabled={attachingCount > 0 || (!input.trim() && attachments.length === 0)}
+                  onClick={() => { void handleSubmit(); }}
+                >
+                  <Icon name="send" size={12} />
+                  <span>发送</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

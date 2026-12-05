@@ -52,13 +52,37 @@ export function allowKey(e: { key: string; ctrlKey?: boolean; metaKey?: boolean;
 
 const EDIT_EVENTS = ['beforeinput', 'input', 'change', 'paste', 'cut', 'drop', 'dblclick', 'contextmenu'] as const;
 
+/** 只读守卫不适用的界面区域：AI 对话面板不触碰编辑器数据，只读期间其输入框必须保持可编辑 */
+export const READONLY_EXEMPT_SELECTOR = '.agent-dock';
+
+/** 事件目标是否位于豁免区域内。用鸭子类型判断，便于在无 DOM 的环境下单测。 */
+export function isReadonlyExemptTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as Partial<Element>).closest !== 'function') return false;
+  return (target as Element).closest(READONLY_EXEMPT_SELECTOR) !== null;
+}
+
+/**
+ * 只读期间是否拦截这次按键：Escape 与 AI 对话面板内的按键一律放行，其余按白名单。
+ * 背景：白名单不含 Backspace/Enter，若不放行，AI 持锁期间对话输入框会「能输入、删不掉、回车无效」。
+ */
+export function shouldBlockReadonlyKey(
+  e: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean },
+  target: EventTarget | null,
+): boolean {
+  if (e.key === 'Escape') return false;
+  if (isReadonlyExemptTarget(target)) return false;
+  return !allowKey(e);
+}
+
 /** 在 root 上装捕获阶段拦截：`[data-ro-block]` 区域内的编辑事件全部吞掉，控件置 disabled。返回卸载函数（完整恢复被禁用的控件）。 */
 export function installDomGuard(root: HTMLElement, notify: (action: string) => void): () => void {
   const inBlock = (t: EventTarget | null) => (t instanceof Element ? t.closest('[data-ro-block]') : null);
-  const inDocTabs = (t: EventTarget | null) => (t instanceof Element ? t.closest('.doc-tabs, [data-ai-collab-bar]') : null);
+  // 页签栏、AI 协作条与 AI 对话面板不受只读拦截：它们不修改编辑器数据
+  const inExemptArea = (t: EventTarget | null) =>
+    (t instanceof Element ? t.closest(`.doc-tabs, [data-ai-collab-bar], ${READONLY_EXEMPT_SELECTOR}`) : null);
   const stop = (event: Event) => {
     if (!readonly) return;
-    if (inDocTabs(event.target)) return;
+    if (inExemptArea(event.target)) return;
     const blockAll = event.type === 'contextmenu' || event.type === 'drop';
     if (!blockAll && !inBlock(event.target)) return;
     event.preventDefault();

@@ -204,6 +204,13 @@ export function applyStreamEventToMessages(
     return messages.map((m) => (m.id === ev.message.id ? ev.message : m));
   }
 
+  if (ev.type === 'steer_state') {
+    // 中途引导的送达状态只改标记，不改内容与位置
+    return messages.map((m) =>
+      m.id === ev.messageId && m.delivery ? { ...m, delivery: { ...m.delivery, status: ev.status } } : m,
+    );
+  }
+
   if (ev.type === 'error' && ev.messageId) {
     return messages.map((m) => {
       if (m.id !== ev.messageId) return m;

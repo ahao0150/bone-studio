@@ -1,9 +1,39 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { allowKey, allowTool, assertWritable, guard, installDomGuard, isReadonly, setReadonly } from '../src/core/readonlyGuard';
+import {
+  allowKey,
+  allowTool,
+  assertWritable,
+  guard,
+  installDomGuard,
+  isReadonly,
+  isReadonlyExemptTarget,
+  READONLY_EXEMPT_SELECTOR,
+  setReadonly,
+  shouldBlockReadonlyKey,
+} from '../src/core/readonlyGuard';
 
 afterEach(() => setReadonly(false));
 
 describe('readonly guard', () => {
+  it('keeps the AI chat panel editable while readonly (regression: Backspace/Enter were swallowed)', () => {
+    setReadonly(true);
+    const inChatInput = { closest: (sel: string) => (sel.includes(READONLY_EXEMPT_SELECTOR) ? {} : null) };
+    const outsidePanel = { closest: () => null };
+    expect(isReadonlyExemptTarget(inChatInput as unknown as EventTarget)).toBe(true);
+    expect(isReadonlyExemptTarget(outsidePanel as unknown as EventTarget)).toBe(false);
+    expect(isReadonlyExemptTarget(null)).toBe(false);
+    expect(isReadonlyExemptTarget({} as EventTarget)).toBe(false);
+
+    // 同一个 Backspace：在 AI 面板输入框内放行，在编辑器里照旧拦截
+    expect(shouldBlockReadonlyKey({ key: 'Backspace' }, inChatInput as unknown as EventTarget)).toBe(false);
+    expect(shouldBlockReadonlyKey({ key: 'Backspace' }, outsidePanel as unknown as EventTarget)).toBe(true);
+    expect(shouldBlockReadonlyKey({ key: 'Enter' }, inChatInput as unknown as EventTarget)).toBe(false);
+    expect(shouldBlockReadonlyKey({ key: 'z', ctrlKey: true }, outsidePanel as unknown as EventTarget)).toBe(true);
+    // 非只读时一律不拦截
+    setReadonly(false);
+    expect(shouldBlockReadonlyKey({ key: 'Backspace' }, outsidePanel as unknown as EventTarget)).toBe(false);
+  });
+
   it('passes through when editable', () => {
     const fn = vi.fn(() => 5);
     expect(guard('x', fn)()).toBe(5);

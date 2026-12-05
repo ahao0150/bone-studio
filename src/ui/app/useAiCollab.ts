@@ -10,7 +10,7 @@ import type { DbTextureAtlasData } from '../../core/types';
 import { parseTextureAtlas } from '../../core/parse/texture';
 import { serializeSkeletonData } from '../../core/parse/ske';
 import { restoreArmature, snapshotArmature } from '../../core/editing';
-import { allowKey, allowTool, assertWritable, installDomGuard, isReadonly, setReadonly } from '../../core/readonlyGuard';
+import { allowTool, assertWritable, guard, installDomGuard, isReadonly, setReadonly, shouldBlockReadonlyKey } from '../../core/readonlyGuard';
 import type { ToolId } from '../chrome';
 import type { ActiveAiLockInfo } from '../AiCollabBar';
 import {
@@ -698,8 +698,7 @@ export function useAiCollab({
     if (!readonlyMode) return;
     const timer = window.setInterval(enforceReadonly, 1000);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') return;
-      if (allowKey(event)) return;
+      if (!shouldBlockReadonlyKey(event, event.target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       assertWritable(`key:${event.key}`);

@@ -1052,6 +1052,7 @@
 
 .agent-mini-select {
   max-width: 112px;
+  min-width: 0;
   height: 23px;
   font-size: 11px;
   padding: 1px 4px;
@@ -1437,3 +1438,184 @@
 .agent-textarea-sm { min-height: 48px; resize: vertical; font-family: var(--mono); font-size: 11px; }
 .agent-textarea-md { min-height: 70px; resize: vertical; font-size: 11.5px; }
 .agent-textarea-lg { min-height: 88px; resize: vertical; font-size: 11.5px; }
+
+/* ---------- 运行中投递（排队 / 引导 / 立即发送）与待发送队列 ---------- */
+/* 右侧按钮组不参与收缩：空间不足时由左侧两个下拉框让位，按钮不会被挤出面板 */
+.agent-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.agent-stop-btn {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* 分裂按钮：左半「排队」是默认动作，右半箭头展开全部投递方式 */
+.agent-split-btn {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+.agent-split-main {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.agent-split-caret {
+  width: 16px;
+  height: 24px;
+  margin-left: -1px;
+  padding: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.agent-delivery-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 238px;
+  padding: 5px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-float);
+}
+.agent-delivery-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-bright);
+  text-align: left;
+  cursor: pointer;
+}
+.agent-delivery-item:hover { background: var(--accent-bg); }
+.agent-delivery-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.agent-delivery-label { font-size: 11.5px; font-weight: 600; }
+.agent-delivery-hint { font-size: 10px; line-height: 1.35; color: var(--text-dim); }
+.agent-delivery-keys {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-mute);
+  white-space: nowrap;
+}
+
+.agent-queue-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.agent-queue-bar[data-queue-paused='1'] { border-color: var(--accent-border); }
+.agent-queue-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+.agent-queue-title { font-size: 11px; font-weight: 600; color: var(--text-bright); }
+.agent-queue-hint {
+  overflow: hidden;
+  color: var(--text-mute);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-queue-pause-note { font-size: 10.5px; color: var(--accent-soft); }
+.agent-queue-btn {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 10.5px;
+}
+.agent-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+}
+.agent-queue-index {
+  min-width: 12px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-mute);
+}
+.agent-queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-bright);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-queue-act {
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.agent-queue-act:hover:not(:disabled) { color: var(--text-bright); border-color: var(--accent-border); }
+.agent-queue-act:disabled { opacity: 0.5; cursor: default; }
+.agent-queue-act.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  padding: 0;
+}
+
+/* 中途引导消息的送达徽标（用户气泡下方） */
+.agent-delivery {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--text-mute);
+}
+.agent-delivery.status-pending { color: var(--accent-soft); }
+
+/* 输出速度：流式阶段显示在状态行，结束后并入用量行 */
+.agent-rate {
+  margin-left: 2px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-bright);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

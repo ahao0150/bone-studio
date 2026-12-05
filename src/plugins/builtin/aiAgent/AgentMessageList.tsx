@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatAttachmentSize, getAttachmentExtLabel } from '../../../agent/attachments';
+import { formatTokensPerSecond } from '../../../agent/tokenRate';
 import type {
+  AgentTokenRateEvent,
   ApprovalDecision,
   ChatAttachment,
   ChatMessage,
+  MessageDelivery,
   MessagePart,
   PendingApproval,
   PendingAsk,
@@ -11,7 +14,14 @@ import type {
 } from '../../../agent/types';
 import { Icon } from '../../../ui/icons';
 import { TextPartBlock, ThinkingPartBlock, ToolCallCard } from './AgentTurnParts';
-import { formatToolDisplay, normalizeMessageParts } from './streamParts';
+import { formatDuration, formatToolDisplay, normalizeMessageParts } from './streamParts';
+
+/** 中途引导消息的送达状态文案（借鉴 ZCode：pending → guided / discarded） */
+const DELIVERY_LABEL: Record<MessageDelivery['status'], string> = {
+  pending: '等待引导当前任务…',
+  guided: '已引导对话',
+  discarded: '未送达（当前回复已结束）',
+};
 
 const STARTER_PROMPTS = [
   {
@@ -241,6 +251,26 @@ function resolveRunningStageLabel(msg: ChatMessage): string {
   return '正在思考与生成…';
 }
 
+/** 最后一个分段仍在流式输出（思考或正文）时才展示实时速度；工具执行等阶段的读数已经过期 */
+function isStreamingOutput(msg: ChatMessage): boolean {
+  const parts = normalizeMessageParts(msg);
+  const last = parts[parts.length - 1];
+  return Boolean(last && (last.type === 'thinking' || last.type === 'text') && last.status === 'streaming');
+}
+
+/** 回复结束后的用量行：累计 token、本轮输出速度与纯生成时长 */
+function usageLine(msg: ChatMessage): string | null {
+  const parts: string[] = [];
+  if (msg.usage && msg.usage.totalTokens > 0) {
+    parts.push(`Tokens: ${msg.usage.input} in / ${msg.usage.output} out`);
+  }
+  if (msg.stats) {
+    parts.push(`${formatTokensPerSecond(msg.stats.tokensPerSecond)} tok/s${msg.stats.estimated ? '（估算）' : ''}`);
+    parts.push(`生成 ${formatDuration(msg.stats.generationMs)}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 export interface AgentMessageListProps {
   sessionId: string | null;
   messages: ChatMessage[];
@@ -250,6 +280,8 @@ export interface AgentMessageListProps {
   chatError: string | null;
   mcpConnectedCount: number;
   hasApiKey: boolean;
+  /** 最近一次输出速度读数；只在流式输出阶段用于状态行 */
+  tokenRate: AgentTokenRateEvent | null;
   onPickStarter: (prompt: string) => void;
   onOpenSettings: (tab?: 'models' | 'mcp' | 'prompt') => void;
   onApprove: (approvalId: string, decision: ApprovalDecision) => void;
@@ -265,6 +297,7 @@ export function AgentMessageList({
   chatError,
   mcpConnectedCount,
   hasApiKey,
+  tokenRate,
   onPickStarter,
   onOpenSettings,
   onApprove,
@@ -399,6 +432,13 @@ export function AgentMessageList({
 
           {messages.map((msg, msgIdx) => {
             const isLastRunning = isRunning && msgIdx === messages.length - 1 && msg.role === 'assistant';
+            const liveRate = isLastRunning
+              && tokenRate?.phase === 'streaming'
+              && tokenRate.messageId === msg.id
+              && isStreamingOutput(msg)
+              ? tokenRate
+              : null;
+            const usageText = msg.role === 'assistant' ? usageLine(msg) : null;
             return (
               <div
                 key={msg.id}
@@ -456,7 +496,18 @@ export function AgentMessageList({
                     })()}
                     {msg.text && <div className="agent-user-text">{msg.text}</div>}
                   </div>
-                ) : (
+                ) : null}
+                {/* 中途引导的送达状态：气泡下方的小字徽标 */}
+                {msg.role === 'user' && msg.delivery?.kind === 'steer' && (
+                  <div
+                    className={`agent-delivery status-${msg.delivery.status}`}
+                    data-agent-msg-delivery={msg.delivery.status}
+                  >
+                    <Icon name={msg.delivery.status === 'pending' ? 'clock' : msg.delivery.status === 'guided' ? 'check' : 'alert'} size={10} />
+                    <span>{DELIVERY_LABEL[msg.delivery.status]}</span>
+                  </div>
+                )}
+                {msg.role === 'assistant' && (
                   <div className="agent-assistant-turn">
                     {renderOrderedParts(msg, setLightboxSrc)}
 
@@ -464,6 +515,16 @@ export function AgentMessageList({
                       <div className="agent-typing" data-agent-stage-status="">
                         <span className="agent-dot-pulse" />
                         <span>{resolveRunningStageLabel(msg)}</span>
+                        {liveRate && (
+                          <span
+                            className="agent-rate"
+                            data-agent-token-rate=""
+                            data-rate-phase="streaming"
+                            title={`实时输出速度（估算，已输出约 ${liveRate.estimatedTokens} token）`}
+                          >
+                            ≈ {formatTokensPerSecond(liveRate.tokensPerSecond)} tok/s
+                          </span>
+                        )}
                       </div>
                     )}
 
@@ -474,9 +535,9 @@ export function AgentMessageList({
                       </div>
                     )}
 
-                    {msg.usage && msg.usage.totalTokens > 0 && !isLastRunning && (
-                      <div className="agent-usage-line">
-                        Tokens: {msg.usage.input} in / {msg.usage.output} out
+                    {!isLastRunning && usageText && (
+                      <div className="agent-usage-line" data-agent-usage-line="">
+                        {usageText}
                       </div>
                     )}
                   </div>

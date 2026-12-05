@@ -130,6 +130,9 @@ export function AgentDockSlot({
         mentionItems={mentionItems}
         pendingDraft={dock.pendingDraft}
         onConsumePendingDraft={dock.consumePendingDraft}
+        queue={dock.queue}
+        tokenRate={dock.tokenRate}
+        onQueueAction={dock.queueAction}
         settingsOpen={dock.settingsOpen}
         settingsTab={dock.settingsTab}
         onOpenSettings={(tab = 'models') => {

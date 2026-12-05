@@ -15,7 +15,12 @@ import { AgentConfigStore } from './configStore';
 import { AgentSessionStore, deriveSessionTitle } from './sessionStore';
 import { buildSystemPrompt } from './systemPrompt';
 import { createThinkTagSplitter } from './thinkSplitter';
+import { TokenRateTracker } from './tokenRate';
+import { pauseQueueAfterRun, resolveDelivery, RunQueue, type RunEndReason } from './runQueue';
 import type {
+  AgentDelivery,
+  AgentQueueAction,
+  AgentQueueState,
   AgentSessionData,
   AgentStreamEvent,
   ApprovalDecision,
@@ -27,9 +32,38 @@ import type {
   ModelProfile,
   PendingApproval,
   PendingAsk,
+  QueuedInput,
   ToolCallImage,
   ToolCallState,
 } from './types';
+
+/** 一次运行的用户输入（直接发送、队列续发、抢占发送共用） */
+export interface AgentRunInput {
+  sessionId: string;
+  prompt: string;
+  attachments?: ChatAttachment[];
+  profileId?: string;
+  editorContext?: EditorContextSnapshot | null;
+}
+
+export type SendChatResult =
+  | { ok: true; delivery: 'started'; userMessageId: string; assistantMessageId: string }
+  | { ok: true; delivery: 'queued'; userMessageId: string; queueItemId: string }
+  | { ok: true; delivery: 'steered'; userMessageId: string; assistantMessageId: string };
+
+/** 「立即发送」等待旧轮收尾的上限；超时则报错并保留输入，不强行并发开新轮 */
+const PREEMPT_WAIT_MS = 10_000;
+/** 输出速度采样间隔 */
+const TOKEN_RATE_INTERVAL_MS = 500;
+/** 估算校准比的合法区间，防止个别异常用量把估算带偏 */
+const CALIBRATION_MIN = 0.3;
+const CALIBRATION_MAX = 3;
+/** 累计估算 token 达到该值才用实际用量校准估算系数 */
+const CALIBRATION_MIN_TOKENS = 40;
+
+function normalizePathKey(p: string): string {
+  return process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p);
+}
 
 export interface AgentRuntimeOptions {
   configStore: AgentConfigStore;
@@ -54,6 +88,22 @@ interface ActiveRunState {
     info: PendingAsk;
     resolve: (answer: AskUserAnswer) => void;
   } | null;
+  /** 会话存储引用；引导消息要插在 assistant 消息之前持久化 */
+  session: AgentSessionData;
+  profile: ModelProfile;
+  /** 'user_stop'：用户点停止（队列暂停）；'preempt'：被「立即发送」抢占（队列保留并照常续发） */
+  abortReason?: 'user_stop' | 'preempt';
+  /** pi 主循环已发出 agent_end：此后到达的引导不会再被排空 */
+  loopEnded: boolean;
+  /** 本次运行收尾（含持久化）后 resolve，供「立即发送」等待旧轮退出 */
+  idle: Promise<void>;
+  resolveIdle: () => void;
+  /** 已提交但尚未送达模型的中途引导（按 pi 消息 timestamp 对应） */
+  pendingSteers: { messageId: string; timestamp: number; message: ChatMessage }[];
+  /** 中途引导的最终去向；收尾时同步到持久化副本 */
+  steerStatus: Map<string, 'guided' | 'discarded'>;
+  /** 随消息附带过的本地路径；工作区外读取这些路径不触发审批 */
+  attachedPathKeys: Set<string>;
 }
 
 function isLocalBaseUrl(url: string): boolean {
@@ -268,8 +318,27 @@ export class AgentRuntime {
   private readonly options: AgentRuntimeOptions;
   private readonly listeners = new Map<string, Set<(ev: AgentStreamEvent) => void>>();
   private readonly activeRuns = new Map<string, ActiveRunState>();
+  /** 正在做首次 MCP 同步的会话：这段时间 run 尚未登记，需计入「忙碌」 */
+  private readonly startingRuns = new Set<string>();
+  /** 各会话待发送队列（仅当前进程内存，不跨进程恢复） */
+  private readonly queues = new Map<string, RunQueue>();
+  /** 各模型「实际输出 token ÷ 估算 token」的校准比，让流式估算逐轮逼近真实值 */
+  private readonly tokenCalibration = new Map<string, number>();
   private readonly sessionApprovedKeys = new Map<string, Set<string>>();
   private mcpSynced = false;
+
+  private queueOf(sessionId: string): RunQueue {
+    let queue = this.queues.get(sessionId);
+    if (!queue) {
+      queue = new RunQueue();
+      this.queues.set(sessionId, queue);
+    }
+    return queue;
+  }
+
+  private isBusy(sessionId: string): boolean {
+    return this.activeRuns.has(sessionId) || this.startingRuns.has(sessionId);
+  }
 
   constructor(options: AgentRuntimeOptions) {
     this.options = options;
@@ -299,9 +368,11 @@ export class AgentRuntime {
   }
 
   getSnapshot(sessionId: string): AgentStreamEvent | null {
-    const session = this.options.sessionStore.get(sessionId);
-    if (!session) return null;
+    const stored = this.options.sessionStore.get(sessionId);
+    if (!stored) return null;
+    // 运行中优先用内存副本：其中的中途引导状态比磁盘上的更实时
     const active = this.activeRuns.get(sessionId);
+    const session = active?.session ?? stored;
     const mergedSession: AgentSessionData = active
       ? { ...session, messages: [...session.messages, active.assistantMsg] }
       : session;
@@ -311,6 +382,7 @@ export class AgentRuntime {
       isRunning: Boolean(active?.isRunning),
       pendingApproval: active?.pendingApproval?.info ?? null,
       pendingAsk: active?.pendingAsk?.info ?? null,
+      queue: this.queueOf(sessionId).snapshot(),
     };
   }
 
@@ -340,9 +412,10 @@ export class AgentRuntime {
     return set;
   }
 
-  abortSession(sessionId: string): boolean {
+  abortSession(sessionId: string, reason: 'user_stop' | 'preempt' = 'user_stop'): boolean {
     const active = this.activeRuns.get(sessionId);
     if (!active) return false;
+    active.abortReason = reason;
     if (active.pendingAsk) {
       const pendingAsk = active.pendingAsk;
       active.pendingAsk = null;
@@ -389,17 +462,250 @@ export class AgentRuntime {
     return true;
   }
 
-  async sendChat(params: {
-    sessionId: string;
-    prompt: string;
-    attachments?: ChatAttachment[];
-    profileId?: string;
-    editorContext?: EditorContextSnapshot | null;
-  }): Promise<{ ok: true; userMessageId: string; assistantMessageId: string }> {
+  /** 发送前置校验：须在任何中止动作之前完成，避免停掉旧轮才发现发不出 */
+  private assertCanSend(sessionId: string, profileId?: string): ModelProfile {
+    const session = this.options.sessionStore.get(sessionId);
+    if (!session) throw new Error('会话不存在');
+    const profile = this.options.configStore.getActiveProfile(profileId || session.profileId);
+    if (!profile) throw new Error('未找到可用模型配置');
+    if (!resolveEffectiveApiKey(profile)) {
+      throw new Error(`模型「${profile.name}」尚未配置 API Key，请点击右上角设置填写`);
+    }
+    return profile;
+  }
+
+  /**
+   * 统一发送入口：按 `delivery` 与当前是否运行中裁决去向。
+   * 空闲一律直接开新轮；运行中 `auto`/`queue` 入队，`steer` 引导当前轮，`now` 抢占开新轮。
+   */
+  async sendChat(params: AgentRunInput & { delivery?: AgentDelivery }): Promise<SendChatResult> {
+    const { sessionId } = params;
+    const delivery = resolveDelivery(params.delivery ?? 'auto', this.isBusy(sessionId));
+
+    if (delivery === 'queue') {
+      this.assertCanSend(sessionId, params.profileId);
+      const item: QueuedInput = {
+        id: `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        sessionId,
+        createdAt: Date.now(),
+        text: params.prompt,
+        attachments: params.attachments ?? [],
+        profileId: params.profileId,
+        editorContext: params.editorContext,
+      };
+      const queue = this.queueOf(sessionId);
+      queue.add(item);
+      this.emit(sessionId, { type: 'queue_updated', queue: queue.snapshot() });
+      return { ok: true, delivery: 'queued', userMessageId: item.id, queueItemId: item.id };
+    }
+
+    if (delivery === 'steer') return this.steerRun(params);
+    if (delivery === 'now') return this.preemptAndStart(params);
+    return this.startRun(params);
+  }
+
+  /** 「引导当前任务」：进入 pi 的 steering 队列，在当前轮下一个安全边界（工具批次之后）注入 */
+  private async steerRun(params: AgentRunInput): Promise<SendChatResult> {
+    const { sessionId, prompt, attachments = [] } = params;
+    this.assertCanSend(sessionId, params.profileId);
+    const active = this.activeRuns.get(sessionId);
+    if (!active || active.loopEnded) {
+      // 本轮已不会再排空引导：退化为排队，由收尾逻辑续发
+      return this.sendChat({ ...params, delivery: 'queue' });
+    }
+    const profile = active.profile;
+    const normalized = this.normalizeAttachments(attachments);
+    const { textNotes, images } = buildAttachmentLlmBlocks(normalized, profile.supportsImage);
+    const body = [prompt.trim(), ...textNotes].filter(Boolean).join('\n\n') || '请查看附带内容并协助处理。';
+
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      role: 'user',
+      createdAt: Date.now(),
+      text: prompt,
+      attachments: normalized.length > 0 ? normalized : undefined,
+      delivery: { kind: 'steer', status: 'pending', targetMessageId: active.assistantMsg.id },
+    };
+    // 中途消息在当前 assistant 消息之前持久化：重建上下文时模型看到的是「两条用户输入 → 一条回复」
+    active.session.messages.push(userMsg);
+    this.options.sessionStore.save(active.session);
+    for (const att of normalized) {
+      if (att.path?.trim()) active.attachedPathKeys.add(normalizePathKey(att.path.trim()));
+    }
+    this.emit(sessionId, { type: 'message_start', message: userMsg });
+
+    // 仅发给模型的投影带中途提示，存储与界面始终是原文
+    active.agent.steer({
+      role: 'user',
+      content: [
+        { type: 'text', text: `用户在你工作期间发来了一条新消息：\n${body}\n\n这是用户对当前任务的中途补充，请在继续本轮工作时一并处理。` },
+        ...images,
+      ],
+      timestamp: userMsg.createdAt,
+    });
+    active.pendingSteers.push({ messageId: userMsg.id, timestamp: userMsg.createdAt, message: userMsg });
+    return { ok: true, delivery: 'steered', userMessageId: userMsg.id, assistantMessageId: active.assistantMsg.id };
+  }
+
+  /** 「立即发送」：中止当前回复，等旧轮收尾后以普通消息开新轮（队列中原有项保留） */
+  private async preemptAndStart(input: AgentRunInput): Promise<SendChatResult> {
+    this.assertCanSend(input.sessionId, input.profileId);
+    const active = this.activeRuns.get(input.sessionId);
+    if (active) {
+      this.abortSession(input.sessionId, 'preempt');
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<'timeout'>((done) => {
+        timer = setTimeout(() => done('timeout'), PREEMPT_WAIT_MS);
+      });
+      try {
+        const outcome = await Promise.race([active.idle.then(() => 'idle' as const), timeout]);
+        if (outcome === 'timeout') throw new Error('当前回复未能及时停止，请稍后重试');
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return this.startRun(input);
+  }
+
+  /**
+   * 待发送队列操作：`remove` 移回输入框 / `resume` 继续 / `send_now` 立即发送 / `clear` 清空。
+   * 返回是否实际生效（目标项已不在队列时为 false，前端据此决定要不要把内容移回输入框）。
+   */
+  async queueAction(sessionId: string, action: AgentQueueAction, itemId?: string): Promise<boolean> {
+    const queue = this.queues.get(sessionId);
+    if (!queue) return false;
+    if (action === 'clear') {
+      queue.clear();
+      queue.resume();
+      this.emit(sessionId, { type: 'queue_updated', queue: queue.snapshot() });
+      return true;
+    }
+    if (action === 'resume') {
+      queue.resume();
+      this.emit(sessionId, { type: 'queue_updated', queue: queue.snapshot() });
+      await this.drainQueue(sessionId);
+      return true;
+    }
+    if (!itemId) return false;
+    const entry = queue.remove(itemId);
+    if (!entry) return false;
+    this.emit(sessionId, { type: 'queue_updated', queue: queue.snapshot() });
+    if (action === 'remove') return true;
+
+    const { item } = entry;
+    try {
+      await this.preemptAndStart({
+        sessionId,
+        prompt: item.text,
+        attachments: item.attachments,
+        profileId: item.profileId,
+        editorContext: item.editorContext,
+      });
+    } catch (err) {
+      // 失败时原项原位放回，字段不变
+      queue.restore(entry);
+      this.emit(sessionId, { type: 'queue_updated', queue: queue.snapshot() });
+      throw err;
+    }
+    return true;
+  }
+
+  /** 待发送队列快照（无队列的会话返回空队列，不创建条目） */
+  getQueue(sessionId: string): AgentQueueState {
+    const queue = this.queues.get(sessionId);
+    return queue ? queue.snapshot() : { items: [], paused: false };
+  }
+
+  /** 删除会话时一并丢弃其待发送队列 */
+  discardQueue(sessionId: string): void {
+    this.queues.delete(sessionId);
+  }
+
+  /** 取队首开新轮；暂停或忙碌时不动作，启动失败则原位放回并暂停队列 */
+  private async drainQueue(sessionId: string): Promise<void> {
+    const queue = this.queues.get(sessionId);
+    if (!queue || !queue.canAutoDrain() || this.isBusy(sessionId)) return;
+    const entry = queue.takeFirst();
+    if (!entry) return;
+    this.emit(sessionId, { type: 'queue_updated', queue: queue.snapshot() });
+    const { item } = entry;
+    try {
+      await this.startRun({
+        sessionId,
+        prompt: item.text,
+        attachments: item.attachments,
+        profileId: item.profileId,
+        editorContext: item.editorContext,
+      });
+    } catch (err) {
+      queue.restore(entry);
+      queue.pause('error');
+      this.emit(sessionId, { type: 'queue_updated', queue: queue.snapshot() });
+      this.emit(sessionId, { type: 'error', error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  /** 本轮收尾后的队列处置：手动停止/出错则暂停保留；被抢占时由抢占方接手，不在这里续发 */
+  private afterRunEnd(sessionId: string, reason: RunEndReason): void {
+    const queue = this.queues.get(sessionId);
+    if (!queue || queue.length === 0) return;
+    const pauseReason = pauseQueueAfterRun(reason);
+    if (pauseReason) queue.pause(pauseReason);
+    if (queue.isPaused || reason === 'preempt') {
+      if (pauseReason) this.emit(sessionId, { type: 'queue_updated', queue: queue.snapshot() });
+      return;
+    }
+    void this.drainQueue(sessionId);
+  }
+
+  /** 文本附件落盘暂存、路径归一化；直接发送、队列续发与中途引导共用 */
+  private normalizeAttachments(attachments: ChatAttachment[]): ChatAttachment[] {
+    return attachments.map((att): ChatAttachment => {
+      if (att.kind === 'image') {
+        const normMime = normalizeVisionImageMime(att.mimeType);
+        return {
+          ...att,
+          mimeType: normMime ?? att.mimeType,
+        };
+      }
+      if (att.kind === 'text') {
+        let stagedPath = att.path?.trim() || undefined;
+        const rawText = typeof att.textContent === 'string' ? att.textContent : '';
+        if (!stagedPath && rawText && this.options.attachmentsDir) {
+          try {
+            mkdirSync(this.options.attachmentsDir, { recursive: true });
+            const safeName = sanitizeAttachmentFileName(att.name || 'attachment.txt');
+            const outPath = join(
+              this.options.attachmentsDir,
+              `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}_${safeName}`,
+            );
+            writeFileSync(outPath, rawText, 'utf8');
+            stagedPath = outPath;
+          } catch {
+            /* 写入暂存失败时继续走纯文本内联 */
+          }
+        }
+        const overStored = rawText.length > MAX_STORED_TEXT_CHARS;
+        return {
+          ...att,
+          path: stagedPath,
+          textContent: overStored ? rawText.slice(0, MAX_STORED_TEXT_CHARS) : rawText || undefined,
+          truncated: Boolean(att.truncated) || overStored || undefined,
+        };
+      }
+      return {
+        ...att,
+        path: att.path?.trim() || undefined,
+      };
+    });
+  }
+
+  /** 空闲时直接开新轮（`sendChat` 的主体；运行中调用会被拒绝） */
+  private async startRun(params: AgentRunInput): Promise<Extract<SendChatResult, { delivery: 'started' }>> {
     const { sessionId, prompt, attachments = [], profileId, editorContext } = params;
     const session = this.options.sessionStore.get(sessionId);
     if (!session) throw new Error('会话不存在');
-    if (this.activeRuns.has(sessionId)) throw new Error('当前会话正在生成中，请等待完成或先停止');
+    if (this.isBusy(sessionId)) throw new Error('当前会话正在生成中，请等待完成或先停止');
 
     const config = this.options.configStore.get();
     const profile = this.options.configStore.getActiveProfile(profileId || session.profileId);
@@ -409,7 +715,15 @@ export class AgentRuntime {
       throw new Error(`模型「${profile.name}」尚未配置 API Key，请点击右上角设置填写`);
     }
 
-    await this.ensureMcpSynced();
+    if (!this.mcpSynced) {
+      // 首次 MCP 同步是真正的异步窗口：先登记为「启动中」，避免并发请求同时开两个 run
+      this.startingRuns.add(sessionId);
+      try {
+        await this.ensureMcpSynced();
+      } finally {
+        this.startingRuns.delete(sessionId);
+      }
+    }
 
     const requestUserInput = async (req: AskUserRequest): Promise<AskUserAnswer> => {
       const askId = `ask_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -456,51 +770,13 @@ export class AgentRuntime {
       ...exposedMcp.map((m) => m.tool),
     ];
 
-    const normalizedAttachments: ChatAttachment[] = attachments.map((att): ChatAttachment => {
-      if (att.kind === 'image') {
-        const normMime = normalizeVisionImageMime(att.mimeType);
-        return {
-          ...att,
-          mimeType: normMime ?? att.mimeType,
-        };
-      }
-      if (att.kind === 'text') {
-        let stagedPath = att.path?.trim() || undefined;
-        const rawText = typeof att.textContent === 'string' ? att.textContent : '';
-        if (!stagedPath && rawText && this.options.attachmentsDir) {
-          try {
-            mkdirSync(this.options.attachmentsDir, { recursive: true });
-            const safeName = sanitizeAttachmentFileName(att.name || 'attachment.txt');
-            const outPath = join(
-              this.options.attachmentsDir,
-              `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}_${safeName}`,
-            );
-            writeFileSync(outPath, rawText, 'utf8');
-            stagedPath = outPath;
-          } catch {
-            /* 写入暂存失败时继续走纯文本内联 */
-          }
-        }
-        const overStored = rawText.length > MAX_STORED_TEXT_CHARS;
-        return {
-          ...att,
-          path: stagedPath,
-          textContent: overStored ? rawText.slice(0, MAX_STORED_TEXT_CHARS) : rawText || undefined,
-          truncated: Boolean(att.truncated) || overStored || undefined,
-        };
-      }
-      return {
-        ...att,
-        path: att.path?.trim() || undefined,
-      };
-    });
+    const normalizedAttachments = this.normalizeAttachments(attachments);
 
-    const normalizeKey = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
     const attachedPathKeys = new Set<string>();
     const collectAttachedPaths = (list?: ChatAttachment[]) => {
       for (const item of list ?? []) {
         if (item.path && item.path.trim()) {
-          attachedPathKeys.add(normalizeKey(item.path.trim()));
+          attachedPathKeys.add(normalizePathKey(item.path.trim()));
         }
       }
     };
@@ -548,6 +824,12 @@ export class AgentRuntime {
     let activeThinking: { id: string; startedAt: number } | null = null;
     let activeTextId: string | null = null;
     const thinkSplitter = createThinkTagSplitter();
+    // 输出速度：本次请求的首 token 时刻 / 各次请求纯生成时长累计 / 估算校准比
+    const calibration = this.tokenCalibration.get(profile.id) ?? 1;
+    const tokenTracker = new TokenRateTracker();
+    let turnFirstTokenAt: number | null = null;
+    let generationMs = 0;
+    let estimatedTotal = 0;
 
     const closeActiveThinking = () => {
       if (!activeThinking) return;
@@ -708,6 +990,8 @@ export class AgentRuntime {
         messages: chatHistoryToLlmMessages(historyMessages, profile.supportsImage),
       },
       getApiKey: () => apiKey,
+      // 同一安全边界把已等待的引导按提交顺序一次全部注入
+      steeringMode: 'all',
       convertToLlm: (msgs: AgentMessage[]): Message[] =>
         msgs.filter(
           (m): m is Message => m.role === 'user' || m.role === 'assistant' || m.role === 'toolResult',
@@ -724,7 +1008,7 @@ export class AgentRuntime {
           const inAttachmentsDir = Boolean(
             this.options.attachmentsDir && isPathInside(this.options.attachmentsDir, targetAbs),
           );
-          if (inAttachmentsDir || attachedPathKeys.has(normalizeKey(targetAbs))) {
+          if (inAttachmentsDir || attachedPathKeys.has(normalizePathKey(targetAbs))) {
             outOfWorkspace = false;
           }
         }
@@ -811,6 +1095,7 @@ export class AgentRuntime {
       },
     });
 
+    let markIdle: () => void = () => undefined;
     const activeRun: ActiveRunState = {
       sessionId,
       agent,
@@ -818,12 +1103,65 @@ export class AgentRuntime {
       isRunning: true,
       pendingApproval: null,
       pendingAsk: null,
+      session,
+      profile,
+      loopEnded: false,
+      idle: new Promise<void>((done) => {
+        markIdle = done;
+      }),
+      resolveIdle: () => markIdle(),
+      pendingSteers: [],
+      steerStatus: new Map(),
+      attachedPathKeys,
     };
     this.activeRuns.set(sessionId, activeRun);
 
+    // 流式阶段每 500ms 推一次滑动窗口估算；工具执行等无输出阶段不推送
+    let lastRateLabel = '';
+    const rateTimer = setInterval(() => {
+      if (turnFirstTokenAt === null || this.activeRuns.get(sessionId) !== activeRun) return;
+      const raw = tokenTracker.rate(Date.now());
+      if (raw === null) return;
+      const tokensPerSecond = raw * calibration;
+      const label = tokensPerSecond.toFixed(1);
+      if (label === lastRateLabel) return;
+      lastRateLabel = label;
+      this.emit(sessionId, {
+        type: 'token_rate',
+        messageId: assistantMsg.id,
+        estimatedTokens: Math.round(tokenTracker.tokens * calibration),
+        tokensPerSecond,
+        phase: 'streaming',
+      });
+    }, TOKEN_RATE_INTERVAL_MS);
+
     const unsubscribe = agent.subscribe((ev: AgentEvent) => {
+      // pi 排空 steering 队列时原样发出 user 消息事件：据此把中途引导标记为「已送达」
+      if (ev.type === 'message_start' && ev.message.role === 'user') {
+        const idx = activeRun.pendingSteers.findIndex((s) => s.timestamp === (ev.message as { timestamp?: number }).timestamp);
+        if (idx < 0) return;
+        const [steered] = activeRun.pendingSteers.splice(idx, 1);
+        steered.message.delivery = { kind: 'steer', status: 'guided', targetMessageId: assistantMsg.id };
+        activeRun.steerStatus.set(steered.messageId, 'guided');
+        this.emit(sessionId, { type: 'steer_state', messageId: steered.messageId, status: 'guided', targetMessageId: assistantMsg.id });
+        return;
+      }
+      if (ev.type === 'agent_end') {
+        activeRun.loopEnded = true;
+        return;
+      }
+      if (ev.type === 'turn_start') {
+        turnFirstTokenAt = null;
+        return;
+      }
+
       if (ev.type === 'message_update' && ev.message.role === 'assistant') {
         const sub = ev.assistantMessageEvent;
+        if (sub.type === 'thinking_delta' || sub.type === 'text_delta' || sub.type === 'toolcall_delta') {
+          const now = Date.now();
+          if (turnFirstTokenAt === null) turnFirstTokenAt = now;
+          tokenTracker.addDelta(sub.delta, now);
+        }
         if (sub.type === 'thinking_start') {
           closeActiveText();
         } else if (sub.type === 'thinking_delta' && sub.delta) {
@@ -895,12 +1233,22 @@ export class AgentRuntime {
         flushThinkSplitter();
         closeActiveThinking();
         closeActiveText();
+        // 结算这次模型请求的纯生成时长与估算 token（工具执行等待不计入）
+        if (turnFirstTokenAt !== null) {
+          generationMs += Date.now() - turnFirstTokenAt;
+          turnFirstTokenAt = null;
+        }
+        estimatedTotal += tokenTracker.tokens;
+        tokenTracker.reset();
         if (ev.message.role === 'assistant') {
           if (ev.message.usage) {
+            // 累计整条回复（可能含多次模型请求）的用量
+            const u = ev.message.usage;
+            const prev = assistantMsg.usage ?? { input: 0, output: 0, totalTokens: 0 };
             assistantMsg.usage = {
-              input: ev.message.usage.input ?? 0,
-              output: ev.message.usage.output ?? 0,
-              totalTokens: ev.message.usage.totalTokens ?? 0,
+              input: prev.input + (u.input ?? 0),
+              output: prev.output + (u.output ?? 0),
+              totalTokens: prev.totalTokens + (u.totalTokens ?? 0),
             };
           }
           if (ev.message.stopReason === 'error' && ev.message.errorMessage) {
@@ -924,21 +1272,71 @@ export class AgentRuntime {
         if (!assistantMsg.error) assistantMsg.error = msg;
         this.emit(sessionId, { type: 'error', messageId: assistantMsg.id, error: msg });
       } finally {
+        clearInterval(rateTimer);
+        // 异常退出可能没有 turn_end：把进行中的流式阶段补结算进来
+        if (turnFirstTokenAt !== null) {
+          generationMs += Date.now() - turnFirstTokenAt;
+          turnFirstTokenAt = null;
+          estimatedTotal += tokenTracker.tokens;
+        }
+        // 尚未送达的中途引导：本轮已结束，标记为未送达（消息本身已持久化，不会丢）
+        for (const steered of activeRun.pendingSteers) {
+          activeRun.steerStatus.set(steered.messageId, 'discarded');
+          this.emit(sessionId, { type: 'steer_state', messageId: steered.messageId, status: 'discarded', targetMessageId: assistantMsg.id });
+        }
+        activeRun.pendingSteers = [];
         unsubscribe();
+        agent.clearAllQueues();
         flushThinkSplitter();
         closeActiveThinking();
         closeActiveText();
+
+        // 本轮速度：优先服务商报告的输出 token，缺失时退回估算
+        const reportedOutput = assistantMsg.usage?.output ?? 0;
+        const finalTokens = reportedOutput > 0 ? reportedOutput : Math.round(estimatedTotal * calibration);
+        if (generationMs > 0 && finalTokens > 0) {
+          const tokensPerSecond = finalTokens / (generationMs / 1000);
+          assistantMsg.stats = {
+            outputTokens: finalTokens,
+            generationMs: Math.round(generationMs),
+            tokensPerSecond,
+            estimated: reportedOutput <= 0,
+          };
+          this.emit(sessionId, {
+            type: 'token_rate',
+            messageId: assistantMsg.id,
+            estimatedTokens: finalTokens,
+            tokensPerSecond,
+            phase: 'final',
+          });
+        }
+        // 用本轮实测（报告值 ÷ 原始估算）校准系数，供同模型下一轮的流式估算
+        if (reportedOutput > 0 && estimatedTotal >= CALIBRATION_MIN_TOKENS) {
+          const ratio = Math.min(CALIBRATION_MAX, Math.max(CALIBRATION_MIN, reportedOutput / estimatedTotal));
+          const prevRatio = this.tokenCalibration.get(profile.id);
+          this.tokenCalibration.set(profile.id, prevRatio === undefined ? ratio : prevRatio * 0.6 + ratio * 0.4);
+        }
+
         const latest = this.options.sessionStore.get(sessionId) ?? session;
+        // 磁盘副本上的中途引导状态停留在提交时，按最终去向同步
+        for (const [messageId, status] of activeRun.steerStatus) {
+          const storedMsg = latest.messages.find((m) => m.id === messageId);
+          if (storedMsg) storedMsg.delivery = { kind: 'steer', status, targetMessageId: assistantMsg.id };
+        }
         latest.messages.push(assistantMsg);
         this.options.sessionStore.save(latest);
         this.activeRuns.delete(sessionId);
+        activeRun.resolveIdle();
         this.emit(sessionId, { type: 'turn_done', message: assistantMsg, sessionTitle: latest.title });
         this.emit(sessionId, { type: 'run_state', isRunning: false });
+        const reason: RunEndReason = activeRun.abortReason ?? (assistantMsg.error ? 'error' : 'completed');
+        this.afterRunEnd(sessionId, reason);
       }
     })();
 
     return {
       ok: true,
+      delivery: 'started',
       userMessageId: userMsg.id,
       assistantMessageId: assistantMsg.id,
     };
@@ -1050,6 +1448,7 @@ export class AgentRuntime {
       this.abortSession(id);
     }
     this.activeRuns.clear();
+    this.queues.clear();
     await this.options.mcpHub.dispose();
   }
 }

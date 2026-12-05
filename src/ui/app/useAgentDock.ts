@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentConfig,
+  AgentDelivery,
+  AgentQueueAction,
+  AgentQueueState,
   AgentSessionSummary,
   AgentStreamEvent,
+  AgentTokenRateEvent,
   ApprovalDecision,
   ChatAttachment,
   ChatMessage,
@@ -16,6 +20,11 @@ import type {
 import { formatSlotMentionTokens } from '../../plugins/builtin/aiAgent/AgentMentionMenu';
 import { applyStreamEventToMessages } from '../../plugins/builtin/aiAgent/streamParts';
 import { useStoredSize } from '../Sash';
+
+/** 最近一次输出速度读数（流式估算或本轮准确值） */
+export type AgentTokenRate = AgentTokenRateEvent;
+
+const EMPTY_QUEUE: AgentQueueState = { items: [], paused: false };
 
 export interface UseAgentDockParams {
   enabled: boolean;
@@ -51,6 +60,9 @@ export function useAgentDock(params: UseAgentDockParams) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'models' | 'mcp' | 'prompt'>('models');
   const [pendingDraft, setPendingDraft] = useState<{ text: string; seq: number } | null>(null);
+  // 待发送队列与输出速度都以服务端事件为准，前端不自行推断
+  const [queue, setQueue] = useState<AgentQueueState>(EMPTY_QUEUE);
+  const [tokenRate, setTokenRate] = useState<AgentTokenRate | null>(null);
   const draftSeqRef = useRef(0);
   const loadedOnceRef = useRef(false);
   const pendingDeltasRef = useRef<AgentStreamEvent[]>([]);
@@ -107,6 +119,8 @@ export function useAgentDock(params: UseAgentDockParams) {
       setPendingApproval(null);
       setPendingAsk(null);
       setChatError(null);
+      setQueue(EMPTY_QUEUE);
+      setTokenRate(null);
       await refreshSessions();
       return data.session.id;
     } catch {
@@ -118,6 +132,8 @@ export function useAgentDock(params: UseAgentDockParams) {
     setChatError(null);
     setPendingApproval(null);
     setPendingAsk(null);
+    setQueue(EMPTY_QUEUE);
+    setTokenRate(null);
     setActiveSessionId(id);
   }, []);
 
@@ -215,6 +231,17 @@ export function useAgentDock(params: UseAgentDockParams) {
         setIsRunning(ev.isRunning);
         setPendingApproval(ev.pendingApproval ?? null);
         setPendingAsk(ev.pendingAsk ?? null);
+        setQueue(ev.queue ?? EMPTY_QUEUE);
+        setTokenRate(null);
+        return;
+      }
+      if (ev.type === 'queue_updated') {
+        setQueue(ev.queue);
+        return;
+      }
+      if (ev.type === 'token_rate') {
+        // 高频小事件：只更新读数，不触碰消息列表
+        setTokenRate(ev);
         return;
       }
       if (ev.type === 'approval_required') {
@@ -265,6 +292,9 @@ export function useAgentDock(params: UseAgentDockParams) {
       'turn_done',
       'error',
       'run_state',
+      'queue_updated',
+      'steer_state',
+      'token_rate',
     ];
     for (const name of eventNames) {
       es.addEventListener(name, (raw) => {
@@ -285,7 +315,15 @@ export function useAgentDock(params: UseAgentDockParams) {
     };
   }, [activeSessionId, enabled, open, refreshSessions]);
 
-  const sendMessage = useCallback(async (prompt: string, attachments: ChatAttachment[] = []): Promise<boolean> => {
+  /**
+   * 发送消息。运行中按 `delivery` 裁决去向（默认 `auto`：运行中排队）；
+   * 空闲时任何方式都等同直接发送。返回 false 时调用方应把内容留在输入框。
+   */
+  const sendMessage = useCallback(async (
+    prompt: string,
+    attachments: ChatAttachment[] = [],
+    delivery: AgentDelivery = 'auto',
+  ): Promise<boolean> => {
     setChatError(null);
     let sessionId = activeSessionId;
     if (!sessionId) {
@@ -304,6 +342,7 @@ export function useAgentDock(params: UseAgentDockParams) {
           attachments,
           profileId: config?.activeProfileId,
           editorContext: getEditorContext(),
+          delivery,
         }),
       });
       const data = (await res.json()) as { error?: string };
@@ -317,6 +356,27 @@ export function useAgentDock(params: UseAgentDockParams) {
       return false;
     }
   }, [activeSessionId, config?.activeProfileId, createSession, getEditorContext]);
+
+  /** 待发送队列操作；返回后端是否实际生效（目标项已不在队列时为 false，内容不应再移回输入框） */
+  const queueAction = useCallback(async (action: AgentQueueAction, itemId?: string): Promise<boolean> => {
+    if (!activeSessionId) return false;
+    try {
+      const res = await fetch(`/api/agent/sessions/${encodeURIComponent(activeSessionId)}/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, itemId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; applied?: boolean };
+      if (!res.ok) {
+        setChatError(data.error || `队列操作失败（HTTP ${res.status}）`);
+        return false;
+      }
+      return data.applied !== false;
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }, [activeSessionId]);
 
   const abortRun = useCallback(async () => {
     if (!activeSessionId) return;
@@ -451,6 +511,9 @@ export function useAgentDock(params: UseAgentDockParams) {
     pendingAsk,
     chatError,
     setChatError,
+    queue,
+    tokenRate,
+    queueAction,
     pendingDraft,
     consumePendingDraft,
     addSlotsToChat,

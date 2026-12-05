@@ -7,7 +7,14 @@ import { McpHub, type McpRuntimeResolver } from './mcpHub';
 import { AgentRuntime } from './runtime';
 import { AgentSessionStore } from './sessionStore';
 import { defaultSkillOverviewPath } from './systemPrompt';
-import type { ApprovalDecision, ChatAttachment, EditorContextSnapshot, ModelProfile } from './types';
+import type {
+  AgentDelivery,
+  AgentQueueAction,
+  ApprovalDecision,
+  ChatAttachment,
+  EditorContextSnapshot,
+  ModelProfile,
+} from './types';
 
 export interface AgentRouterOptions {
   dataDir: string;
@@ -326,14 +333,36 @@ export function createAgentRouter(options: AgentRouterOptions): AgentRouterHandl
           sendJson(res, 400, { error: '请输入内容或添加附件' });
           return true;
         }
+        const rawDelivery = typeof body.delivery === 'string' ? body.delivery : 'auto';
+        const delivery: AgentDelivery =
+          rawDelivery === 'queue' || rawDelivery === 'steer' || rawDelivery === 'now' ? rawDelivery : 'auto';
         const result = await runtime.sendChat({
           sessionId: id,
           prompt,
           attachments,
           profileId: typeof body.profileId === 'string' ? body.profileId : undefined,
           editorContext: (body.editorContext ?? null) as EditorContextSnapshot | null,
+          delivery,
         });
         sendJson(res, 200, result);
+        return true;
+      }
+
+      // 待发送队列：移回输入框 / 继续 / 立即发送 / 清空
+      const queueMatch = /^\/api\/agent\/sessions\/([^/]+)\/queue$/.exec(urlPath);
+      if (queueMatch && method === 'POST') {
+        const id = decodeURIComponent(queueMatch[1]);
+        const body = await readJsonBody(req);
+        const action = body.action as AgentQueueAction;
+        const itemId = typeof body.itemId === 'string' && body.itemId.trim() ? body.itemId.trim() : undefined;
+        const valid =
+          action === 'remove' || action === 'resume' || action === 'send_now' || action === 'clear';
+        if (!valid || ((action === 'remove' || action === 'send_now') && !itemId)) {
+          sendJson(res, 400, { error: '无效队列操作' });
+          return true;
+        }
+        const applied = await runtime.queueAction(id, action, itemId);
+        sendJson(res, 200, { ok: true, applied, queue: runtime.getQueue(id) });
         return true;
       }
 
@@ -397,6 +426,7 @@ export function createAgentRouter(options: AgentRouterOptions): AgentRouterHandl
       if (itemMatch && method === 'DELETE') {
         const id = decodeURIComponent(itemMatch[1]);
         runtime.abortSession(id);
+        runtime.discardQueue(id);
         const deleted = sessionStore.delete(id);
         sendJson(res, deleted ? 200 : 404, { ok: deleted });
         return true;

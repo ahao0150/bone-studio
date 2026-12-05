@@ -185,6 +185,26 @@ export type MessagePart =
       toolCallId: string;
     };
 
+/**
+ * 用户消息的运行中投递状态。只有「引导当前任务」的中途消息带此字段：
+ * 消息在当前轮的下一个安全边界（工具批次之后、下一次模型请求之前）才送达模型。
+ */
+export interface MessageDelivery {
+  kind: 'steer';
+  status: 'pending' | 'guided' | 'discarded';
+  /** 投向的 assistant 消息 id */
+  targetMessageId: string;
+}
+
+/** 整轮生成的速度统计（outputTokens 为服务商报告值，缺失时为估算值） */
+export interface MessageStats {
+  outputTokens: number;
+  /** 纯生成时长：各次模型请求「首 token → 流结束」的累计，不含工具执行等待 */
+  generationMs: number;
+  tokensPerSecond: number;
+  estimated: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -195,12 +215,43 @@ export interface ChatMessage {
   attachments?: ChatAttachment[];
   toolCalls?: ToolCallState[];
   error?: string;
+  /** assistant 消息：本条回复全部模型请求的累计用量 */
   usage?: {
     input: number;
     output: number;
     totalTokens: number;
   };
+  stats?: MessageStats;
+  delivery?: MessageDelivery;
 }
+
+/**
+ * 运行中提交输入的投递方式（借鉴 ZCode）：
+ * - `auto`：空闲直接发送，运行中排队；
+ * - `queue`：加入队列，等当前回复结束后自动按序发送；
+ * - `steer`：引导当前任务，在下一个安全边界注入当前轮，不中断；
+ * - `now`：立即发送，中止当前回复并以普通消息开新轮。
+ */
+export type AgentDelivery = 'auto' | 'queue' | 'steer' | 'now';
+
+export interface QueuedInput {
+  id: string;
+  sessionId: string;
+  createdAt: number;
+  text: string;
+  attachments: ChatAttachment[];
+  profileId?: string;
+  editorContext?: EditorContextSnapshot | null;
+}
+
+export interface AgentQueueState {
+  items: QueuedInput[];
+  /** 手动停止或出错后置 true：队列保留但不再自动续发，需用户点「继续」 */
+  paused: boolean;
+  pauseReason?: 'stopped' | 'error';
+}
+
+export type AgentQueueAction = 'remove' | 'resume' | 'send_now' | 'clear';
 
 export interface AgentSessionSummary {
   id: string;
@@ -267,6 +318,7 @@ export type AgentStreamEvent =
       isRunning: boolean;
       pendingApproval: PendingApproval | null;
       pendingAsk?: PendingAsk | null;
+      queue?: AgentQueueState;
     }
   | { type: 'message_start'; message: ChatMessage }
   | { type: 'text_delta'; messageId: string; partId?: string; delta: string }
@@ -282,4 +334,19 @@ export type AgentStreamEvent =
   | { type: 'ask_resolved'; askId: string; answer: string }
   | { type: 'turn_done'; message: ChatMessage; sessionTitle?: string }
   | { type: 'error'; messageId?: string; error: string }
-  | { type: 'run_state'; isRunning: boolean };
+  | { type: 'run_state'; isRunning: boolean }
+  /** 待发送队列变化（整份快照，前端以此为准，不自行推断队列） */
+  | { type: 'queue_updated'; queue: AgentQueueState }
+  /** 中途引导消息已送达模型 / 因本轮结束而未送达 */
+  | { type: 'steer_state'; messageId: string; status: 'guided' | 'discarded'; targetMessageId: string }
+  /** 输出速度：`streaming` 为流式估算（前端标 ≈），`final` 为本轮准确值 */
+  | {
+      type: 'token_rate';
+      messageId: string;
+      estimatedTokens: number;
+      tokensPerSecond: number;
+      phase: 'streaming' | 'final';
+    };
+
+/** 最近一次输出速度读数（前端 state 直接复用事件形状） */
+export type AgentTokenRateEvent = Extract<AgentStreamEvent, { type: 'token_rate' }>;
