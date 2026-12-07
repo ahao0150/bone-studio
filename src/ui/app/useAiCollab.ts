@@ -18,6 +18,7 @@ import {
   blobToDataUrl,
   collabMirrorId,
   computeDocumentSignature,
+  historyTopSig,
   isCollabKey,
   isDocumentDirty,
   type AiProjectState,
@@ -160,6 +161,9 @@ export function useAiCollab({
   activeDocIdRef.current = activeDocId;
   const showWelcomeRef = useRef(showWelcome);
   showWelcomeRef.current = showWelcome;
+  /** 编辑代数：仅在真正编辑时递增，供脏检查缓存判定是否需要重新序列化 */
+  const modelVersionRef = useRef(modelVersion);
+  modelVersionRef.current = modelVersion;
   const followRef = useRef(followAgent);
   followRef.current = followAgent;
 
@@ -363,7 +367,7 @@ export function useAiCollab({
       }
 
       const isMirror = isCollabKey(doc.collabKey);
-      const nextSavedSig = isMirror ? doc.savedSignature : computeDocumentSignature(doc.player, nextTex);
+      const nextSavedSig = isMirror ? doc.savedSignature : historyTopSig(doc);
       const nextDirty = isMirror ? true : false;
 
       setDocuments((prev) => prev.map((entry) => (
@@ -440,7 +444,7 @@ export function useAiCollab({
         }),
       });
       if (res.ok && !isCollabKey(target.collabKey)) {
-        const sig = computeDocumentSignature(target.player, target.texture);
+        const sig = historyTopSig(target);
         setDocuments((prev) => prev.map((d) => (d.id === target.id ? { ...d, savedSignature: sig, dirty: false } : d)));
       }
     } catch (err) {
@@ -734,7 +738,7 @@ export function useAiCollab({
       collabKey: doc.collabKey,
       workspaceName: doc.workspaceName,
       externalPath: doc.externalPath,
-      dirty: isDocumentDirty(doc),
+      dirty: isDocumentDirty(doc, modelVersionRef.current),
       active: doc.id === activeId,
       armature: doc.player.skeleton.armature.name ?? '',
       animation: doc.player.animation?.name ?? null,

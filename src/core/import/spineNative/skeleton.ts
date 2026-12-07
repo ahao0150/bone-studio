@@ -293,7 +293,10 @@ export class NativeSkeleton implements RuntimeSkeleton {
     for (let i = Math.max(0, index); i < this.bones.length; i++) this.bones[i].updateWorldTransform();
   }
 
-  private solveConstraints(): void {
+  /** 约束求解顺序在骨架生命周期内固定，构造时算一次，避免逐帧重建数组与排序。 */
+  private constraintSteps: Array<{ kind: 'ik' | 'tr' | 'ph' | 'pa' | 'sl'; c: RuntimeConstraint }> | null = null;
+
+  private buildConstraintSteps(): Array<{ kind: 'ik' | 'tr' | 'ph' | 'pa' | 'sl'; c: RuntimeConstraint }> {
     const steps: Array<{ kind: 'ik' | 'tr' | 'ph' | 'pa' | 'sl'; c: RuntimeConstraint; order: number }> = [];
     for (const c of this.data.ikConstraints ?? []) steps.push({ kind: 'ik', c, order: (c as unknown as { order?: number }).order ?? 0 });
     for (const c of this.data.transformConstraints ?? []) steps.push({ kind: 'tr', c, order: (c as unknown as { order?: number }).order ?? 0 });
@@ -305,6 +308,11 @@ export class NativeSkeleton implements RuntimeSkeleton {
       }
     }
     steps.sort((a, b) => a.order - b.order);
+    return steps.map(({ kind, c }) => ({ kind, c }));
+  }
+
+  private solveConstraints(): void {
+    const steps = (this.constraintSteps ??= this.buildConstraintSteps());
     for (const step of steps) {
       if (step.kind === 'ik') this.solveIk(step.c);
       else if (step.kind === 'tr') this.solveTransform(step.c);

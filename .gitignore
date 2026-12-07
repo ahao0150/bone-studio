@@ -71,3 +71,4 @@ coverage/
 .vite/
 node-compile-cache/
 .verify-projects-shots/
+.verify-projects-perf/

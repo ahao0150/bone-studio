@@ -178,9 +178,22 @@ export function computeDocumentSignature(player: Player | null, texture: DbTextu
   return `${serializeSkeletonData(player.doc)}|${texture ? JSON.stringify(texture) : ''}`;
 }
 
-export function isDocumentDirty(doc: OpenDocument): boolean {
+/**
+ * 未保存判定用撤销栈顶快照与保存时快照比较。
+ * 早年这里对整份骨架做序列化（337 骨骼的工程单次几百毫秒），而它会被渲染路径与
+ * MCP 标签页心跳反复调用，直接拖垮打开与播放；撤销栈里本来就存着同一份快照，
+ * 比较字符串即可，零成本。
+ */
+/** 撤销栈顶快照：保存成功后作为新的「未修改」基准，与 isDocumentDirty 的比较口径一致。 */
+export function historyTopSig(doc: OpenDocument): string {
+  return doc.history.stack[doc.history.index] ?? '';
+}
+
+export function isDocumentDirty(doc: OpenDocument, epoch?: number): boolean {
+  void epoch;
   if (doc.savedSignature === undefined) return Boolean(doc.dirty);
-  return computeDocumentSignature(doc.player, doc.texture) !== doc.savedSignature;
+  const top = doc.history.stack[doc.history.index] ?? '';
+  return top !== doc.savedSignature;
 }
 
 /** Canvas backdrops. `checker` mirrors DragonBones 的舞台底纹

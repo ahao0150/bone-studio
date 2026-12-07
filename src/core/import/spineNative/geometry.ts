@@ -132,8 +132,11 @@ export function attachmentWorldPositions(
   return out;
 }
 
-export function nativeRenderItems(
-  skeleton: NativeSkeleton, atlas: TextureAtlas, aliases: Map<string, string>,
+/** 附件级静态数据缓存：UV 与三角形不随动画变化，避免逐帧分配。 */
+const uvCache = new WeakMap<object, Float32Array>();
+const triCache = new WeakMap<object, Uint16Array>();
+
+export function nativeRenderItems(  skeleton: NativeSkeleton, atlas: TextureAtlas, aliases: Map<string, string>,
 ): RenderItem[] {
   const items: RenderItem[] = [];
   let clipper: Clipper | null = null;
@@ -167,14 +170,19 @@ export function nativeRenderItems(
     const positions = new Float32Array(len);
     if (mesh) meshWorld(att, slot, skeleton, positions);
     else regionWorld(att, slot.bone, region, positions);
-    const uvs = new Float32Array(len);
-    const source = att.uvs;
-    for (let i = 0; i < len; i += 2) {
-      const u = source[i] ?? (i === 0 ? 0 : i === 2 ? 0 : i === 4 ? 1 : 1);
-      const v = source[i + 1] ?? (i === 1 ? 1 : i === 3 ? 0 : i === 5 ? 0 : 1);
-      const [px, py] = mapRegionUv(region, u, v);
-      uvs[i] = px;
-      uvs[i + 1] = py;
+    // UV 与三角形不随时间变化：按附件缓存，避免每帧重建数组造成 GC 抖动
+    let uvs = uvCache.get(att as object);
+    if (!uvs || uvs.length !== len) {
+      uvs = new Float32Array(len);
+      const source = att.uvs;
+      for (let i = 0; i < len; i += 2) {
+        const u = source[i] ?? (i === 0 ? 0 : i === 2 ? 0 : i === 4 ? 1 : 1);
+        const v = source[i + 1] ?? (i === 1 ? 1 : i === 3 ? 0 : i === 5 ? 0 : 1);
+        const [px, py] = mapRegionUv(region, u, v);
+        uvs[i] = px;
+        uvs[i + 1] = py;
+      }
+      uvCache.set(att as object, uvs);
     }
     const base = {
       slot: slot.data.name, region, alpha,
@@ -182,11 +190,21 @@ export function nativeRenderItems(
       darkTint: slot.darkColor ? rgb(slot.darkColor.r, slot.darkColor.g, slot.darkColor.b) : undefined,
       blend: BLENDS[slot.data.blendMode] ?? 'normal',
     };
-    const triangles = mesh ? att.triangles : QUAD;
+    let triangles: ArrayLike<number> = mesh ? att.triangles : QUAD;
+    if (mesh) {
+      let cached = triCache.get(att as object);
+      if (!cached || cached.length !== triangles.length) {
+        cached = Uint16Array.from(triangles);
+        triCache.set(att as object, cached);
+      }
+      triangles = cached;
+    }
     const emitMesh = (p: ArrayLike<number>, u: ArrayLike<number>, t: ArrayLike<number>) => {
       items.push({
         kind: 'mesh', ...base,
-        positions: Float32Array.from(p), uvs: Float32Array.from(u), triangles: Uint16Array.from(t),
+        positions: p instanceof Float32Array ? p : Float32Array.from(p),
+        uvs: u instanceof Float32Array ? u : Float32Array.from(u),
+        triangles: t instanceof Uint16Array ? t : Uint16Array.from(t),
       });
     };
     if (clipper) {

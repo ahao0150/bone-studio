@@ -80,6 +80,8 @@ interface SlotMesh {
   vertexCount: number;
   /** 建几何时的三角索引：顶点数不变但三角拓扑变了（图片↔4 角点网格）也要重建 */
   indices: Uint32Array;
+  /** 上次写入的 UV 源数组：引用不变说明 UV 没变，跳过归一化与 GPU 上传 */
+  uvSource?: Float32Array;
   tintFilter?: ColorMatrixFilter;
 }
 
@@ -151,6 +153,21 @@ export class StageRenderer {
   private texture: Texture | null = null;
   private atlasWidth = 1;
   private atlasHeight = 1;
+  /** 图片附件的四角三角索引是常量，避免逐帧分配。 */
+  private readonly imageIndices = new Uint16Array([0, 1, 2, 0, 2, 3]);
+  /** 归一化 UV 缓存：以源 UV 数组为键，静态网格可长期命中。 */
+  private readonly uvCache = new WeakMap<Float32Array, Float32Array>();
+  private normalizedUvs(source: Float32Array): Float32Array {
+    const hit = this.uvCache.get(source);
+    if (hit && hit.length === source.length) return hit;
+    const out = new Float32Array(source.length);
+    for (let i = 0; i < source.length; i += 2) {
+      out[i] = source[i] / this.atlasWidth;
+      out[i + 1] = source[i + 1] / this.atlasHeight;
+    }
+    this.uvCache.set(source, out);
+    return out;
+  }
   private initialized = false;
   private destroyed = false;
   private highPerformance = true;
@@ -828,37 +845,37 @@ export class StageRenderer {
     for (const item of items) {
       const key = keyPrefix + item.slot;
       const vertexCount = item.positions.length / 2;
-      const indices = item.kind === 'image'
-        ? Uint16Array.from([0, 1, 2, 0, 2, 3])
-        : item.triangles;
+      const IMAGE_INDICES = this.imageIndices;
+      const indices = item.kind === 'image' ? IMAGE_INDICES : item.triangles;
       const entry = this.obtainMesh(key, vertexCount, indices as Uint16Array, target, layer);
       seen.add(key);
-      const normalizedUvs = new Float32Array(item.uvs.length);
-      for (let i = 0; i < item.uvs.length; i += 2) {
-        normalizedUvs[i] = item.uvs[i] / this.atlasWidth;
-        normalizedUvs[i + 1] = item.uvs[i + 1] / this.atlasHeight;
-      }
+      // UV 只在源数组换了引用时才归一化并上传：静态网格逐帧重算+重传是掉帧的主因
+      const uvStale = entry.uvSource !== item.uvs;
+      let normalizedUvs: Float32Array | null = null;
       try {
         if (entry.positionBuffer) {
           (entry.positionBuffer.data as Float32Array).set(item.positions);
           entry.positionBuffer.update();
         }
-        if (entry.uvBuffer) {
+        if (entry.uvBuffer && uvStale) {
+          normalizedUvs = this.normalizedUvs(item.uvs);
           (entry.uvBuffer.data as Float32Array).set(normalizedUvs);
           entry.uvBuffer.update();
+          entry.uvSource = item.uvs as Float32Array;
         }
       } catch {
         entry.geometry = new MeshGeometry({
           positions: item.positions,
-          uvs: normalizedUvs,
+          uvs: normalizedUvs ?? this.normalizedUvs(item.uvs),
           indices: Uint32Array.from(indices as Uint16Array),
         });
         entry.mesh.geometry = entry.geometry;
         entry.positionBuffer = entry.geometry.getBuffer('aPosition') as Buffer | null;
         entry.uvBuffer = entry.geometry.getBuffer('aUV') as Buffer | null;
+        entry.uvSource = item.uvs as Float32Array;
       }
-      if (this.texture) entry.mesh.texture = this.texture;
-      entry.mesh.alpha = item.alpha;
+      if (this.texture && entry.mesh.texture !== this.texture) entry.mesh.texture = this.texture;
+      if (entry.mesh.alpha !== item.alpha) entry.mesh.alpha = item.alpha;
       // official slot 混合模式（语料里 107 处全部是 "add"）
       if (item.darkTint) {
         const filter = entry.tintFilter ??= new ColorMatrixFilter();

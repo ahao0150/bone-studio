@@ -202,7 +202,9 @@ function applyDeform(skeleton: NativeSkeleton, track: Track, time: number): void
   const p = eased(track, at);
   const from = list[at.index] ?? [];
   const to = list[at.index + 1] ?? from;
-  const out = new Array(from.length);
+  // 复用插槽上已有的变形缓冲：长度不变时避免逐帧分配（网格顶点数可能上百）
+  let out = slot.deform as number[] | undefined;
+  if (!out || out.length !== from.length) out = new Array(from.length);
   for (let i = 0; i < from.length; i++) out[i] = lerp(from[i] ?? 0, to[i] ?? from[i] ?? 0, p);
   slot.deform = out;
 }

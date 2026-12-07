@@ -200,7 +200,10 @@ export function useDocumentWorkspace({
   isDocLockedRef.current = isDocLocked ?? (() => false);
   const onCloseLockedDocRef = useRef(onCloseLockedDoc);
   onCloseLockedDocRef.current = onCloseLockedDoc;
-  const docNeedsSave = useCallback((doc: OpenDocument) => !isDocLockedRef.current(doc) && isDocumentDirty(doc), []);
+  const docNeedsSave = useCallback((doc: OpenDocument) => !isDocLockedRef.current(doc) && isDocumentDirty(doc, modelVersionRef.current), []);
+  /** 编辑代数的 ref 镜像：供不依赖 React 生命周期的回调读取 */
+  const modelVersionRef = useRef(modelVersion);
+  modelVersionRef.current = modelVersion;
 
   const activateDocument = useCallback((id: string) => {
     setWelcomeActive(false);
@@ -441,7 +444,7 @@ export function useDocumentWorkspace({
       const next = prev.map((entry) => {
         if (entry.id !== activeDocId) return entry;
         if (isDocLockedRef.current(entry)) return entry;
-        const dirty = isDocumentDirty(entry);
+        const dirty = isDocumentDirty(entry, modelVersion);
         if (Boolean(entry.dirty) === dirty) return entry;
         changed = true;
         return { ...entry, dirty };
@@ -580,7 +583,7 @@ export function useDocumentWorkspace({
         project: next.project,
         projectName: next.projectName,
         workspaceName: next.workspaceName,
-        savedSignature: computeDocumentSignature(instance, next.texture ?? null),
+        savedSignature: baseline ?? '',
         dirty: false,
         externalPath: next.externalPath,
       };

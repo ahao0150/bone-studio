@@ -27,7 +27,7 @@ import { validateFileBaseName, validateWorkspaceProjectName, type PromptRequest 
 import { loadDbprojLibraryFiles, loadImportPackage, mergeIncomingTextureAtlas } from '../packageImport';
 import { decodeImageFileInBrowser, encodePngInBrowser } from '../pngBrowser';
 import {
-  blobToDataUrl, computeDocumentSignature, directoryPicker, downloadBinary, downloadBlob, downloadJson,
+  blobToDataUrl, directoryPicker, downloadBinary, downloadBlob, downloadJson, historyTopSig,
   writeDirectoryFile, type OpenDocument, type PendingLoad, type WorkspaceSaveResult,
 } from './appHelpers';
 
@@ -604,7 +604,6 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       projectNameRef.current = baseName;
       workspaceRef.current = '';
       externalPathRef.current = savedPath;
-      const sig = computeDocumentSignature(current, textureData);
       setDocuments((prev) => prev.map((entry) => (
         entry.id === activeDocId
           ? {
@@ -614,7 +613,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
             workspaceName: undefined,
             externalPath: savedPath,
             name: baseName,
-            savedSignature: sig,
+            savedSignature: historyTopSig(entry),
             dirty: false,
           }
           : entry
@@ -656,9 +655,8 @@ export function useExportAndImport(params: UseExportAndImportParams) {
           const skeleton = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
           const saved = await postWorkspaceSave(workspace, skeleton, textureData, atlasUrl, true);
           if (!saved.ok) { noticeSaveFailure(saved); return; }
-          const sig = computeDocumentSignature(current, textureData);
           setDocuments((prev) => prev.map((entry) => (
-            entry.id === activeDocId ? { ...entry, savedSignature: sig, dirty: false } : entry
+            entry.id === activeDocId ? { ...entry, savedSignature: historyTopSig(entry), dirty: false } : entry
           )));
           flash(`已保存到项目 ${workspace}`);
         } catch (error) {
@@ -712,15 +710,14 @@ export function useExportAndImport(params: UseExportAndImportParams) {
           downloadBinary(bytes, `${base}.dbproj`);
         }
         projectRef.current = project;
-        const sig = computeDocumentSignature(current, textureData);
         if (!asNew || nameOverride) {
           projectNameRef.current = base;
           setDocuments((prev) => prev.map((entry) => (
-            entry.id === activeDocId ? { ...entry, project, projectName: base, name: base, savedSignature: sig, dirty: false } : entry
+            entry.id === activeDocId ? { ...entry, project, projectName: base, name: base, savedSignature: historyTopSig(entry), dirty: false } : entry
           )));
         } else {
           setDocuments((prev) => prev.map((entry) => (
-            entry.id === activeDocId ? { ...entry, savedSignature: sig, dirty: false } : entry
+            entry.id === activeDocId ? { ...entry, savedSignature: historyTopSig(entry), dirty: false } : entry
           )));
         }
         flash(`已保存 ${base}.dbproj（含 library 贴图资源）`);
@@ -776,10 +773,9 @@ export function useExportAndImport(params: UseExportAndImportParams) {
               }
               workspaceRef.current = name;
               projectNameRef.current = name;
-              const sig = computeDocumentSignature(active, textureData);
               setDocuments((prev) => prev.map((doc) => (
                 doc.id === activeDocId
-                  ? { ...doc, collabKey: name, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai', savedSignature: sig, dirty: false }
+                  ? { ...doc, collabKey: name, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai', savedSignature: historyTopSig(doc), dirty: false }
                   : doc
               )));
               await refreshAiProjects();

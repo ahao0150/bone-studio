@@ -130,6 +130,12 @@ export function frontPanelRenderItem(source: RenderItem, slot: string, region: T
 export function drawNativeFrontPanels(items: RenderItem[], skeleton: Skeleton, atlas: TextureAtlas | null): RenderItem[] {
   if (!atlas) return items;
   const slots = skeleton.slots;
+  // 快速返回：原生 Spine 骨架上没有前片链接时，不必逐槽位跑 O(n²) 匹配
+  let linked = false;
+  for (const slot of slots) {
+    if (slot.data?.frontPanel || /前片/u.test(slot.name)) { linked = true; break; }
+  }
+  if (!linked) return items;
   const fronts: { index: number; source: RenderItem; front: RenderItem }[] = [];
   for (let index = 0; index < slots.length; index++) {
     const slot = slots[index];
