@@ -3,6 +3,7 @@
 Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集、`.dbbin` 和 `.dbproj`，也能打开 Spine 3.8、4.2、4.3 的 JSON 骨架，以及 Spine 4.2 / 4.3 的 `.skel` 二进制（遇到未覆盖的冷门字段时会提示改用 JSON）。舞台、时间轴和曲线都在一个窗口里，兼容工程可通过内置 MCP 继续编辑。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/ahao0150/bone-studio)](https://github.com/ahao0150/bone-studio/releases/latest)
 
 > 本项目是独立实现，与 DragonBones、Egret、Esoteric Software 及其维护方没有关联，也没有得到背书。
 > 仓库里没有官方源码、官方运行时、官方示例或反编译产物。
@@ -10,7 +11,15 @@ Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集
 
 ## 下载
 
-当前版本正在做依赖清理与重建，安装包暂不提供下载。源码构建见 [从源码运行](#从源码运行)。
+Windows 安装包：[BoneStudio-Setup-1.1.0-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.1.0/BoneStudio-Setup-1.1.0-x64.exe)（116.7 MB）
+
+| 项 | 值 |
+|---|---|
+| 系统 | Windows 10 / 11 x64 |
+| 大小 | 122,349,549 字节 |
+| SHA256 | `d2f49dc4643865c30ed07a03b1350dc01797cba4dcb241cfec309b340d89173f` |
+
+装好打开就是编辑器，不需要另外装 Node。源码构建见 [从源码运行](#从源码运行)。
 
 ## 打开之后
 
