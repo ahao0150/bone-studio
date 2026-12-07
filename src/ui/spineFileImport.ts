@@ -104,16 +104,16 @@ export async function importSpineFiles(
     return pngFiles.find((f) => baseName(f.name) === b) ?? pngFiles.find((f) => baseName(f.name).replace(/\.(png|jpe?g|webp)$/i, '') === b);
   };
 
-  // 2.5) 快速路径：单页、非 PMA、无裁剪偏移的完整图集直接零拷贝复用原 PNG，跳过整张 PNG 解码与重打包
+  // 2.5) 快速路径：单页图集直接零拷贝复用原 PNG，跳过整张解码与重打包。
+  // PMA（预乘 alpha）、裁剪偏移（trim）与 90 度旋转都只影响采样参数（纹理的 alphaMode 与 UV），
+  // 不需要在 JS 里逐像素重排，因此不再作为排除条件。
   const firstAtlas = atlases[0];
   const singlePage = firstAtlas && firstAtlas.pages.length === 1 ? firstAtlas.pages[0] : null;
   const singlePng = singlePage ? (findPng(singlePage.imagePath) ?? (pngFiles.length === 1 ? pngFiles[0] : undefined)) : undefined;
   const allCoveredBySingle = Boolean(
-    singlePage && singlePng && !singlePage.pma && textures.length > 0 && textures.every((path) => {
+    singlePage && singlePng && textures.length > 0 && textures.every((path) => {
       const hit = pageOf.get(path);
-      if (!hit || hit.page !== singlePage) return false;
-      const r = hit.region;
-      return (r.frameX ?? 0) === 0 && (r.frameY ?? 0) === 0 && (r.frameWidth || r.width) === r.width && (r.frameHeight || r.height) === r.height;
+      return Boolean(hit && hit.page === singlePage);
     }),
   );
   if (allCoveredBySingle && singlePage && singlePng) {
@@ -122,6 +122,7 @@ export async function importSpineFiles(
       imagePath: singlePage.imagePath || `${name}_tex.png`,
       width: singlePage.width || undefined,
       height: singlePage.height || undefined,
+      ...(singlePage.pma ? { pma: true } : {}),
       SubTexture: textures.map((path) => {
         const r = pageOf.get(path)!.region;
         return {
@@ -131,6 +132,10 @@ export async function importSpineFiles(
           width: r.width,
           height: r.height,
           ...(r.rotate ? { rotate: r.rotate } : {}),
+          ...(r.frameX ? { frameX: r.frameX } : {}),
+          ...(r.frameY ? { frameY: r.frameY } : {}),
+          ...(r.frameWidth ? { frameWidth: r.frameWidth } : {}),
+          ...(r.frameHeight ? { frameHeight: r.frameHeight } : {}),
         };
       }),
     };

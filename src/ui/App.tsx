@@ -1168,6 +1168,7 @@ export function App() {
           ) : null}
           player={player}
           atlasUrl={atlasUrl}
+          pma={Boolean(textureData?.pma)}
           showBones={stageShowBones}
           anatomyMode={editMode !== 'animation'}
           stageFilter={stageFilter}

@@ -28,7 +28,7 @@ export type { StageStats, StageViewProps };
 export function StageView(props: StageViewProps) {
   const itemsRef = useRef<RenderItem[]>([]);
   const {
-    player, atlasUrl, showBones, onion, onionPrev, onionNext, onionBefore = 1, onionAfter = 1,
+    player, atlasUrl, pma, showBones, onion, onionPrev, onionNext, onionBefore = 1, onionAfter = 1,
     background, hiddenSlots, lockedBones, hideImages, disableBonePick, disableSlotPick, boneColor,
     imageSmooth, showFrameBorder, guides, onGuidesChange, showGuides, transformSpace, selectedBone,
     onSelectBone, scale, onScaleChange, fitToken, tool, version, onBeginEdit, onEditBone, onEditSlot,
@@ -219,14 +219,14 @@ export function StageView(props: StageViewProps) {
     void loadAlphaMask(atlasUrl).then((mask) => {
       if (!cancelled) alphaMaskRef.current = mask;
     });
-    void loadTexture(atlasUrl).then((texture) => {
+    void loadTexture(atlasUrl, Boolean(pma)).then((texture) => {
       if (cancelled || !texture) return;
       textureRef.current = texture;
       const renderer = rendererRef.current;
       if (renderer) renderer.setTexture(texture, texture.width, texture.height);
     });
     return () => { cancelled = true; };
-  }, [atlasUrl]);
+  }, [atlasUrl, pma]);
 
   const fit = useCallback((target?: Player | null) => {
     const current = target ?? stateRef.current.player;

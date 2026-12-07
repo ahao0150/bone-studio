@@ -21,6 +21,8 @@ export interface StageStats {
 export interface StageViewProps {
   player: Player | null;
   atlasUrl: string | null;
+  /** 图集像素已预乘 alpha（Spine `pma: true`）：纹理上传时不再预乘一次 */
+  pma?: boolean;
   showBones: boolean;
   onion?: boolean;
   onionPrev?: boolean;
@@ -234,13 +236,16 @@ export function longestOutlineEdge(
   return best;
 }
 
-export async function loadTexture(url: string): Promise<Texture | null> {
+export async function loadTexture(url: string, premultiplied = false): Promise<Texture | null> {
   try {
     const image = new Image();
     image.decoding = 'async';
     image.src = url;
     await image.decode();
-    return Texture.from(image);
+    // PMA 图集的像素已预乘过 alpha，上传时不能再预乘一次，否则半透明边缘会变暗
+    const texture = Texture.from(image);
+    if (premultiplied) (texture.source as { alphaMode?: string }).alphaMode = 'premultiplied-alpha';
+    return texture;
   } catch {
     return null;
   }

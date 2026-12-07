@@ -21,6 +21,8 @@ function handleTabButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
 export interface ViewerProps {
   player: Player | null;
   atlasUrl: string | null;
+  /** 图集像素已预乘 alpha（Spine `pma: true`）：纹理上传时不再预乘一次 */
+  pma?: boolean;
   showBones: boolean;
   /** 骨架装配模式：骨片更醒目，图片不透明 */
   anatomyMode?: boolean;
@@ -351,6 +353,7 @@ export function Viewer(props: ViewerProps) {
           <StageView
             player={player}
             atlasUrl={atlasUrl}
+            pma={props.pma}
             showBones={showBones}
             anatomyMode={props.anatomyMode}
             hiddenBones={props.hiddenBones}

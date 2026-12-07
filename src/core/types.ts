@@ -329,6 +329,8 @@ export interface DbTextureAtlasData {
   imagePath: string;
   width?: number;
   height?: number;
+  /** 图集页像素是否已预乘 alpha（Spine 的 `pma: true`）：上传纹理时不要再预乘一次 */
+  pma?: boolean;
   SubTexture: DbSubTexture[];
 }
 
