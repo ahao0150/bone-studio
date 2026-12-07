@@ -1,0 +1,548 @@
+/* ---------- transport ---------- */
+.transport { display: flex; align-items: center; gap: 3px; }
+/* `padding: 0` 必须显式写：`.transport` 也用在面板体里（`panels.tsx`），那里会落到
+   `<button>` 的 UA 默认内边距上，22px 的方框塞进对称但非零的 padding 会把 12px 图标顶偏。 */
+.transport button {
+  width: 26px; height: 22px; padding: 0; display: grid; place-items: center;
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm);
+  color: var(--text-bright); cursor: pointer;
+}
+.transport button:hover:not(:disabled) { background: var(--bg-hover); color: var(--accent-soft); }
+.transport button:disabled { opacity: 0.35; cursor: default; }
+.transport button.on { background: var(--accent-bg); border-color: var(--accent-border); color: var(--text-bright); }
+.transport button.wide { width: auto; padding: 0 8px; }
+.cachebar { height: 4px; margin: 6px 10px 0; background: var(--bg-input); border-radius: 2px; overflow: hidden; }
+.cachebar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ok), var(--tl-playhead)); }
+
+/* ---------- timeline dock ---------- */
+.timeline-dock {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  background: var(--bg-panel); position: relative;
+  margin: 5px 5px 5px; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden;
+  box-shadow: var(--inner-highlight);
+}
+.timeline-resizer { height: 5px; cursor: ns-resize; background: transparent; transition: background .12s; }
+.timeline-resizer:hover { background: var(--accent); }
+.timeline-dock .tabs { height: 28px; }
+.timeline-dock .tab-tools { gap: 0; overflow: hidden; }
+.timeline-dock.dbtl .tabs > button { flex: none; white-space: nowrap; }
+.timeline-dock.dbtl .tabs .tab-tools { min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+.tl-headgap { width: 6px; }
+.tl-frame, .tl-speedbox {
+  width: 44px; height: 20px; padding: 0 4px; text-align: center;
+  background: var(--bg-input); border: 1px solid var(--line-soft); border-radius: var(--radius-xs);
+  font-family: var(--mono); color: var(--text); outline: none;
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.tl-frame:hover:not(:disabled), .tl-speedbox:hover:not(:disabled) { border-color: var(--line-strong); }
+.tl-frame:focus, .tl-speedbox:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+.tl-frame { color: var(--tl-playhead); }
+.tl-readout { font-family: var(--mono); color: var(--text); }
+.transport button.flip { transform: scaleX(-1); }
+.tl-empty { padding: 16px; color: var(--text-mute); }
+/* ---------- 时间轴（官方布局：表头 58 · 行 24 · 左列 242 · 状态栏 26，见 src/ui/timelineLayout.ts） ---------- */
+.dbtl-main {
+  position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;
+  background: var(--bg-panel-alt); overflow: hidden; user-select: none; font-size: 11px; color: var(--text);
+}
+.dbtl-main.panning, .dbtl-main.panning * { cursor: grabbing !important; }
+.dbtl-header { display: flex; flex: none; box-sizing: border-box; background: var(--bg-sunken); border-bottom: 1px solid var(--line); }
+.dbtl-header-left { flex: none; display: flex; flex-direction: column; box-sizing: border-box; background: var(--bg-panel-alt); border-right: 1px solid var(--line); }
+.dbtl-tools { height: 34px; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-right: 5px; }
+.dbtl-anim-line {
+  position: relative; height: 23px; flex: none; display: flex; align-items: center; gap: 4px;
+  padding-left: 6px; background: var(--bg-header); color: var(--text);
+  border-top: 1px solid var(--line);
+}
+.dbtl-anim-icon { display: grid; place-items: center; color: var(--text-dim); }
+.dbtl-anim-name { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.dbtl-flag {
+  position: absolute; top: 50%; width: 18px; height: 18px; margin-top: -9px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: var(--radius-xs); background: transparent;
+  color: var(--text-mute); cursor: pointer;
+}
+.dbtl-flag:hover { color: var(--text-bright); background: var(--bg-hover); }
+.dbtl-flag.on { color: var(--text); }
+.dbtl-flag.keyed { color: var(--rec); }
+.dbtl-ruler { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--bg-sunken); cursor: pointer; }
+.dbtl-summary { position: absolute; left: 0; right: 0; background: var(--bg-row-alt); border-top: 1px solid var(--line); }
+.dbtl-tick { position: absolute; width: 1px; background: var(--line); pointer-events: none; }
+.dbtl-tick.long { background: var(--line-soft); }
+/* 数字居中对齐刻度线（= 绿线）；绿线从数字下方开始（见 .dbtl-playhead top） */
+.dbtl-tick-label {
+  position: absolute; top: 3px; width: 28px; margin-left: -14px; text-align: center; pointer-events: none;
+  font-family: var(--mono); font-size: 10px; line-height: 12px; color: var(--text-mute);
+}
+.dbtl-tick-label.loop { color: var(--tl-loop); }
+.dbtl-tick.beyond, .dbtl-tick-label.beyond { opacity: .48; }
+.dbtl-tick-label.current {
+  color: var(--tl-playhead); font-weight: 600;
+  background: var(--accent-bg); border-radius: var(--radius-xs);
+}
+/* 骨架（动画汇总）行：柔和菱形 */
+.dbtl-diamond {
+  position: absolute; width: 8px; height: 8px; margin-left: -4px; box-sizing: border-box;
+  transform: rotate(45deg); border-radius: 1.5px;
+  background: var(--tl-key); border: 1px solid var(--bg-app); cursor: pointer;
+  transition: transform .1s ease, background-color .1s ease, border-color .1s ease, box-shadow .1s ease;
+}
+.dbtl-diamond:hover { border-color: var(--text-bright); box-shadow: 0 0 0 1px var(--line-strong); transform: rotate(45deg) scale(1.1); }
+.dbtl-diamond.picked { background: var(--tl-key-sel); border-color: var(--bg-app); box-shadow: 0 0 0 1px var(--tl-key-sel); }
+/* 选中关键帧的范围框：画在选中键所在的行上，右缘手柄缩放 */
+.dbtl-selbox {
+  position: absolute; z-index: 2; box-sizing: border-box; pointer-events: none;
+  border: 1px solid var(--accent-border); border-radius: 2px; background: var(--accent-bg);
+}
+.dbtl-selhandle {
+  position: absolute; right: -4px; top: 50%; height: 14px; margin-top: -7px; width: 7px; border-radius: 2px;
+  background: var(--text); border: 1px solid var(--bg-sunken); cursor: ew-resize; pointer-events: auto;
+}
+.dbtl-selhandle:hover { background: var(--accent-soft); }
+
+.dbtl-body { position: relative; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; background: var(--bg-panel-alt); }
+.dbtl-rows { position: relative; min-height: 100%; }
+.dbtl-row { display: flex; height: 24px; box-sizing: border-box; border-bottom: 1px solid var(--line); transition: background-color .08s ease; }
+/* 一行 = 一个容器：底色 / 悬停 / 选中都落在整行上，左侧树节点与右侧轨道不再各自变色 */
+.dbtl-name {
+  position: relative; flex: none; height: 100%; display: flex; align-items: center;
+  box-sizing: border-box; cursor: default; border-right: 1px solid var(--line);
+}
+.tone-anim { background-color: var(--bg-header); }
+.tone-bone { background-color: var(--bg-panel); }
+.tone-other { background-color: var(--bg-panel-alt); }
+.dbtl-row.tone-bone:nth-child(even),
+.dbtl-row.tone-other:nth-child(even) { background-color: var(--bg-row-alt); }
+.dbtl-row.kind-chan, .dbtl-row.kind-trackChan { background-color: var(--bg-sunken); }
+.dbtl-row.kind-chan:nth-child(even), .dbtl-row.kind-trackChan:nth-child(even) { background-color: var(--bg-panel-alt); }
+.dbtl-row:hover:not(.selected) { background-color: var(--bg-hover); }
+.dbtl-row.selected { background-color: var(--bg-active); color: var(--text-bright); }
+.dbtl-row.selected .dbtl-label { color: var(--text-bright); }
+.dbtl-tree { display: flex; align-items: center; gap: 3px; width: 162px; min-width: 0; box-sizing: border-box; overflow: hidden; }
+.dbtl-caret {
+  width: 12px; height: 12px; flex: none; padding: 0; display: grid; place-items: center;
+  border: 0; background: transparent; color: var(--text-dim); cursor: pointer;
+}
+span.dbtl-caret { cursor: default; }
+.dbtl-caret:hover { color: var(--text-bright); }
+.dbtl-node-icon { flex: none; display: grid; place-items: center; color: var(--text-dim); }
+.dbtl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kind-chan .dbtl-label, .kind-trackChan .dbtl-label { color: var(--text-dim); }
+
+.dbtl-lane { position: relative; flex: 1; min-width: 0; height: 100%; overflow: hidden; }
+.dbtl-tween { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.dbtl-tween path { fill: none; stroke-width: 1.15; shape-rendering: crispEdges; }
+.dbtl-key {
+  position: absolute; top: 0; width: 6px; height: 23px; box-sizing: border-box;
+  border: 1px solid var(--bg-app); border-radius: 2px; cursor: pointer; z-index: 1;
+  transition: border-color .1s ease, box-shadow .1s ease;
+}
+.dbtl-key:hover { border-color: var(--text-bright); box-shadow: 0 0 0 1px var(--line-strong); }
+.dbtl-key.picked {
+  border-color: var(--tl-key-sel);
+  box-shadow: inset 0 0 0 1px var(--tl-key-sel), 0 0 8px var(--accent-bg);
+}
+.dbtl-key.dragging { opacity: .85; }
+.dbtl-band {
+  position: absolute; z-index: 5; pointer-events: none; border-radius: 2px;
+  border: 1px dashed var(--accent-soft); background: var(--accent-bg);
+}
+.dbtl-empty { padding: 16px; color: var(--text-mute); }
+
+/* 不吃鼠标的叠加层：播放头 / 末帧线 / 循环区起止 */
+/* z-index 必须低于 .dbtl-key（z-index 1）：翡翠绿播放头 / 末帧线 / 循环标记画在行底之上、关键帧之下，不盖住关键帧 */
+.dbtl-overlay { position: absolute; top: 0; bottom: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.dbtl-playhead {
+  position: absolute; top: 16px; bottom: 0; width: 2px;
+  background: var(--tl-playhead);
+  box-shadow: 0 0 6px var(--tl-playhead);
+}
+.dbtl-playhead .head {
+  position: absolute; top: 0; left: -4px; width: 0; height: 0;
+  border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 5px solid var(--tl-playhead);
+  filter: drop-shadow(0 1px 3px rgba(56, 217, 150, 0.45));
+}
+.dbtl-endline { position: absolute; bottom: 0; width: 1px; background: var(--tl-endline); opacity: 0.85; }
+.dbtl-loopmark { position: absolute; top: 10px; bottom: 0; width: 1px; background: var(--tl-loop); opacity: 0.9; }
+.dbtl-loopmark .flag { position: absolute; top: 0; width: 0; height: 0; border-top: 10px solid var(--tl-loop); }
+.dbtl-loopmark.start .flag { left: 0; border-right: 8px solid transparent; }
+.dbtl-loopmark.end .flag { left: -8px; border-left: 8px solid transparent; }
+.dbtl-loopmark .label { position: absolute; top: 9px; font-family: var(--mono); font-size: 10px; color: var(--tl-loop); }
+.dbtl-loopmark.start .label { left: 3px; }
+.dbtl-loopmark.end .label { right: 3px; }
+
+/* 底部状态栏 26px */
+.dbtl-status { flex: none; display: flex; align-items: center; box-sizing: border-box; background: var(--bg-header); border-top: 1px solid var(--line); }
+.dbtl-status-left { flex: none; display: flex; align-items: center; gap: 2px; padding-left: 6px; overflow: hidden; }
+.dbtl-gap { width: 6px; flex: none; }
+.dbtl-status-right { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding-right: 6px; }
+.dbtl-hscroll {
+  position: relative; flex: 1; min-width: 40px; height: 10px; border-radius: 5px;
+  background: var(--bg-sunken); border: 1px solid var(--line); cursor: pointer;
+}
+.dbtl-hthumb {
+  position: absolute; top: 1px; bottom: 1px; min-width: 16px; border-radius: 4px;
+  background: var(--line-strong); cursor: grab; transition: background-color .12s ease;
+}
+.dbtl-hthumb:hover { background: var(--accent-soft); }
+.dbtl-zoom { flex: none; display: flex; align-items: center; gap: 2px; }
+.dbtl-zoom-slider { width: 90px; }
+.dbtl-zoom-slider, .dbtl-rate { height: 12px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+
+.dbtl-btn {
+  width: 20px; height: 20px; flex: none; padding: 0; display: grid; place-items: center;
+  border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.dbtl-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line); color: var(--text-bright); }
+.dbtl-btn.on { background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent-soft); }
+.dbtl-btn:disabled { opacity: .35; cursor: default; }
+
+/* 页签栏右侧：当前 / 开始 / 结束 · 7 个播放钮 · 速度 · 时间 · 帧率 */
+.dbtl-transport { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; }
+.dbtl-field { display: inline-flex; align-items: center; }
+.dbtl-toggle {
+  height: 20px; padding: 0 6px; box-sizing: border-box; font-size: 11px; cursor: pointer;
+  border: 1px solid var(--line-soft); border-right: 0; border-radius: var(--radius-xs) 0 0 var(--radius-xs);
+  background: var(--bg-sunken); color: var(--text-dim);
+}
+.dbtl-toggle:hover:not(:disabled) { color: var(--text-bright); background: var(--bg-hover); }
+.dbtl-toggle.on { background: var(--accent-bg); border-color: var(--accent-border); color: var(--text-bright); }
+.dbtl-transport .dbtl-num {
+  width: 38px; height: 20px; box-sizing: border-box; padding: 0 4px; text-align: center;
+  background: var(--bg-input); border: 1px solid var(--line-soft); border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  color: var(--text); font-family: var(--mono); font-size: 11px; outline: none;
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.dbtl-transport .dbtl-num:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+.dbtl-transport .dbtl-num.tl-frame { color: var(--tl-playhead); font-weight: 500; }
+.dbtl-buttons { display: inline-flex; align-items: center; gap: 2px; }
+.dbtl-buttons button {
+  width: 22px; height: 20px; padding: 0; display: grid; place-items: center;
+  border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.dbtl-buttons button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line); color: var(--text-bright); }
+.dbtl-buttons button.on { background: var(--accent-bg); border-color: var(--accent-border); color: var(--tl-playhead); }
+.dbtl-buttons button:disabled { opacity: .35; cursor: default; }
+.dbtl-buttons .flip { transform: scaleX(-1); }
+.dbtl-rate { width: 70px; }
+.dbtl-lab { color: var(--text-mute); }
+.dbtl-readout { font-family: var(--mono); color: var(--text); }
+.dbtl-readout.rate { min-width: 30px; }
+.dbtl-sep { width: 1px; height: 14px; margin: 0 3px; flex: none; background: var(--line-soft); }
+
+/* ---------- status bar ---------- */
+.statusbar {
+  display: flex; align-items: center; gap: 14px; height: 22px; padding: 0 12px;
+  background: var(--bg-header); border-top: 1px solid var(--line); color: var(--text-dim); font-size: 11px;
+}
+.statusbar .spacer { flex: 1; }
+.statusbar .metric { font-family: var(--mono); color: var(--text-dim); }
+.statusbar .dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--ok); box-shadow: 0 0 0 2px var(--ok-bg);
+}
+.statusbar .dot.busy {
+  background: var(--rec); box-shadow: 0 0 0 2px var(--danger-bg);
+}
+
+/* ---------- slot properties (M2) ---------- */
+.slot-props .prop-row { grid-template-columns: 14px 1fr 132px 10px; }
+.prop-row select { width: 100%; background: var(--bg-input); border: 1px solid transparent; border-radius: var(--radius-xs); padding: 1px 4px; color: var(--text); font-family: var(--mono); font-size: 11px; outline: none; }
+.prop-row select:hover { border-color: var(--line-soft); }
+.slot-props .prop-row input[type="text"] { text-align: left; }
+.slot-props .prop-row .muted { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- transient status toast ---------- */
+.toast {
+  position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%);
+  padding: 6px 14px; border-radius: var(--radius-md); pointer-events: none; z-index: 70;
+  background: var(--glass-bg); backdrop-filter: blur(12px);
+  border: 1px solid var(--glass-border); color: var(--text-bright);
+  box-shadow: var(--shadow-float), var(--inner-highlight); font-size: 11px; line-height: 1.5; text-align: center;
+  max-width: min(640px, calc(100vw - 48px));
+  animation: toast-in .16s ease-out;
+}
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* ---------- 播放事件帧提示（非阻塞，自动消失） ---------- */
+.event-toasts {
+  position: absolute; top: 72px; right: 12px; z-index: 20;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 4px; pointer-events: none;
+}
+.event-toast {
+  padding: 4px 10px; border-radius: var(--radius-sm); font-size: 11px; line-height: 1.5;
+  background: var(--glass-bg); backdrop-filter: blur(10px);
+  border: 1px solid var(--glass-border); border-left: 3px solid var(--warn);
+  color: var(--text-bright); box-shadow: var(--shadow-float);
+  animation: event-toast-life 1.6s ease-out forwards;
+}
+@keyframes event-toast-life { 0% { opacity: 0; transform: translateX(8px); } 10% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---------- misc ---------- */
+.muted { color: var(--text-mute); }
+.hint { padding: 8px 10px; color: var(--text-mute); }
+.row { display: flex; align-items: center; gap: 8px; }
+.grow { flex: 1; min-width: 0; }
+.dock-resizer { cursor: col-resize; background: transparent; }
+.dock-resizer:hover { background: var(--accent-soft); }
+
+.dock-stack > .panel.h-0 .panel-body { max-height: 236px; overflow: auto; }
+
+/* 场景树：官方式层级（骨骼 → 子骨骼 → 挂在它下面的槽位）＋ 展开/收缩 */
+.tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+button.tree-toggle:hover { opacity: 1; }
+.tree-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+.tree-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 场景树：单列。图标颜色区分节点种类，不再分名称 / 类型 / 关键帧三列。 */
+.scene-tree { display: flex; flex-direction: column; padding: 4px 0 8px; }
+.scene-row {
+  position: relative;
+  display: flex; align-items: center; gap: 3px; height: var(--row-h); padding-right: 8px;
+  margin: 1px 4px; border-radius: 5px;
+  color: var(--text-dim); cursor: default; min-width: 0;
+}
+.scene-row:hover { background: var(--bg-hover); }
+.scene-row.selected { background: var(--accent-bg); color: var(--text-bright); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.scene-row.concealed .tree-name { opacity: 0.45; }
+.scene-kind { width: 14px; height: 14px; display: grid; place-items: center; flex: 0 0 auto; }
+.scene-kind.bone { color: var(--accent); }
+.scene-kind.image { color: var(--hd-violet); }
+.scene-kind.mesh { color: var(--hd-teal); }
+.scene-kind.box { color: var(--warn); }
+.scene-kind.armature { color: var(--text-dim); }
+/* 行首保持显示显隐和选取状态，图标不随层级缩进。 */
+.scene-flags {
+  position: absolute; left: 2px; top: 0; height: 100%;
+  display: flex; align-items: center; width: 28px;
+}
+.scene-flag {
+  position: relative;
+  width: 14px; height: 14px; padding: 0; border: 0; background: none;
+  color: var(--text-mute); display: grid; place-items: center; cursor: pointer;
+}
+.scene-flag svg { grid-area: 1 / 1; }
+.scene-flag.on svg { opacity: .78; }
+.scene-row:hover .scene-flag.on svg { opacity: 1; }
+.scene-flag.eye:not(.on)::after {
+  content: ''; grid-area: 1 / 1; width: 12px; height: 1px;
+  background: currentColor; transform: rotate(-45deg);
+}
+.scene-flag:not(.on):not(span) { color: var(--text-dim); }
+/* 骨架行控制子节点的全选 / 反选。 */
+.scene-flag.master.on { color: var(--text-bright); }
+.scene-flag.master.on svg { opacity: 1; }
+
+/* 资源属性里的「权重骨骼列表」（官方：一根骨骼一行，带颜色 + 解绑） */
+.weight-bone {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+  cursor: default;
+  color: var(--text-dim);
+}
+.weight-bone:hover { background: var(--bg-hover); color: var(--text); }
+.weight-bone.selected { background: var(--bg-active); color: var(--text-bright); }
+.weight-bone i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex: none;
+}
+.weight-bone .weight-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.weight-bone.editing .weight-name {
+  flex: none;
+  width: 78px;
+}
+.weight-bone input[type="range"] {
+  flex: 1;
+  min-width: 48px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.weight-bone .weight-pct {
+  width: 36px;
+  flex: none;
+  text-align: right;
+  color: var(--text-dim);
+}
+.weight-bone.selected .weight-pct { color: var(--text-bright); }
+.weight-bone > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  flex: none;
+}
+.weight-bone > button:hover { opacity: 1; }
+/* 动画制作模式下解绑不可用：按钮压暗，且不随行 hover 亮起来（避免看起来可点） */
+.weight-bone > button:disabled { opacity: 0.25; cursor: not-allowed; }
+.weight-bone > button:disabled:hover { opacity: 0.25; }
+.weight-add {
+  display: flex;
+  padding: 4px 8px 6px;
+}
+.weight-add > button { flex: 1; }
+
+/* ---------- draggable panel separators ---------- */
+.sash {
+  position: relative;
+  z-index: 6;
+  flex: none;
+  background: transparent;
+  touch-action: none;
+  outline: none;
+}
+.sash-x { width: 5px; cursor: col-resize; }
+/* 时间轴：左树与轨道区之间留一段明显的间隙（用户 195 轮，参考官方） */
+.sash.sash-timeline { width: 14px; }
+.sash-y { height: 5px; cursor: row-resize; }
+.sash > i { position: absolute; inset: 1px; border-radius: 2px; transition: background .12s; }
+.sash:hover > i, .sash:focus-visible > i, .sash.active > i { background: var(--accent); }
+.sash:focus-visible { box-shadow: 0 0 0 1px var(--accent-soft) inset; }
+/* ---------- 序列帧面板（官方 SheetPanel / Menu.Window.SheetPanel） ---------- */
+.sheet-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; min-width: 0; }
+/* 工具条与「序列帧」页签同一行、靠右（官方 SheetPanel 的控件顺序；排布沿用 .tl-headcluster） */
+.sheet-headcluster {
+  display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: nowrap;
+  white-space: nowrap; font-size: 11px;
+}
+.sheet-headcluster .lab { color: var(--text-mute); }
+.sheet-headcluster .chip { height: 20px; padding: 0 7px; border-radius: var(--radius-xs); display: grid; place-items: center; }
+.sheet-headcluster .chip:has(svg) { width: 20px; padding: 0; }
+.sheet-headcluster .chip:disabled { opacity: 0.35; }
+.sheet-headcluster .tl-headgap { width: 6px; }
+.sheet-headcluster .tl-frame { width: 44px; height: 20px; color: var(--text); }
+.sheet-headcluster .tl-frame:disabled { opacity: 0.45; }
+.sheet-headcluster .checkbox { display: inline-flex; align-items: center; gap: 3px; color: var(--text-dim); }
+.sheet-frames {
+  flex: 1; min-height: 0; min-width: 0; position: relative;
+  /* 官方 `_13213`：HorizontalLayout，gap = `_13215._2422` = 4（单行横向滚动）。
+     两个方向都给 `auto`：横向溢出必须能滚，纵向在极窄容器下也不裁掉格子。
+     `scrollbar-gutter` + 定制的 10px 滚动条，让滚动条出现时内容盒尺寸不变 —— 见 `SHEET_SCROLLBAR`。 */
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 8px 10px;
+}
+/* 与 `src/core/sheetEdit.ts` 的 `SHEET_SCROLLBAR` 保持一致（格子边长按它预留） */
+.sheet-frames::-webkit-scrollbar { width: 10px; height: 10px; }
+.sheet-frames::-webkit-scrollbar-track { background: transparent; }
+.sheet-frames::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 5px; }
+.sheet-frames::-webkit-scrollbar-thumb:hover { background: var(--accent-soft); }
+/* 官方 `_13215` + 皮肤 `_13216`：正方形格子，边长由 JS 按面板高度写进 `--sheet-cell` */
+.sheet-frame {
+  position: relative; flex: none; width: var(--sheet-cell, 100px); height: var(--sheet-cell, 100px);
+  padding: 0; overflow: hidden; cursor: pointer;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line-soft); border-radius: var(--radius);
+  box-shadow: var(--inner-highlight);
+  transition: background-color .12s ease, border-color .12s ease, box-shadow .12s ease;
+}
+.sheet-frame:hover { background: var(--bg-elevated); border-color: var(--line-strong); }
+.sheet-frame.on {
+  background: var(--bg-elevated); border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-border), 0 4px 14px var(--accent-bg), var(--inner-highlight);
+}
+/* 官方 `_13211`：以中心为原点按 min(盒/图) 缩放（不放大），外层负责居中与裁剪 */
+.sheet-frame .sf-thumb {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: var(--sheet-thumb, 70px); height: var(--sheet-thumb, 70px);
+  overflow: hidden; display: grid; place-items: center;
+}
+.sheet-frame .sf-img { display: block; background-repeat: no-repeat; background-size: auto; }
+/* 官方 `_13216._13426`：序号 `_2540 + 1`（1 基），top 2 / left 4 */
+.sheet-frame .sf-index {
+  position: absolute; left: 4px; top: 3px; z-index: 1;
+  font-size: 10px; font-family: var(--mono); color: var(--text-dim);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+.sheet-frame.on .sf-index { color: var(--accent-soft); font-weight: 600; }
+/* 官方 `_13216._6194`：显示对象名字，width = 格子宽、textAlign = CENTER、bottom 2 */
+.sheet-frame .sf-name {
+  position: absolute; left: 0; right: 0; bottom: 2px; padding: 0 5px; text-align: center;
+  font-size: 10px; color: var(--text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+.sheet-frame.on .sf-name { color: var(--text-bright); }
+/* 官方 `_13216._4197`：每格右上角的删除按钮（`/assets/button/delAnimation.png`，top 2 / right 2） */
+.sheet-frame .sf-del {
+  position: absolute; right: 4px; top: 4px; z-index: 2;
+  width: 18px; height: 18px; display: grid; place-items: center; padding: 0;
+  background: var(--glass-bg); border: 1px solid var(--line-soft); border-radius: var(--radius-xs);
+  color: var(--text-dim); cursor: pointer; opacity: 0;
+  transition: opacity .12s ease, background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.sheet-frame:hover .sf-del, .sheet-frame.on .sf-del, .sheet-frame .sf-del:focus-visible { opacity: 1; }
+.sheet-frame .sf-del:hover { color: var(--on-accent); background: var(--rec); border-color: var(--rec); }
+.sheet-frame .sf-del:disabled { display: none; }
+.sheet-empty {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--text-mute); font-size: 42px; opacity: 0.5; pointer-events: none;
+}
+/* 序列帧帧编辑条：浮在舞台底部（复用 .transform-bar 定位），左框翻转、右框绝对/相对 + 坐标 + 应用所有帧 */
+.sheet-bar {
+  gap: 8px; padding: 5px 8px;
+  background: var(--glass-bg); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md); backdrop-filter: blur(14px);
+  box-shadow: var(--shadow-float), var(--inner-highlight);
+}
+.sheet-bar .sb-box {
+  display: flex; align-items: center; gap: 5px; padding: 2px 5px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-sunken);
+}
+.sheet-bar .sb-flip { gap: 2px; }
+.sheet-bar .sb-tabs { display: inline-flex; align-items: center; }
+.sheet-bar .sb-tab { height: 20px; padding: 0 9px; }
+.sheet-bar .sb-num { width: 54px; }
+.sheet-bar .anchor-grid {
+  display: grid; grid-template-columns: repeat(3, 12px); grid-template-rows: repeat(3, 12px); gap: 1.5px;
+}
+.sheet-bar .anchor-grid .anchor {
+  width: 12px; height: 12px; padding: 0; border: 1px solid var(--line-soft); border-radius: 2px;
+  background: var(--bg-input); cursor: pointer;
+}
+.sheet-bar .anchor-grid .anchor:hover { border-color: var(--accent-soft); background: var(--bg-hover); }
+.sheet-bar .anchor-grid .anchor.on { background: var(--accent); border-color: var(--accent-soft); }
+.sheet-bar .sb-apply {
+  height: 22px; padding: 0 9px; font-size: 11px;
+}
