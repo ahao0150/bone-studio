@@ -155,8 +155,12 @@ export class StageRenderer {
   private atlasHeight = 1;
   /** 图片附件的四角三角索引是常量，避免逐帧分配。 */
   private readonly imageIndices = new Uint16Array([0, 1, 2, 0, 2, 3]);
-  /** 归一化 UV 缓存：以源 UV 数组为键，静态网格可长期命中。 */
-  private readonly uvCache = new WeakMap<Float32Array, Float32Array>();
+  /**
+   * 归一化 UV 缓存：以源 UV 数组为键，静态网格可长期命中。
+   * 归一化结果依赖图集尺寸，换纹理（切文档）时必须整体失效，否则旧文档的 UV
+   * 会按新文档的图集尺寸归一化并永久留在缓存里，画面变成碎块。
+   */
+  private uvCache: WeakMap<Float32Array, Float32Array> = new WeakMap();
   private normalizedUvs(source: Float32Array): Float32Array {
     const hit = this.uvCache.get(source);
     if (hit && hit.length === source.length) return hit;
@@ -431,10 +435,15 @@ export class StageRenderer {
     this.texture = texture;
     this.atlasWidth = Math.max(1, width);
     this.atlasHeight = Math.max(1, height);
+    // 图集换了：归一化 UV 与每个网格的「上次写入的 UV 来源」都要作废，强制重新上传，
+    // 否则切文档后旧 UV 会与别的图集配对（画面变碎块）或跳过必要的重传。
+    this.uvCache = new WeakMap();
     for (const entry of this.meshes.values()) {
+      entry.uvSource = undefined;
       if (texture) entry.mesh.texture = texture;
     }
     for (const entry of this.ghostMeshes.values()) {
+      entry.uvSource = undefined;
       if (texture) entry.mesh.texture = texture;
     }
     // 新纹理进来时沿用已记住的平滑偏好
@@ -760,6 +769,12 @@ export class StageRenderer {
 
   draw(items: RenderItem[]): void {
     if (this.destroyed) return;
+    // 纹理还在异步加载（切文档的空档）：先不画，避免用上一份图集把新文档画成碎块
+    if (!this.texture) {
+      this.world.visible = false;
+      return;
+    }
+    this.world.visible = true;
     const order: Mesh[] = [];
     this.paint(items, this.meshes, this.world, '', undefined, true, order);
     syncChildOrder(this.world, order);

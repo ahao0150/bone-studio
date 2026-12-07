@@ -216,6 +216,9 @@ export function StageView(props: StageViewProps) {
       alphaMaskRef.current = null;
       return;
     }
+    // 切文档时先断开旧图集：新纹理到位前不画，避免用错配的图集把新文档画成碎块
+    textureRef.current = null;
+    rendererRef.current?.setTexture(null, 1, 1);
     void loadAlphaMask(atlasUrl).then((mask) => {
       if (!cancelled) alphaMaskRef.current = mask;
     });
