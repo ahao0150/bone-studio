@@ -8,10 +8,14 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { restoreArmature, snapshotArmature } from '../src/core/editing';
 import { Player } from '../src/core/player';
 import {
-  addAnimation, animationNames, cloneAnimation, removeAnimation, reorderAnimation, setAnimationDuration, uniqueAnimationName,
+  addAnimation, animationNames, cloneAnimation, removeAnimation, renameAnimation, reorderAnimation, setAnimationDuration, uniqueAnimationName,
 } from '../src/core/animEdit';
+import { exportSpineAsset } from '../src/core/export/spineAsset';
+import { convertLoadedSpine } from '../src/core/import/spineConvert';
+import { readNativeSpineRuntime } from '../src/core/import/spineNative/runtime';
 
 const SAMPLES = process.env.BONESTUDIO_SAMPLES
   ?? 'samples';
@@ -107,5 +111,93 @@ describe('动画面板 operations', () => {
     expect(setAnimationDuration(player, name, 0)).toBe(false);
     expect(setAnimationDuration(player, name, Number.NaN)).toBe(false);
     expect(setAnimationDuration(player, 'missing', 10)).toBe(false);
+  });
+});
+
+describe('animation renaming', () => {
+  it('preserves the current animation and retargets play actions', () => {
+    const player = new Player({ frameRate: 24, armature: [{
+      name: 'armature', bone: [{ name: 'root' }], slot: [], skin: [],
+      defaultActions: [{ gotoAndPlay: 'idle' }, { type: 0, name: 'idle' }],
+      animation: [
+        { name: 'idle', duration: 8, bone: [{ name: 'root', frame: [{ duration: 8, transform: { x: 10 } }] }] },
+        { name: 'attack', duration: 8, frame: [{ duration: 8, actions: [
+          { type: 0, name: 'idle', gotoAndPlay: 'idle' }, { name: 'idle' },
+        ] }] },
+      ],
+    }] });
+    const animation = player.animation!;
+    const keys = animation.bone;
+    player.seek(3);
+
+    expect(renameAnimation(player, 'idle', 'attack')).toBe(false);
+    expect(renameAnimation(player, 'idle', ' ')).toBe(false);
+    expect(renameAnimation(player, 'idle', 'idle')).toBe(false);
+    expect(renameAnimation(player, 'missing', 'stand')).toBe(false);
+    expect(renameAnimation(player, 'idle', ' stand ')).toBe(true);
+    expect(animationNames(player)).toEqual(['stand', 'attack']);
+    expect(player.animation).toBe(animation);
+    expect(player.animation?.bone).toBe(keys);
+    expect(player.position).toBe(3);
+    expect(player.skeleton.armature.defaultActions).toEqual([{ gotoAndPlay: 'stand' }, { type: 0, name: 'stand' }]);
+    expect(entryFor(player, 'attack').frame?.[0].actions).toEqual([
+      { type: 0, name: 'stand', gotoAndPlay: 'stand' }, { name: 'idle' },
+    ]);
+  });
+
+  it('撤销和重做改名时跟随活动动画并保留播放位置', () => {
+    const player = new Player({ frameRate: 24, armature: [{
+      name: 'armature', bone: [{ name: 'root' }], slot: [], skin: [],
+      animation: [{ name: 'idle', duration: 8 }, { name: 'walk', duration: 20 }],
+    }] });
+    player.setAnimation('walk');
+    player.seek(12);
+    const before = snapshotArmature(player)!;
+    expect(renameAnimation(player, 'walk', 'run')).toBe(true);
+    const after = snapshotArmature(player)!;
+    const historyOptions = { followAnimationRename: true };
+
+    restoreArmature(player, before, historyOptions);
+    expect([player.currentAnimationName(), player.position]).toEqual(['walk', 12]);
+    restoreArmature(player, after, historyOptions);
+    expect([player.currentAnimationName(), player.position]).toEqual(['run', 12]);
+
+    player.setAnimation('idle');
+    restoreArmature(player, before, historyOptions);
+    expect(player.currentAnimationName()).toBe('idle');
+  });
+
+  it('preserves imported Spine timelines and renames them in the exported JSON', () => {
+    const run = { bones: { root: { translate: [{ x: 0 }, { time: 1, x: 20 }] } } };
+    const input = { skeleton: { spine: '4.2.00' }, bones: [{ name: 'root' }], animations: { idle: {}, run } };
+    const { ske } = convertLoadedSpine(readNativeSpineRuntime(input), input, () => undefined, { name: 'test' });
+    const player = new Player(ske);
+    player.setAnimation('run');
+    player.seek(12);
+    const pose = player.skeleton.bones[0].world[4];
+    expect(pose).toBeGreaterThan(0);
+
+    expect(renameAnimation(player, 'run', 'sprint')).toBe(true);
+    expect(player.currentAnimationName()).toBe('sprint');
+    expect(player.skeleton.bones[0].world[4]).toBeCloseTo(pose);
+    const output = exportSpineAsset(ske);
+    if (output.extension !== 'json') throw new Error('Expected Spine JSON');
+    expect(output.json.animations).toEqual({ idle: {}, sprint: run });
+    expect(Object.keys(output.json.animations as object)).toEqual(['idle', 'sprint']);
+  });
+
+  it('keeps the baked timeline as the export source when it has local edits', () => {
+    const input = { skeleton: { spine: '4.2.00' }, bones: [{ name: 'root' }], animations: { idle: {} } };
+    const { ske } = convertLoadedSpine(readNativeSpineRuntime(input), input, () => undefined, { name: 'test', bake: true });
+    const player = new Player(ske);
+    expect(setAnimationDuration(player, 'idle', 12)).toBe(true);
+    expect(exportSpineAsset(ske).original).toBe(false);
+
+    expect(renameAnimation(player, 'idle', 'stand')).toBe(true);
+    expect(player.duration).toBe(12);
+    const output = exportSpineAsset(ske);
+    expect(output.original).toBe(false);
+    if (output.extension !== 'json') throw new Error('Expected Spine JSON');
+    expect(Object.keys(output.json.animations as object)).toEqual(['stand']);
   });
 });

@@ -58,7 +58,9 @@ export function readSpineJson(armature: DbArmatureData | undefined): SpineJsonDo
 }
 
 /** 提交修改后的 Spine JSON，重算专有特性列表（维持龙骨导出拦截一致）并更新缓存。 */
-export function commitSpineJson(armature: DbArmatureData, doc: SpineJsonDoc, sync?: () => void): boolean {
+export function commitSpineJson(
+  armature: DbArmatureData, doc: SpineJsonDoc, sync?: () => void, { preserveBaked = false } = {},
+): boolean {
   const source = armature.spineSource;
   if (!source) return false;
   let parsed;
@@ -72,13 +74,18 @@ export function commitSpineJson(armature: DbArmatureData, doc: SpineJsonDoc, syn
   const serialized = JSON.stringify(doc);
   source.data = serialized;
   source.format = 'json';
-  source.edited = true;
-  source.baked = false;
+  // 烘焙元件改名时仍使用已烘焙的时间轴，保留之前的 DragonBones 编辑。
+  if (!preserveBaked) {
+    source.edited = true;
+    source.baked = false;
+  }
   source.editVersion = (source.editVersion ?? 0) + 1;
   source.features = features;
   parsedCache.set(source, { editVersion: source.editVersion, dataRef: serialized, doc });
   registerSpineRuntime(source, parsed);
   syncSpineProjection(armature, () => {
+    sync?.();
+    if (preserveBaked) return;
     const existing = new Map(armature.animation?.map((entry) => [entry.name, entry]));
     const metadata = extractLightweightSpineAnimations(parsed, armature.frameRate ?? 24).animation;
     armature.animation = metadata.map((entry) => {
@@ -87,7 +94,6 @@ export function commitSpineJson(armature: DbArmatureData, doc: SpineJsonDoc, syn
       previous.duration = entry.duration;
       return previous;
     });
-    sync?.();
   });
   return true;
 }

@@ -163,7 +163,7 @@ export function useBoneAndIkActions({
     const current = playerRef.current;
     const snapshot = history.current.stack[index];
     if (!current || !snapshot) return;
-    restoreArmature(current, snapshot);
+    restoreArmature(current, snapshot, { followAnimationRename: true });
     history.current = { ...history.current, index };
     setModelVersion((value) => value + 1);
     setHistoryState({

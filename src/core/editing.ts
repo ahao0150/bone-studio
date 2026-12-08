@@ -359,9 +359,10 @@ export function snapshotArmature(player: Player | null): string | null {
   return JSON.stringify(payload);
 }
 
-export function restoreArmature(player: Player, snapshot: string): void {
+export function restoreArmature(player: Player, snapshot: string, { followAnimationRename = false } = {}): void {
   const parsed = JSON.parse(snapshot) as MultiArmatureSnapshot | DbArmatureData;
   const position = player.position;
+  const previousArmature = player.skeleton.armature;
   const animationName = player.animation?.name;
   if (
     parsed
@@ -376,8 +377,18 @@ export function restoreArmature(player: Player, snapshot: string): void {
     }
     const targetName = parsed.active || parsed.armatures[0]?.name || '';
     player.setArmature(targetName);
-    if (!player.multiArmature && animationName && player.skeleton.animationNames().includes(animationName)) {
-      player.setAnimation(animationName);
+    if (!player.multiArmature && animationName) {
+      const restoredNames = player.skeleton.animationNames();
+      if (restoredNames.includes(animationName)) {
+        player.setAnimation(animationName);
+      } else if (followAnimationRename && previousArmature.name === player.skeleton.armature.name) {
+        const previousNames = new Set(previousArmature.animation?.map((entry) => entry.name));
+        const addedNames = restoredNames.filter((name) => !previousNames.has(name));
+        // 仅跟随同一元件内的一对一改名，允许 Spine 数字名称改变列表次序。
+        if (previousNames.size === restoredNames.length && addedNames.length === 1) {
+          player.setAnimation(addedNames[0]);
+        }
+      }
     }
     player.seek(position);
     return;

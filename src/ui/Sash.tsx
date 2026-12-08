@@ -69,8 +69,9 @@ export function Sash({
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const forward = axis === 'x' ? 'ArrowRight' : 'ArrowDown';
     const back = axis === 'x' ? 'ArrowLeft' : 'ArrowUp';
-    if (event.key === forward) { onChange(clamp(value + step)); event.preventDefault(); }
-    else if (event.key === back) { onChange(clamp(value - step)); event.preventDefault(); }
+    const increment = invert ? -step : step;
+    if (event.key === forward) { onChange(clamp(value + increment)); event.preventDefault(); }
+    else if (event.key === back) { onChange(clamp(value - increment)); event.preventDefault(); }
     else if (event.key === 'Home') { onChange(min); event.preventDefault(); }
     else if (event.key === 'End') { onChange(max); event.preventDefault(); }
   };
