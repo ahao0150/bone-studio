@@ -11,13 +11,13 @@ Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集
 
 ## 下载
 
-Windows 安装包：[BoneStudio-Setup-1.2.0-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.2.0/BoneStudio-Setup-1.2.0-x64.exe)（116.7 MB）
+Windows 安装包：[BoneStudio-Setup-1.3.0-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.3.0/BoneStudio-Setup-1.3.0-x64.exe)（116.7 MB）
 
 | 项 | 值 |
 |---|---|
 | 系统 | Windows 10 / 11 x64 |
-| 大小 | 122,350,245 字节 |
-| SHA256 | `17fbbb300fdb15a483cd466d930e05067436078a7f1050b99a3bb59b93821b7c` |
+| 大小 | 122,371,634 字节 |
+| SHA256 | `8d9229250600f8dd526f0ab185defe4564a16500b256c24164c3cae85b9c3f21` |
 
 装好打开就是编辑器，不需要另外装 Node。源码构建见 [从源码运行](#从源码运行)。
 
@@ -104,6 +104,7 @@ AI 正在回复时也能继续发消息：直接回车是**加入队列**，等�
 - 单骨瞄准，双骨 IK（含膝肘弯曲方向）
 - 两点画骨；删除时子骨骼和槽位自动重挂；改父级时保持绑定姿态，并拒绝成环
 - 关键帧多选、重定时、复制粘贴
+- 动画列表里直接重命名动画，时间轴与导出随之改名
 - 撤销 / 重做，自动保存，崩溃后可以恢复
 
 **舞台**

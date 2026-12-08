@@ -364,7 +364,7 @@ export function runMcpSelfCheck(opts: McpRuntimeOptions): Promise<McpSelfCheckRe
 
     child.stdin.on('error', () => { /* exit handler reports */ });
     const reqs = [
-      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bone-studio-desktop', version: '1.2.0' } } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bone-studio-desktop', version: '1.3.0' } } }),
       JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
       JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
       JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'project_list', arguments: {} } }),
