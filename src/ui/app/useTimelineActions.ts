@@ -3,14 +3,14 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { Player } from '../../core/player';
 import type { BoneChannelName } from '../../core/boneChannels';
 import { boneChannelKeys } from '../../core/boneChannels';
-import { addAnimation, animationNames, cloneAnimation, removeAnimation, reorderAnimation } from '../../core/animEdit';
+import { addAnimation, animationNames, cloneAnimation, removeAnimation, renameAnimation, reorderAnimation } from '../../core/animEdit';
 import {
   applyPreset, copyCurve, curveEditable, pasteCurve, readKeyCurve, readKeyTween, setKeyCurve,
   type CurveClipboard, type CurvePresetName,
 } from '../../core/curveEdit';
 import {
   boneChannelKeyAt, effectiveTransform, insertFrameAt, keyFrameMap, keyFrames, neighbourKeyFrame,
-  removeBoneChannelKey, removeFrameAt, removeKeyFrame, sampleTransform, setBoneChannelTransform,
+  removeBoneChannelKey, removeFrameAt, removeKeyFrame, sampleTransform, setBoneChannelTransform, snapshotArmature,
   setTweenEasing, type BoneChannel, type BoneTransformValues,
 } from '../../core/editing';
 import { eventsAt, removeEventFrame } from '../../core/eventEdit';
@@ -655,6 +655,21 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     flash(`已克隆动画 ${name}`);
   }, [currentAnimation, flash, playerRef, pushHistory, refresh, setModelVersion]);
 
+  const renameAnimationEntry = useCallback((from: string, to: string) => {
+    if (!assertWritable('renameAnimation')) return;
+    const current = playerRef.current;
+    if (!current) return;
+    const before = snapshotArmature(current);
+    if (!renameAnimation(current, from, to)) {
+      setNotice('动画重命名失败，请检查动画是否存在以及新名称是否重复。');
+      return;
+    }
+    pushHistory(before);
+    setModelVersion((value) => value + 1);
+    refresh();
+    flash(`动画 ${from} → ${to}`);
+  }, [flash, playerRef, pushHistory, refresh, setModelVersion, setNotice]);
+
   const dropAnimation = useCallback((name: string) => {
     const current = playerRef.current;
     if (!current) return;
@@ -825,7 +840,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     animations, currentAnimation, duration, position,
     curveTarget, curveState, curveEditable,
     applyCurvePreset, editCurve, copyCurrentCurve, pasteCopiedCurve,
-    createAnimation, duplicateAnimation, dropAnimation, reorderAnimations,
+    createAnimation, duplicateAnimation, renameAnimationEntry, dropAnimation, reorderAnimations,
     addTween, trackKeyClick, pruneKeys, spanTween, boneTween,
     keyMap, rows, extraTrackRows, animationKeyFrames, timelineRows, filterLockTools,
   };

@@ -57,13 +57,14 @@ export function readSpineJson(armature: DbArmatureData | undefined): SpineJsonDo
 }
 
 /** 提交修改后的 Spine JSON，重算专有特性列表（维持龙骨导出拦截一致）并更新缓存。 */
-export function commitSpineJson(armature: DbArmatureData, doc: SpineJsonDoc): boolean {
+export function commitSpineJson(armature: DbArmatureData, doc: SpineJsonDoc, previousProjection?: string): boolean {
   const source = armature.spineSource;
   if (!source) return false;
   const serialized = JSON.stringify(doc);
   source.data = serialized;
   source.format = 'json';
-  source.edited = true;
+  // 两份数据同步改名时沿用原有的播放和导出来源。
+  if (previousProjection === undefined) source.edited = true;
   source.editVersion = (source.editVersion ?? 0) + 1;
   parsedCache.set(source, { editVersion: source.editVersion, dataRef: serialized, doc });
   try {
@@ -73,7 +74,9 @@ export function commitSpineJson(armature: DbArmatureData, doc: SpineJsonDoc): bo
   } catch {
     source.features = inferFeaturesFromJson(doc, source.features);
   }
-  source.revision = spineProjectionRevision(armature);
+  if (previousProjection === undefined || source.revision === previousProjection) {
+    source.revision = spineProjectionRevision(armature);
+  }
   return true;
 }
 

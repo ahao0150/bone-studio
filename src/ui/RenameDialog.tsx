@@ -1,20 +1,17 @@
 /**
- * 场景树双击重命名（骨骼 / 插槽）。
- *
- * 文案与布局对齐 DragonBones 的「重新命名」输入窗（标题「重新命名」、提示
- * 「请输入新的名字」、「取消 / 确定」）。重命名内核不在这个组件里：确定后交给
- * 调用方派发到 `core/editing.ts#renameBone` 或 `core/slotEdit.ts#renameSlot`，
- * 两个内核都会连带改名所有引用（子骨骼、slot.parent、时间轴、IK 约束）。
- *
- * 这里只做本地即时校验（空名 / 与同类对象重名），让「确定」在明显不合法时就禁用，
- * 不至于提交后才弹错；真正的唯一性仍由内核兜底。
+ * 骨骼、插槽和动画共用的重命名输入窗。
  */
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 
+const renameKinds = {
+  bone: { label: '骨骼', icon: 'bone' },
+  slot: { label: '插槽', icon: 'layers' },
+  animation: { label: '动画', icon: 'play' },
+} as const;
+
 export interface RenameDialogProps {
-  /** 双击的是骨骼行还是插槽行（只影响标题图标） */
-  kind: 'bone' | 'slot';
+  kind: keyof typeof renameKinds;
   /** 当前名字：预填并全选，方便直接覆盖输入 */
   current: string;
   /** 同类其它对象的现有名字，用于即时查重 */
@@ -24,6 +21,7 @@ export interface RenameDialogProps {
 }
 
 export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: RenameDialogProps) {
+  const { label, icon } = renameKinds[kind];
   const [name, setName] = useState(current);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -69,10 +67,10 @@ export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: R
     >
       <div onClick={stop} className="panel dialog-panel rename-panel">
         <div className="panel-head">
-          <Icon name={kind === 'slot' ? 'layers' : 'bone'} size={13} />
+          <Icon name={icon} size={13} />
           <span className="panel-title">重新命名</span>
           <span className="spacer" />
-          <span className="muted" style={{ fontSize: 11 }}>{kind === 'slot' ? '插槽' : '骨骼'}</span>
+          <span className="muted" style={{ fontSize: 11 }}>{label}</span>
           <button type="button" className="head-btn" data-rename-close="" title="关闭" onClick={onClose}><Icon name="x" size={13} /></button>
         </div>
         <div className="dialog-body rename-body">
@@ -90,7 +88,7 @@ export function RenameDialog({ kind, current, taken = [], onSubmit, onClose }: R
               if (event.key === 'Escape') onClose();
             }}
           />
-          {conflict && <span className="dialog-error rename-error" data-rename-error="">已经有同名的{kind === 'slot' ? '插槽' : '骨骼'}了！</span>}
+          {conflict && <span className="dialog-error rename-error" data-rename-error="">已经有同名的{label}了！</span>}
         </div>
         <div className="dialog-foot">
           <button type="button" className="btn" data-rename-cancel="" onClick={onClose}>取消</button>

@@ -454,7 +454,7 @@ export function App() {
     animations, currentAnimation, position,
     curveTarget, curveState,
     applyCurvePreset, editCurve, copyCurrentCurve, pasteCopiedCurve,
-    createAnimation, duplicateAnimation, dropAnimation, reorderAnimations,
+    createAnimation, duplicateAnimation, renameAnimationEntry, dropAnimation, reorderAnimations,
     addTween, trackKeyClick, pruneKeys, spanTween, boneTween,
     keyMap, rows, extraTrackRows, animationKeyFrames, timelineRows, filterLockTools,
   } = useTimelineActions({
@@ -1370,6 +1370,7 @@ export function App() {
         <Sash
           className="sash-right"
           axis="x"
+          invert
           value={rightWidth}
           min={200}
           max={640}
@@ -1495,6 +1496,7 @@ export function App() {
           {editMode === 'animation' && !sheetEditing && (
           <Panel title="动画" icon="play" bodyClassName="dock-body" className="h-0">
             <AnimationPanel
+              key={activeDocId}
               names={animations}
               animations={player?.skeleton.armature.animation}
               frameRate={player?.frameRate ?? 24}
@@ -1502,6 +1504,9 @@ export function App() {
               onSelect={selectAnimation}
               onAdd={createAnimation}
               onClone={duplicateAnimation}
+              onRename={renameAnimationEntry}
+              renameDisabledReason={readonlyMode ? '只读观看模式' : player?.skeleton.armature.spineSource?.format === 'skel'
+                ? '请导入 Spine JSON 以重命名动画' : undefined}
               onDelete={dropAnimation}
               onReorder={reorderAnimations}
             />

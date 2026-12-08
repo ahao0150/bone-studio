@@ -113,10 +113,13 @@
 .anim-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .anim-row .anim-icon { width: 14px; display: grid; place-items: center; color: var(--accent-soft); flex: none; }
 .anim-row .anim-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.anim-row .anim-del {
-  width: 18px; height: 18px; display: grid; place-items: center; border-radius: var(--radius-xs);
+.anim-row .anim-rename, .anim-row .anim-del {
+  width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: var(--radius-xs);
   background: transparent; border: 0; color: var(--text-mute); cursor: pointer; opacity: 0.55;
 }
+.anim-row:hover .anim-rename:not(:disabled), .anim-row .anim-rename:focus-visible { opacity: 1; }
+.anim-row .anim-rename:hover:not(:disabled) { color: var(--text-bright); background: var(--accent-bg); }
+.anim-row .anim-rename:disabled { cursor: default; opacity: 0.3; }
 .anim-row:hover .anim-del { opacity: 1; }
 .anim-row .anim-del:hover { color: var(--rec); background: var(--danger-bg); }
 
