@@ -7,8 +7,8 @@
  */
 import type { DbAnimationData } from './types';
 import { activeAnimation } from './editing';
+import { commitSpineJson, mutateSpineJson, readSpineJson } from './import/spineEditBase';
 import type { Player } from './player';
-import { mutateSpineJson } from './import/spineEditBase';
 
 const DEFAULT_DURATION = 40;
 
@@ -60,6 +60,54 @@ export function cloneAnimation(player: Player | null, from: string): string | nu
   player.skeleton.armature.animation = player.skeleton.armature.animation ?? [];
   player.skeleton.armature.animation.push(copy);
   return copy.name;
+}
+
+export function renameAnimation(player: Player, from: string, to: string): boolean {
+  const armature = player.skeleton.armature;
+  const animations = armature.animation ?? [];
+  const target = animations.find((entry) => entry.name === from);
+  const name = to.trim();
+  if (!target || !name || animations.some((entry) => entry.name === name)) return false;
+
+  const spine = readSpineJson(armature);
+  if (armature.spineSource && !spine) return false;
+  const spineAnimations = spine?.animations;
+  if (spineAnimations && Object.hasOwn(spineAnimations, name)) return false;
+  const syncRename = () => {
+    target.name = name;
+    for (const action of armature.defaultActions ?? []) renamePlayAction(action, from, name);
+    for (const animation of animations) {
+      for (const frame of animation.frame ?? []) {
+        if (frame.gotoAndPlay === from) frame.gotoAndPlay = name;
+        for (const action of frame.actions ?? []) renamePlayAction(action, from, name);
+      }
+    }
+  };
+
+  if (spine && spineAnimations && Object.hasOwn(spineAnimations, from)) {
+    const committed = commitSpineJson(armature, {
+      ...spine,
+      animations: Object.fromEntries(Object.entries(spineAnimations).map(([key, value]) => [key === from ? name : key, value])),
+      constraints: spine.constraints?.map((constraint) => (
+        constraint.type === 'slider' && constraint.animation === from ? { ...constraint, animation: name } : constraint
+      )),
+    }, syncRename, { preserveBaked: !player.nativeSpine });
+    if (!committed) return false;
+  } else {
+    if (player.nativeSpine) return false;
+    syncRename();
+  }
+  player.applyPose();
+  return true;
+}
+
+function renamePlayAction(action: unknown, from: string, to: string): void {
+  if (!action || typeof action !== 'object') return;
+  const item = action as { type?: number; name?: string; gotoAndPlay?: string };
+  const target = item.gotoAndPlay ?? (item.type === 0 ? item.name : undefined);
+  if (target !== from) return;
+  if (item.gotoAndPlay === from) item.gotoAndPlay = to;
+  if (item.type === 0 && item.name === from) item.name = to;
 }
 
 /**

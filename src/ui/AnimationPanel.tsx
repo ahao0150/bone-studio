@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Icon } from './icons';
+import { RenameDialog } from './RenameDialog';
 import type { DbAnimationData } from '../core/types';
 
 export interface AnimationPanelProps {
@@ -10,19 +11,22 @@ export interface AnimationPanelProps {
   onSelect: (name: string) => void;
   onAdd: () => void;
   onClone: () => void;
+  onRename: (from: string, to: string) => void;
+  renameDisabledReason?: string;
   onDelete: (name: string) => void;
   /** 把 `name` 挪到动画列表的 `toIndex`（按拖动前的完整顺序计） */
   onReorder?: (name: string, toIndex: number) => void;
 }
 
 /**
- * Animation list (official 动画面板): search, list, add / clone / delete.
+ * Animation list: search, add, clone, rename and delete.
  * 按住一行拖动可调整顺序。
  */
 export function AnimationPanel(props: AnimationPanelProps) {
-  const { names, animations, frameRate, current, onSelect, onAdd, onClone, onDelete, onReorder } = props;
+  const { names, animations, frameRate, current, onSelect, onAdd, onClone, onRename, renameDisabledReason, onDelete, onReorder } = props;
   const durations = new Map(animations?.map((animation) => [animation.name, animation.duration]));
   const [query, setQuery] = useState('');
+  const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [dragName, setDragName] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ name: string; after: boolean } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -55,7 +59,7 @@ export function AnimationPanel(props: AnimationPanelProps) {
 
   const beginDrag = (event: ReactPointerEvent<HTMLDivElement>, name: string) => {
     if (event.button !== 0) return;
-    if ((event.target as HTMLElement).closest('.anim-del')) return;
+    if ((event.target as HTMLElement).closest('button')) return;
     dragRef.current = { name, pointerId: event.pointerId, startY: event.clientY, moved: false };
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* 指针已释放时忽略 */ }
   };
@@ -124,6 +128,17 @@ export function AnimationPanel(props: AnimationPanelProps) {
               {durations.get(name)} 帧 · {((durations.get(name) ?? 0) / Math.max(1, frameRate)).toFixed(2)} 秒
             </span>}
             <button
+              type="button"
+              className="anim-rename"
+              data-anim-rename=""
+              title={renameDisabledReason ?? '重命名动画'}
+              aria-label={`重命名动画 ${name}`}
+              disabled={Boolean(renameDisabledReason)}
+              onClick={() => setRenameTarget(name)}
+            >
+              <Icon name="edit" size={12} />
+            </button>
+            <button
               className="anim-del"
               title="删除动画"
               onClick={(event) => { event.stopPropagation(); onDelete(name); }}
@@ -134,6 +149,18 @@ export function AnimationPanel(props: AnimationPanelProps) {
         ))}
         {filtered.length === 0 && <div className="tl-empty">没有匹配的动画</div>}
       </div>
+      {renameTarget !== null && !renameDisabledReason && (
+        <RenameDialog
+          kind="animation"
+          current={renameTarget}
+          taken={names}
+          onClose={() => setRenameTarget(null)}
+          onSubmit={(next) => {
+            onRename(renameTarget, next);
+            setRenameTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }
