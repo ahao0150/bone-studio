@@ -15,6 +15,8 @@ import type { DbBoneFrame } from './types';
 import { activeAnimation, boneTimeline, materializeComponentTimeline } from './editing';
 import { getCurveEasingValue } from './runtime/animation';
 import type { Player } from './player';
+import type { BoneChannelName } from './boneChannels';
+import { readSpineBoneCurve, setSpineBoneCurve } from './import/spineBoneEdit';
 
 export type CurveKind = 'step' | 'linear' | 'easing' | 'curve';
 
@@ -130,6 +132,7 @@ export function readKeyTween(player: Player | null, bone: string | null, frame: 
 
 /** 写「旋转」方向与圈数（0 = 自动，删掉字段）。 */
 export function setTweenRotate(player: Player | null, bone: string | null, frame: number, value: number): boolean {
+  if (player?.nativeSpine) return false;
   if (!player || !bone || !editableTimeline(player, bone)) return false;
   const key = keyFrameAt(player, bone, frame);
   if (!key) return false;
@@ -139,7 +142,8 @@ export function setTweenRotate(player: Player | null, bone: string | null, frame
   return true;
 }
 
-export function readKeyCurve(player: Player | null, bone: string | null, frame: number): CurveState | null {
+export function readKeyCurve(player: Player | null, bone: string | null, frame: number, channel?: BoneChannelName): CurveState | null {
+  if (player?.nativeSpine && bone) return readSpineBoneCurve(player, bone, frame, channel);
   const key = keyFrameAt(player, bone, frame);
   if (!key) return null;
   const { frame: entry, at } = key;
@@ -159,7 +163,9 @@ export function setKeyCurve(
   bone: string,
   frame: number,
   next: { kind: CurveKind; points?: number[]; easing?: number },
+  channel?: BoneChannelName,
 ): boolean {
+  if (player.nativeSpine) return setSpineBoneCurve(player, bone, frame, next.kind, next.points, channel);
   const timeline = editableTimeline(player, bone);
   if (!timeline) return false;
   const key = keyFrameAt(player, bone, frame);
@@ -208,11 +214,12 @@ export function applyPreset(
   bone: string,
   frame: number,
   preset: CurvePresetName,
+  channel?: BoneChannelName,
 ): boolean {
   const entry = CURVE_PRESETS[preset];
-  if (entry.kind === 'step') return setKeyCurve(player, bone, frame, { kind: 'step' });
-  if (entry.kind === 'linear') return setKeyCurve(player, bone, frame, { kind: 'linear' });
-  return setKeyCurve(player, bone, frame, { kind: 'curve', points: [...entry.points] });
+  if (entry.kind === 'step') return setKeyCurve(player, bone, frame, { kind: 'step' }, channel);
+  if (entry.kind === 'linear') return setKeyCurve(player, bone, frame, { kind: 'linear' }, channel);
+  return setKeyCurve(player, bone, frame, { kind: 'curve', points: [...entry.points] }, channel);
 }
 
 /** Eased progress at `t`, identical to what the runtime plays. */
@@ -244,9 +251,6 @@ export function copyCurve(state: CurveState): CurveClipboard {
   return { kind: state.kind === 'easing' ? 'easing' : state.kind, points: [...state.points], easing: state.easing };
 }
 
-export function pasteCurve(player: Player, bone: string, frame: number, clip: CurveClipboard): boolean {
-  if (clip.kind === 'step') return setKeyCurve(player, bone, frame, { kind: 'step' });
-  if (clip.kind === 'linear') return setKeyCurve(player, bone, frame, { kind: 'linear' });
-  if (clip.kind === 'easing') return setKeyCurve(player, bone, frame, { kind: 'easing', easing: clip.easing ?? 0 });
-  return setKeyCurve(player, bone, frame, { kind: 'curve', points: [...clip.points] });
+export function pasteCurve(player: Player, bone: string, frame: number, clip: CurveClipboard, channel?: BoneChannelName): boolean {
+  return setKeyCurve(player, bone, frame, clip, channel);
 }

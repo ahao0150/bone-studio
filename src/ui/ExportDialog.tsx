@@ -21,7 +21,7 @@ export function ExportDialog({
   onExport: (request: ExportRequest) => Promise<boolean>;
   onClose: () => void;
   dragonBonesIssues?: string[];
-  spineSource?: { version: string; required: boolean; unchanged: boolean; edited?: boolean; format: 'json' | 'skel' };
+  spineSource?: { version: string; required: boolean; unchanged: boolean; edited?: boolean; native?: boolean; stale?: boolean; format: 'json' | 'skel' };
 }) {
   const [selectedType, setType] = useState<ExportDataType>(spineSource ? 'spine' : 'dbjson');
   const type = dragonBonesIssues.length ? 'spine' : selectedType;
@@ -38,12 +38,12 @@ export function ExportDialog({
   const sourceVersion = spineSource?.unchanged || spineSource?.required ? spineSource.version : undefined;
   const version = type === 'spine' && spineSource?.required ? spineSource.version
     : versionByType[type] ?? (type === 'spine' ? sourceVersion : undefined) ?? def.versions?.[0]?.id;
-  const variants = def.versions?.slice() ?? [];
+  const variants = def.versions?.map((entry) => spineSource?.native && entry.id === '3.6.52' ? { ...entry, disabled: true } : entry) ?? [];
   if (type === 'spine' && sourceVersion && !variants.some((entry) => entry.id === sourceVersion)) variants.push({ id: sourceVersion, label: sourceVersion });
   const request: ExportRequest = { type, name: name.trim(), data, texture: hasTexture && texture, zip: def.zip && zip, toDirectory, version };
   const sourceFormat = type === 'spine' && spineSource?.unchanged && !spineSource?.edited && version === spineSource.version ? spineSource.format : 'json';
   const files = exportFileNames(request, hasTexture, sourceFormat);
-  const staleSource = type === 'spine' && spineSource?.required && !spineSource.unchanged;
+  const staleSource = spineSource?.stale;
   const canExport = !busy && !staleSource && request.name.length > 0 && files.length > 0;
   const targetLabel = type !== 'spine' && (armatureCount ?? 1) > 1
     ? `全部 ${armatureCount} 个元件`
@@ -99,7 +99,7 @@ export function ExportDialog({
                 DragonBones 无法保留 {dragonBonesIssues.join('；')}。请导出 Spine。{(armatureCount ?? 1) > 1 ? 'Spine 按当前元件导出，可切换元件后分别导出。' : ''}
               </p>
             )}
-            {staleSource && <p className="dialog-note" data-export-spine-stale="">该元件的骨架数据已改变，请打开原始 Spine 资源后导出专有特性。</p>}
+            {staleSource && <p className="dialog-note" data-export-spine-stale="" role="status">检测到未同步到 Spine 源数据的编辑。请撤销这些操作，再导出。</p>}
             {def.versions && (
               <label className="dialog-row">
                 <span className="dialog-row-label">数据版本</span>

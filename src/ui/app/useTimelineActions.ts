@@ -5,7 +5,7 @@ import type { BoneChannelName } from '../../core/boneChannels';
 import { boneChannelKeys } from '../../core/boneChannels';
 import { addAnimation, animationNames, cloneAnimation, removeAnimation, reorderAnimation } from '../../core/animEdit';
 import {
-  applyPreset, copyCurve, curveEditable, pasteCurve, readKeyCurve, readKeyTween, setKeyCurve,
+  applyPreset, copyCurve, CURVE_PRESETS, curveEditable, pasteCurve, readKeyCurve, readKeyTween, setKeyCurve,
   type CurveClipboard, type CurvePresetName,
 } from '../../core/curveEdit';
 import {
@@ -15,6 +15,7 @@ import {
 } from '../../core/editing';
 import { eventsAt, removeEventFrame } from '../../core/eventEdit';
 import { ffdKeyAt, removeFfdKeyframe, setFfdVertex } from '../../core/ffdEdit';
+import { changeSpineMeshDeform, spineMeshDeformKeyed } from '../../core/import/spineMeshEdit';
 import { ikRoleOf } from '../../core/ikEdit';
 import { ikBindValues, ikKeyAt, readIkKey, removeIkKeyframe, setIkKeyframe } from '../../core/ikKeyEdit';
 import { pruneRedundantKeys } from '../../core/keyAssist';
@@ -136,7 +137,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     const current = playerRef.current;
     if (!current?.animation) return;
     if (!requireAnimationMode('打关键帧')) return;
-    const at = Math.round(current.position);
+    const at = current.nativeSpine && trackId.startsWith('slot-') ? current.position : Math.round(current.position);
     pushHistory();
     let changed = false;
     if (trackId.startsWith('slot-')) {
@@ -207,7 +208,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
   const deleteTrackKeyAt = useCallback((trackId: string, frame: number) => {
     const current = playerRef.current;
     if (!current?.animation) return 0;
-    const at = Math.round(frame);
+    const at = current.nativeSpine && trackId.startsWith('slot-') ? frame : Math.round(frame);
     pushHistory();
     let removed = 0;
     if (trackId.startsWith('slot-')) {
@@ -302,6 +303,13 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     if (!target || !requireAnimationMode('打 FFD 关键帧')) return;
     const current = playerRef.current;
     if (!current?.animation || current.playing) return;
+    if (current.nativeSpine) {
+      const keyed = spineMeshDeformKeyed(current, target);
+      if (!runSlotEdit((entry) => changeSpineMeshDeform(entry, target, keyed ? null : { vertex: 0, dx: 0, dy: 0 }))) {
+        flash('Spine 变形编辑需要当前显示资源是独立的非加权网格。');
+      }
+      return;
+    }
     const mesh = findMesh(current.skeleton.armature, target);
     if (!mesh) return;
     const count = meshVertexCount(mesh);
@@ -315,7 +323,10 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     setModelVersion((value) => value + 1);
     refresh();
     flash(ffdKeyAt(current.animation, target, at) ? '已打 FFD 关键帧' : '已删除 FFD 关键帧');
-  }, [flash, playerRef, pushHistory, refresh, requireAnimationMode, selectedSlot, setModelVersion]);
+  }, [flash, playerRef, pushHistory, refresh, requireAnimationMode, runSlotEdit, selectedSlot, setModelVersion]);
+
+  const ffdKeyed = !!(player?.animation && selectedSlot && (player.nativeSpine
+    ? spineMeshDeformKeyed(player, selectedSlot) : ffdKeyAt(player.animation, selectedSlot, player.position)));
 
   const moveSelectedKeys = useCallback((delta: number) => {
     if (!assertWritable('moveSelectedKeys')) return;
@@ -323,7 +334,9 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     if (!current || keySelection.length === 0 || delta === 0) return;
     const before = keySelection;
     if (runKeyEdit((p) => moveKeys(p, before, delta)) === 0) return;
-    const shifted = before.map((entry) => ({ ...entry, frame: Math.round(entry.frame + delta) }));
+    const shift = current.nativeSpine ? Math.max(-Math.min(...before.map(({ frame }) => frame)), Math.round(delta)) : delta;
+    const shifted = before.map((entry) => ({ ...entry, frame: current.nativeSpine
+      ? Math.round((entry.frame + shift) * 1000) / 1000 : Math.round(entry.frame + shift) }));
     setKeySelection(shifted.filter((entry) => entryExists(current, entry)));
   }, [entryExists, keySelection, playerRef, runKeyEdit]);
 
@@ -336,7 +349,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     if (runKeyEdit((p) => scaleKeys(p, before, factor)) === 0) return;
     setKeySelection(before.map((entry) => ({
       ...entry,
-      frame: Math.round(anchor + (entry.frame - anchor) * factor),
+      frame: Math.round((anchor + (entry.frame - anchor) * factor) * (current.nativeSpine ? 1000 : 1)) / (current.nativeSpine ? 1000 : 1),
     })).filter((entry) => entryExists(current, entry)));
   }, [entryExists, keySelection, playerRef, runKeyEdit]);
 
@@ -469,6 +482,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     if (!assertWritable('shiftFrames')) return;
     const current = playerRef.current;
     if (!current || !current.animation) return;
+    if (current.nativeSpine) { flash('Spine 时间轴可拖动关键帧来调整时间。'); return; }
     if (!requireAnimationMode('插入 / 删除帧')) return;
     pushHistory();
     const at = Math.round(current.position);
@@ -540,7 +554,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
   const seek = useCallback((frame: number) => {
     const current = playerRef.current;
     if (!current) return;
-    current.seek(Math.max(0, Math.round(frame)));
+    current.seek(Math.max(0, current.nativeSpine ? frame : Math.round(frame)));
     refresh();
   }, [playerRef, refresh]);
 
@@ -595,27 +609,27 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
   const position = player?.position ?? 0;
 
   const curveTarget = useMemo(() => {
-    if (keySelection.length > 0) return { bone: keySelection[0].bone, frame: keySelection[0].frame };
-    if (selectedBone) return { bone: selectedBone, frame: Math.round(position) };
+    if (keySelection.length > 0) return keySelection[0];
+    if (selectedBone) return { bone: selectedBone, frame: player?.nativeSpine ? position : Math.round(position) };
     return null;
-  }, [keySelection, position, selectedBone]);
+  }, [keySelection, player, position, selectedBone]);
 
   const curveState = useMemo(
-    () => readKeyCurve(player, curveTarget?.bone ?? null, curveTarget?.frame ?? 0),
+    () => readKeyCurve(player, curveTarget?.bone ?? null, curveTarget?.frame ?? 0, curveTarget?.channel),
     [player, currentAnimation, curveTarget, modelVersion, position],
   );
 
   const applyCurvePreset = useCallback((preset: CurvePresetName) => {
     const current = playerRef.current;
     if (!current || !curveTarget) return;
-    if (runKeyEdit((entry) => (applyPreset(entry, curveTarget.bone, curveTarget.frame, preset) ? 1 : 0)) === 0) return;
-    flash(`曲线 preset：${preset}`);
+    if (runKeyEdit((entry) => (applyPreset(entry, curveTarget.bone, curveTarget.frame, preset, curveTarget.channel) ? 1 : 0)) === 0) return;
+    flash(`曲线预设：${CURVE_PRESETS[preset].label}`);
   }, [curveTarget, flash, playerRef, runKeyEdit]);
 
   const editCurve = useCallback((points: number[]) => {
     const current = playerRef.current;
     if (!current || !curveTarget) return;
-    runKeyEdit((entry) => (setKeyCurve(entry, curveTarget.bone, curveTarget.frame, { kind: 'curve', points }) ? 1 : 0));
+    runKeyEdit((entry) => (setKeyCurve(entry, curveTarget.bone, curveTarget.frame, { kind: 'curve', points }, curveTarget.channel) ? 1 : 0));
   }, [curveTarget, playerRef, runKeyEdit]);
 
   const copyCurrentCurve = useCallback(() => {
@@ -627,7 +641,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
   const pasteCopiedCurve = useCallback(() => {
     const current = playerRef.current;
     if (!current || !curveTarget || !curveClipboard) return;
-    if (runKeyEdit((entry) => (pasteCurve(entry, curveTarget.bone, curveTarget.frame, curveClipboard) ? 1 : 0)) === 0) return;
+    if (runKeyEdit((entry) => (pasteCurve(entry, curveTarget.bone, curveTarget.frame, curveClipboard, curveTarget.channel) ? 1 : 0)) === 0) return;
     flash('已粘贴曲线');
   }, [curveClipboard, curveTarget, flash, playerRef, runKeyEdit]);
 
@@ -663,7 +677,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
       if (!target) return;
       pushHistory();
       if (!removeAnimation(target, name)) {
-        setNotice('至少保留一个动画');
+        setNotice(target.nativeSpine ? '请保留至少一个动画，并先清除滑块对该动画的引用。' : '至少保留一个动画');
         return;
       }
       if (currentAnimation === name) {
@@ -761,8 +775,8 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
   const animationKeyFrames = useMemo(() => {
     if (!player) return [];
     const frames = new Set<number>();
-    for (const timeline of player.animation?.bone ?? []) {
-      for (const ref of keyMap.get(timeline.name) ?? []) frames.add(Math.round(ref.frame));
+    for (const refs of keyMap.values()) {
+      for (const ref of refs) frames.add(player.nativeSpine ? ref.frame : Math.round(ref.frame));
     }
     return [...frames].sort((a, b) => a - b);
   }, [player, currentAnimation, keyMap, modelVersion]);
@@ -814,7 +828,7 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
     trackSelection, setTrackSelection,
     keyPositions, entryExists, runKeyEdit,
     toggleTrackKey, deleteTrackKeyAt, runEventEdit,
-    toggleSlotColorKey, toggleDisplayKey, toggleFfdKey,
+    toggleSlotColorKey, toggleDisplayKey, toggleFfdKey, ffdKeyed,
     moveSelectedKeys, scaleSelectedKeys, deleteSelectedKeys, distributeSelectedKeys,
     copySelectedKeys, cutSelectedKeys, pasteCopiedKeys,
     deleteTrackSelection, copyTrackSelection, pasteTrackClipboard,

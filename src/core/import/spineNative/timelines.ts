@@ -4,8 +4,10 @@
  * 只负责结构与曲线；求值（apply）在自研 Skeleton 中实现（第二期）。
  */
 import type { RuntimeAnimation, RuntimeAttachment, RuntimeConstraint, RuntimeTimeline } from '../spineRuntimeTypes';
+import { SPINE_BONE_TRACK } from '../spineBoneTracks';
+import { authoringToOrder } from '../../runtime/animation';
 import type { ParseResult } from './parse';
-import { buildCurves, curveMethods, num, parseColor, str, type Raw } from './util';
+import { buildCurves, curveMethods, num, parseColor, str, transformMode, type Raw } from './util';
 
 interface AnimContext {
   data: ParseResult;
@@ -26,12 +28,13 @@ function boneTimeline(ctx: AnimContext, kind: string, keys: Raw[], boneIndex: nu
   if (kind === 'translate') return { __kind: 'TranslateTimeline', boneIndex, frames, x: keys.map((k) => num(k.x)), y: keys.map((k) => num(k.y)), ...methods } as unknown as RuntimeTimeline;
   if (kind === 'scale') return { __kind: 'ScaleTimeline', boneIndex, frames, x: keys.map((k) => num(k.x, 1)), y: keys.map((k) => num(k.y, 1)), ...methods } as unknown as RuntimeTimeline;
   if (kind === 'shear') return { __kind: 'ShearTimeline', boneIndex, frames, x: keys.map((k) => num(k.x)), y: keys.map((k) => num(k.y)), ...methods } as unknown as RuntimeTimeline;
-  return { __kind: 'InheritTimeline', boneIndex, frames, inherit: keys.map((k) => num(k.inherit)), ...methods } as unknown as RuntimeTimeline;
+  if (kind === 'inherit') return { __kind: 'InheritTimeline', boneIndex, frames, inherit: keys.map((k) => typeof k.inherit === 'number' ? k.inherit : transformMode(k.inherit).inherit), ...methods } as unknown as RuntimeTimeline;
+  return { __kind: 'BoneAxisTimeline', boneIndex, frames, ...methods } as unknown as RuntimeTimeline;
 }
 
-function deformTimeline(ctx: AnimContext, slotName: string, attName: string, keys: Raw[], slotIndex: number): RuntimeTimeline | null {
-  const attachment = ctx.attachments.get('default')?.get(slotName)?.get(attName)
-    ?? [...(ctx.attachments.get('default')?.get(slotName)?.values() ?? [])].find((a) => a.name === attName);
+function deformTimeline(ctx: AnimContext, skin: string, slotName: string, attName: string, keys: Raw[], slotIndex: number): RuntimeTimeline | null {
+  const attachments = ctx.attachments.get(skin)?.get(slotName);
+  const attachment = attachments?.get(attName) ?? [...(attachments?.values() ?? [])].find((a) => a.name === attName);
   if (!attachment) return null;
   const list = keys;
   const { frames, curves } = buildCurves(list, 0);
@@ -58,7 +61,7 @@ function slotTimelines(ctx: AnimContext, slotName: string, tracks: Raw, slotInde
   for (const [kind, value] of Object.entries(tracks)) {
     if (kind === 'deform') {
       for (const [attName, keys] of Object.entries(value as Record<string, Raw[]>)) {
-        const timeline = deformTimeline(ctx, slotName, attName, keys as Raw[], slotIndex);
+        const timeline = deformTimeline(ctx, 'default', slotName, attName, keys as Raw[], slotIndex);
         if (timeline) out.push(timeline);
       }
       continue;
@@ -72,49 +75,51 @@ function slotTimelines(ctx: AnimContext, slotName: string, tracks: Raw, slotInde
         __kind: 'AttachmentTimeline', slotIndex, frames,
         attachmentNames: keys.map((k) => (typeof k.name === 'string' ? k.name : null)),
       } as unknown as RuntimeTimeline);
-    } else if (kind === 'color' || kind === 'rgba') {
+    } else if (['color', 'rgba', 'rgb', 'rgba2', 'rgb2', 'twoColor', 'alpha'].includes(kind)) {
+      const twoColors = ['rgba2', 'rgb2', 'twoColor'].includes(kind);
+      const alphaOnly = kind === 'alpha';
+      const light = alphaOnly ? ['a'] : kind === 'rgb' || kind === 'rgb2' ? ['r', 'g', 'b'] : ['r', 'g', 'b', 'a'];
+      const dark = twoColors ? ['r', 'g', 'b'] : [];
+      const channels = [...light, ...dark].map((field, index) => ({
+        field, dark: index >= light.length,
+        keys: keys.map((key) => {
+          const color = parseColor(index >= light.length ? key.dark ?? key.color2 : key.light ?? key.color);
+          return { ...key, value: alphaOnly ? num(key.value, 1) : color[field as keyof typeof color],
+            curve: Array.isArray(key.curve) ? key.curve.slice(index * 4, index * 4 + 4) : key.curve };
+        }),
+      }));
       out.push({
-        __kind: 'RGBATimeline', slotIndex, frames,
-        rgba: keys.flatMap((k) => {
-          const c = parseColor(k.color);
-          return [c.r, c.g, c.b, c.a];
-        }),
-        ...methods,
-      } as unknown as RuntimeTimeline);
-    } else if (kind === 'rgba2' || kind === 'rgb2') {
-      out.push({
-        __kind: kind === 'rgba2' ? 'RGBA2Timeline' : 'RGB2Timeline', slotIndex, frames,
-        rgba: keys.flatMap((k) => {
-          const c = parseColor(k.color);
-          return [c.r, c.g, c.b, c.a];
-        }),
-        rgb2: keys.flatMap((k) => {
-          const c = parseColor(k.color2);
-          return [c.r, c.g, c.b];
-        }),
-        ...methods,
+        __kind: twoColors ? 'RGBA2Timeline' : 'RGBATimeline', slotIndex, frames, channels, spineVersion: ctx.data.version,
       } as unknown as RuntimeTimeline);
     }
   }
   return out;
 }
 
-function drawOrderTimeline(ctx: AnimContext, keys: Raw[], slotCount: number): RuntimeTimeline {
+export function decodeSpineDrawOrder(slotIndex: ReadonlyMap<string, number>, offsets: unknown): number[] | null {
+  const base = [...slotIndex.values()];
+  if (offsets === undefined) return base;
+  if (!Array.isArray(offsets)) return null;
+  const moved = new Map<number, number>();
+  const destinations = new Set<number>();
+  for (const entry of offsets) {
+    const index = slotIndex.get(entry?.slot);
+    if (index === undefined || !Number.isInteger(entry.offset) || moved.has(index)) return null;
+    const destination = index + entry.offset;
+    if (destination < 0 || destination >= base.length || destinations.has(destination)) return null;
+    moved.set(index, entry.offset);
+    destinations.add(destination);
+  }
+  const pairs = [...moved].sort(([a], [b]) => a - b).flat();
+  return authoringToOrder(pairs, base.length) ?? base;
+}
+
+function drawOrderTimeline(ctx: AnimContext, keys: Raw[]): RuntimeTimeline {
   const { frames, curves } = buildCurves(keys, 0);
-  const base = Array.from({ length: slotCount }, (_, i) => i);
   return {
-    __kind: 'DrawOrderTimeline', frames, drawOrders: keys.map((k) => {
-      const order = [...base];
-      for (const offset of (k.offsets ?? []) as Array<{ slot: string; offset: number }>) {
-        const at = ctx.slotIndex.get(offset.slot);
-        if (at === undefined) continue;
-        const from = order.indexOf(at);
-        if (from < 0) continue;
-        order.splice(from, 1);
-        order.splice(Math.max(0, Math.min(order.length, from + num(offset.offset))), 0, at);
-      }
-      return order;
-    }), ...curveMethods(frames, curves),
+    __kind: 'DrawOrderTimeline', frames,
+    drawOrders: keys.map((key) => decodeSpineDrawOrder(ctx.slotIndex, key.offsets) ?? [...ctx.slotIndex.values()]),
+    ...curveMethods(frames, curves),
   } as unknown as RuntimeTimeline;
 }
 
@@ -153,15 +158,15 @@ function constraintTimelines(ctx: AnimContext, raw: Raw): RuntimeTimeline[] {
     push('TransformConstraintTimeline', name, keys, {
       rotate: (k) => num(k.rotate), x: (k) => num(k.x), y: (k) => num(k.y),
       scaleX: (k) => num(k.scaleX), scaleY: (k) => num(k.scaleY), shearY: (k) => num(k.shearY),
-      mixRotate: (k) => num(k.mixRotate, 1),
-      mixX: (k) => num(k.mixX, 1),
-      mixY: (k) => (k.mixY !== undefined ? num(k.mixY) : num(k.mixX, 1)),
-      mixScaleX: (k) => num(k.mixScaleX, 1),
-      mixScaleY: (k) => (k.mixScaleY !== undefined ? num(k.mixScaleY) : num(k.mixScaleX, 1)),
-      mixShearY: (k) => num(k.mixShearY, 1),
+      mixRotate: (k) => num(k.mixRotate ?? k.rotateMix, 1),
+      mixX: (k) => num(k.mixX ?? k.translateMix, 1),
+      mixY: (k) => num(k.mixY ?? k.mixX ?? k.translateMix, 1),
+      mixScaleX: (k) => num(k.mixScaleX ?? k.scaleMix, 1),
+      mixScaleY: (k) => num(k.mixScaleY ?? k.mixScaleX ?? k.scaleMix, 1),
+      mixShearY: (k) => num(k.mixShearY ?? k.shearMix, 1),
     });
   }
-  for (const [name, value] of Object.entries((raw.path ?? {}) as Record<string, Raw>)) {
+  for (const [name, value] of Object.entries((raw.path ?? raw.paths ?? {}) as Record<string, Raw>)) {
     // 4.x：{ position: [...], spacing: [...], mix: [...] }；3.8/编辑写入可能是单个数组
     const obj = (Array.isArray(value) ? { position: value } : value) as Record<string, Raw[]>;
     const channels: Array<[string, Raw[], Record<string, (k: Raw) => number>]> = [
@@ -170,7 +175,7 @@ function constraintTimelines(ctx: AnimContext, raw: Raw): RuntimeTimeline[] {
       ['mix', obj.mix ?? [], {
         mixRotate: (k) => num(k.mixRotate ?? k.rotateMix, 1),
         mixX: (k) => num(k.mixX ?? k.translateMix, 1),
-        mixY: (k) => num(k.mixY ?? k.translateMix, 1),
+        mixY: (k) => num(k.mixY ?? k.mixX ?? k.translateMix, 1),
       }],
     ];
     for (const [channel, keys, fields] of channels) {
@@ -182,14 +187,14 @@ function constraintTimelines(ctx: AnimContext, raw: Raw): RuntimeTimeline[] {
       }
     }
   }
-  for (const [name, keys] of Object.entries((raw.physics ?? {}) as Record<string, Raw[]>)) {
-    push('PhysicsConstraintTimeline', name, keys, {
-      mixX: (k) => num(k.mixX, 1), mixY: (k) => num(k.mixY, 1), mixRotate: (k) => num(k.mixRotate, 1),
-      mixScaleX: (k) => num(k.mixScaleX, 1), mixShearX: (k) => num(k.mixShearX, 1),
-      mixInertia: (k) => num(k.mixInertia, 1), mixStrength: (k) => num(k.mixStrength, 1),
-      mixDamping: (k) => num(k.mixDamping, 1), mixMass: (k) => num(k.mixMass, 1),
-      mixWind: (k) => num(k.mixWind, 1), mixGravity: (k) => num(k.mixGravity, 1),
-    });
+  for (const [name, channels] of Object.entries((raw.physics ?? {}) as Record<string, Record<string, Raw[]>>)) {
+    for (const channel of ['inertia', 'strength', 'damping', 'mass', 'wind', 'gravity', 'mix']) {
+      const keys = channels[channel];
+      if (!Array.isArray(keys) || !keys.length) continue;
+      const before = out.length;
+      push('PhysicsConstraintTimeline', name, keys, { values: (k) => num(k.value, channel === 'mix' ? 1 : 0) });
+      if (out.length > before) Object.assign(out[before], { physicsChannel: channel });
+    }
   }
   for (const [name, value] of Object.entries((raw.slider ?? {}) as Record<string, Raw>)) {
     const constraint = ctx.constraints.get(name);
@@ -221,8 +226,10 @@ function parseAnimation(name: string, raw: Raw, data: ParseResult): RuntimeAnima
     const at = ctx.boneIndex.get(boneName);
     if (at === undefined) continue;
     for (const [kind, keys] of Object.entries(tracks)) {
-      if (!Array.isArray(keys)) continue;
-      timelines.push(boneTimeline(ctx, kind, keys, at));
+      if (!Array.isArray(keys) || (!SPINE_BONE_TRACK.test(kind) && kind !== 'inherit')) continue;
+      const timeline = boneTimeline(ctx, kind, keys, at);
+      if (kind !== 'inherit') Object.assign(timeline, { spineBoneTrack: kind, spineBoneKeys: keys, spineVersion: data.version });
+      timelines.push(timeline);
     }
   }
   for (const [slotName, tracks] of Object.entries((raw.slots ?? {}) as Record<string, Raw>)) {
@@ -231,26 +238,26 @@ function parseAnimation(name: string, raw: Raw, data: ParseResult): RuntimeAnima
     timelines.push(...slotTimelines(ctx, slotName, tracks, at));
   }
   // 3.8：deform 在 animations.<anim>.deform.<skin>.<slot>.<attachment>
-  for (const slots of Object.values((raw.deform ?? {}) as Record<string, Record<string, Record<string, Raw[]>>>)) {
+  for (const [skin, slots] of Object.entries((raw.deform ?? {}) as Record<string, Record<string, Record<string, Raw[]>>>)) {
     for (const [slotName, atts] of Object.entries(slots)) {
       const at = ctx.slotIndex.get(slotName);
       if (at === undefined) continue;
       for (const [attName, keys] of Object.entries(atts)) {
         if (!Array.isArray(keys)) continue;
-        const timeline = deformTimeline(ctx, slotName, attName, keys, at);
+        const timeline = deformTimeline(ctx, skin, slotName, attName, keys, at);
         if (timeline) timelines.push(timeline);
       }
     }
   }
   // 4.2/4.3：attachments.<skin>.<slot>.<attachment>.deform
-  for (const slots of Object.values((raw.attachments ?? {}) as Record<string, Record<string, Record<string, Raw>>>)) {
+  for (const [skin, slots] of Object.entries((raw.attachments ?? {}) as Record<string, Record<string, Record<string, Raw>>>)) {
     for (const [slotName, atts] of Object.entries(slots)) {
       const at = ctx.slotIndex.get(slotName);
       if (at === undefined) continue;
       for (const [attName, tracks] of Object.entries(atts)) {
         const t = tracks as Raw;
         if (Array.isArray(t.deform)) {
-          const timeline = deformTimeline(ctx, slotName, attName, t.deform, at);
+          const timeline = deformTimeline(ctx, skin, slotName, attName, t.deform, at);
           if (timeline) timelines.push(timeline);
         }
         if (Array.isArray(t.sequence)) {
@@ -266,7 +273,8 @@ function parseAnimation(name: string, raw: Raw, data: ParseResult): RuntimeAnima
       }
     }
   }
-  if (Array.isArray(raw.drawOrder)) timelines.push(drawOrderTimeline(ctx, raw.drawOrder as Raw[], data.slots.length));
+  const drawOrder = raw.drawOrder ?? raw.draworder;
+  if (Array.isArray(drawOrder)) timelines.push(drawOrderTimeline(ctx, drawOrder));
   if (Array.isArray(raw.events)) timelines.push(eventTimeline(raw.events as Raw[]));
   timelines.push(...constraintTimelines(ctx, raw));
   const duration = timelines.reduce((max, t) => {

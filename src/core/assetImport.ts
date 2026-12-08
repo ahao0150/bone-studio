@@ -12,12 +12,14 @@ import type { DbTextureAtlasData } from './types';
 import { packAtlas, serializeTextureAtlas, type AtlasSource, type PackedAtlas } from './export/atlas';
 import { parseTextureAtlas, type TextureAtlas } from './parse/texture';
 import { blitRaster, cropRaster, type RasterImage } from './raster';
+import { extractSpineRegion } from './import/spineAtlasImage';
 
 export interface ImportImageOptions {
   /** 现有图集；为空 = 新建一张只含这张图的图集 */
   atlas?: TextureAtlas | null;
   /** 现有图集的像素（`atlas` 非空时必需，否则旧切片会被留空） */
   baseRaster?: RasterImage | null;
+  basePremultiplied?: boolean;
   /** 新图（已解码的像素） */
   raster: RasterImage;
   /** 期望的切片名（通常取文件名） */
@@ -75,7 +77,10 @@ export function importImageIntoAtlas(options: ImportImageOptions): ImportImageRe
     }
     const region = atlas?.byName.get(placement.name);
     if (!region || !baseRaster) continue;
-    blitRaster(page, cropRaster(baseRaster, region.x, region.y, region.width, region.height), placement.x, placement.y);
+    const sprite = region.rotate || options.basePremultiplied
+      ? extractSpineRegion(baseRaster, { ...region, frameX: 0, frameY: 0, frameWidth: region.width, frameHeight: region.height }, options.basePremultiplied)
+      : cropRaster(baseRaster, region.x, region.y, region.width, region.height);
+    blitRaster(page, sprite, placement.x, placement.y);
   }
   const json = serializeTextureAtlas(packed, {
     imagePath: atlas?.imagePath ?? 'atlas_tex.png',

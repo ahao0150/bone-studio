@@ -4,7 +4,8 @@ import type { Player } from '../../core/player';
 import type { DbArmatureData, DbTextureAtlasData } from '../../core/types';
 import { mergeSkeletonDoc } from '../../core/armatureEdit';
 import { importImageIntoAtlas } from '../../core/assetImport';
-import { recordAtlasVersion } from '../../core/atlasHistory';
+import { beginAtlasHistory, recordAtlasVersion } from '../../core/atlasHistory';
+import { snapshotArmature } from '../../core/editing';
 import { encodeDbbin } from '../../core/export/dbbin';
 import { serializeSpineAtlas } from '../../core/export/atlas';
 import { serializeSpineSkeleton } from '../../core/export/spine';
@@ -12,7 +13,7 @@ import { exportSpineAsset } from '../../core/export/spineAsset';
 import { assertDragonBonesExport, serializeDragonBonesExport, type SpineVersion } from '../../core/import/spineSource';
 import { buildZip } from '../../core/export/zip';
 import { serializeSkeletonData } from '../../core/parse/ske';
-import { parseTextureAtlas } from '../../core/parse/texture';
+import { parseTextureAtlas, type TextureAtlas } from '../../core/parse/texture';
 import { coverKey } from '../../core/project/covers';
 import { buildDbprojForSave, serializeDbproj } from '../../core/project/dbproj';
 import type { RecentInput } from '../../core/project/settings';
@@ -20,7 +21,7 @@ import { getDesktopBridge } from './desktopBridge';
 import { assertWritable } from '../../core/readonlyGuard';
 import { apply, IDENTITY, invert } from '../../core/runtime/math';
 import { isSheetArmature } from '../../core/sheetEdit';
-import { addSlot, slotData } from '../../core/slotEdit';
+import { addSlot, addSpineSlots, slotData } from '../../core/slotEdit';
 import type { ExportRequest } from '../exportFormats';
 import type { ImportDataCommit } from '../ImportDataDialog';
 import { validateFileBaseName, validateWorkspaceProjectName, type PromptRequest } from '../PromptDialog';
@@ -30,6 +31,23 @@ import {
   blobToDataUrl, directoryPicker, downloadBinary, downloadBlob, downloadJson, historyTopSig,
   writeDirectoryFile, type OpenDocument, type PendingLoad, type WorkspaceSaveResult,
 } from './appHelpers';
+
+function placeSpineImages(player: Player, atlas: TextureAtlas, names: string[], world?: { x: number; y: number }): string[] {
+  const bone = player.skeleton.bones[0];
+  if (!bone) throw new Error('请先创建一根骨骼');
+  const local = invert(bone.world);
+  const rotation = -Math.atan2(bone.world[1], bone.world[0]) * 180 / Math.PI;
+  const requests = names.map((name, index) => {
+    const region = atlas.byName.get(name);
+    if (!region) throw new Error(`找不到图集切片 ${name}`);
+    if (!world) return { name, region };
+    const [x, y] = apply(local, world.x + index * 20, world.y + index * 20);
+    return { name, region, transform: { x, y, skX: rotation, skY: rotation } };
+  });
+  const created = addSpineSlots(player, bone.name, requests);
+  if (created.length !== names.length) throw new Error('新插槽未能写入 Spine 源数据');
+  return created;
+}
 
 export interface UseExportAndImportParams {
   playerRef: MutableRefObject<Player | null>;
@@ -195,29 +213,32 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       const target = targetOverride ?? assetTargetRef.current;
       const armature = current.skeleton.armature;
       const isSheet = isSheetArmature(armature);
+      const spineStage = target === 'stage' && current.nativeSpine;
+      if (spineStage && armature.spineSource?.format === 'skel') { flash('请打开同版本 Spine JSON 后导入图片'); return; }
+      const initialAtlas = current.atlas;
       let atlas = current.atlas ?? null;
-      let baseRaster = (atlas && atlasUrl)
-        ? await decodeImageFileInBrowser(await (await fetch(atlasUrl)).blob())
-        : null;
+      const originalPng = atlas && atlasUrl ? await (await fetch(atlasUrl)).blob() : null;
+      let baseRaster = originalPng ? await decodeImageFileInBrowser(originalPng) : null;
       if (!baseRaster) atlas = null;
       let lastJson: DbTextureAtlasData | null = null;
       let lastPage = baseRaster;
       const addedRegions: string[] = [];
       const createdSlots: string[] = [];
 
-      if (target === 'stage' && !isSheet) {
+      if (target === 'stage' && !isSheet && !spineStage) {
         if (!armature.skin || armature.skin.length === 0) armature.skin = [{ name: '', slot: [] }];
       }
-      pushHistory();
+      if (!spineStage) pushHistory();
       for (const file of list) {
         const incoming = await decodeImageFileInBrowser(file);
-        const result = importImageIntoAtlas({ atlas, baseRaster, raster: incoming, name: file.name });
+        const result = importImageIntoAtlas({ atlas, baseRaster, raster: incoming, name: file.name,
+          basePremultiplied: atlas === initialAtlas && textureData?.pma });
         atlas = result.atlas;
         baseRaster = result.page;
         lastJson = result.json;
         lastPage = result.page;
         addedRegions.push(result.name);
-        if (target === 'stage' && !isSheet) {
+        if (target === 'stage' && !isSheet && !spineStage) {
           const bone = current.skeleton.bones[0]?.name ?? armature.bone[0]?.name;
           if (bone) {
             const slotName = addSlot(current, bone, result.name);
@@ -232,8 +253,16 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         }
       }
       if (!atlas || !lastJson || !lastPage) return;
-      current.atlases[0] = atlas;
       const pngBlob = await encodePngInBrowser(lastPage);
+      if (playerRef.current !== current || current.skeleton.armature !== armature) return;
+      if (spineStage) {
+        if (current.atlas !== initialAtlas) throw new Error('图集已更新，请重新导入图片');
+        if (initialAtlas && textureData && originalPng) beginAtlasHistory(current, initialAtlas, textureData, originalPng);
+        const before = snapshotArmature(current);
+        createdSlots.push(...placeSpineImages(current, atlas, addedRegions));
+        pushHistory(before);
+      }
+      current.atlases[0] = atlas;
       const nextUrl = URL.createObjectURL(pngBlob);
       replaceActiveAtlasUrl(nextUrl, lastJson);
       if (target === 'stage' && isSheet) {
@@ -265,7 +294,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     }
   }, [
     addSheetImage, atlasUrl, flash, playerRef, pushHistory, refresh, replaceActiveAtlasUrl,
-    setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
+    setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots, textureData,
   ]);
 
   const dropImageFilesOnStage = useCallback(async (files: File[], world: { x: number; y: number }) => {
@@ -275,18 +304,20 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     const armature = current.skeleton.armature;
     const isSheet = isSheetArmature(armature);
     const rootBone = armature.bone[0];
+    const spineStage = current.nativeSpine;
+    if (armature.spineSource?.format === 'skel') { flash('请打开同版本 Spine JSON 后拖入图片'); return; }
     if (!isSheet && !rootBone) { flash('这个工程没有骨骼，无法新建插槽'); return; }
     try {
+      const initialAtlas = current.atlas;
       let atlas = current.atlas ?? null;
-      let baseRaster = (atlas && atlasUrl)
-        ? await decodeImageFileInBrowser(await (await fetch(atlasUrl)).blob())
-        : null;
+      const originalPng = atlas && atlasUrl ? await (await fetch(atlasUrl)).blob() : null;
+      let baseRaster = originalPng ? await decodeImageFileInBrowser(originalPng) : null;
       if (!baseRaster) atlas = null;
       let lastJson: DbTextureAtlasData | null = null;
       let lastPage = baseRaster;
       const createdSlots: string[] = [];
       const addedRegions: string[] = [];
-      if (!isSheet) {
+      if (!isSheet && !spineStage) {
         if (!armature.skin || armature.skin.length === 0) armature.skin = [{ name: '', slot: [] }];
         pushHistory();
       }
@@ -295,13 +326,14 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       const rotation = bone ? -Math.atan2(bone.world[1], bone.world[0]) * 180 / Math.PI : 0;
       for (let i = 0; i < files.length; i++) {
         const incoming = await decodeImageFileInBrowser(files[i]);
-        const result = importImageIntoAtlas({ atlas, baseRaster, raster: incoming, name: files[i].name });
+        const result = importImageIntoAtlas({ atlas, baseRaster, raster: incoming, name: files[i].name,
+          basePremultiplied: atlas === initialAtlas && textureData?.pma });
         atlas = result.atlas;
         baseRaster = result.page;
         lastJson = result.json;
         lastPage = result.page;
         addedRegions.push(result.name);
-        if (!isSheet && rootBone) {
+        if (!isSheet && rootBone && !spineStage) {
           const slotName = addSlot(current, rootBone.name, result.name);
           if (slotName) {
             const [lx, ly] = apply(toLocal, world.x + i * 20, world.y + i * 20);
@@ -317,8 +349,16 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         }
       }
       if (!atlas || !lastJson || !lastPage) return;
-      current.atlases[0] = atlas;
       const pngBlob = await encodePngInBrowser(lastPage);
+      if (playerRef.current !== current || current.skeleton.armature !== armature) return;
+      if (spineStage) {
+        if (current.atlas !== initialAtlas) throw new Error('图集已更新，请重新拖入图片');
+        if (initialAtlas && textureData && originalPng) beginAtlasHistory(current, initialAtlas, textureData, originalPng);
+        const before = snapshotArmature(current);
+        createdSlots.push(...placeSpineImages(current, atlas, addedRegions, world));
+        pushHistory(before);
+      }
+      current.atlases[0] = atlas;
       const nextUrl = URL.createObjectURL(pngBlob);
       replaceActiveAtlasUrl(nextUrl, lastJson);
       if (isSheet) {
@@ -344,7 +384,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     }
   }, [
     addSheetImage, atlasUrl, flash, playerRef, pushHistory, refresh, replaceActiveAtlasUrl,
-    setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
+    setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots, textureData,
   ]);
 
   const importDataCommit = useCallback(async (
@@ -478,6 +518,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
           files.push({ name: `${name}.png`, blob: png });
         }
       } else if (type === 'spine') {
+        if (current.nativeSpine) throw new Error('原生 Spine 元件请按源版本导出，或选择 3.8 及后续的兼容版本。');
         if (current.skeleton.armature.spineSource?.features.length) throw new Error('请按源版本导出 Spine 专有特性。');
         if (request.data) {
           const armature = current.skeleton.armature;

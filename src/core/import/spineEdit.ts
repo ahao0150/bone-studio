@@ -507,7 +507,7 @@ export function removeSlotClipping(armature: DbArmatureData, slotName: string, s
   });
 }
 
-function deformArray(doc: SpineJsonDoc, version: SpineVersion, animName: string, skin: string, slot: string, att: string, create: boolean): Array<Record<string, unknown>> | undefined {
+export function deformArray(doc: SpineJsonDoc, version: SpineVersion, animName: string, skin: string, slot: string, att: string, create: boolean): Array<Record<string, unknown>> | undefined {
   const anim = create ? ensureAnimation(doc, animName) : doc.animations?.[animName];
   if (!anim) return undefined;
   if (isSpine38(version)) {
@@ -560,13 +560,14 @@ export function readClippingVerticesAtFrame(
     for (let i = 0; i < verts.length && offset + i < out.length; i++) out[offset + i] += verts[i];
     return out;
   };
-  if (time <= Number(list[0].time ?? 0) + FRAME_EPS) return expand(list[0]);
+  if (time < Number(list[0].time ?? 0) - FRAME_EPS) return base;
   for (let i = 0; i < list.length; i++) {
     const curr = list[i];
     const next = list[i + 1];
     if (!next) return expand(curr);
     const t0 = Number(curr.time ?? 0);
     const t1 = Number(next.time ?? 0);
+    if (Math.abs(time - t1) < FRAME_EPS) return expand(next);
     if (time <= t1 + FRAME_EPS) {
       const a = expand(curr);
       if (curr.curve === 'stepped' || t1 <= t0) return a;
@@ -587,7 +588,7 @@ export function setClippingDeformKeyframe(
   const deltas = clip.vertices.map((base, i) => Math.round(((worldVertices[i] ?? base) - base) * 1000) / 1000);
   return mutateSpineJson(armature, (doc, version) => {
     const list = deformArray(doc, version, animName, skin, slot, att, true)!;
-    upsertKeyByTime(list, time, { vertices: deltas });
+    upsertKeyByTime(list, time, { offset: 0, vertices: deltas });
     return true;
   });
 }

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { changeSpineMeshDeform, setSpineMeshVertex, setSpineMeshWeight } from '../../core/import/spineMeshEdit';
+import { editSpineMeshTopology, spineMeshHasDeform, spineMeshOutlineUv, spineMeshTopologyIssue, type SpineMeshOperation } from '../../core/import/spineMeshTopology';
+import { extractSpineRegion } from '../../core/import/spineAtlasImage';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { Player } from '../../core/player';
 import {
@@ -21,6 +24,7 @@ import { autoWeightMesh } from '../../core/weightsAuto';
 import { writeBoundingBox } from '../../core/bboxEdit';
 import type { ToolId } from '../chrome';
 import type { ConfirmRequest } from '../ConfirmDialog';
+import { decodeImageFileInBrowser } from '../pngBrowser';
 import { DENSITY_THRESHOLDS, MESH_EDIT_TOOLS } from './appHelpers';
 
 export interface UseMeshEditActionsParams {
@@ -52,9 +56,17 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
   const {
     player, playerRef, editMode, editModeRef, atlasUrl, version, tool, setTool,
     selectedSlot, setSelectedSlot, setSelectedSlots, hiddenSlots, boneVisibleFilter,
-    deleteConfirmation, requireArmatureMode, pushHistory, runSlotEdit, refresh, flash,
+    deleteConfirmation, requireArmatureMode: requireSetupMode, pushHistory, runSlotEdit, refresh, flash,
     setNotice, setModelVersion, setConfirmAsk,
   } = params;
+
+  const requireArmatureMode = useCallback((action: string) => {
+    if (playerRef.current?.nativeSpine) {
+      flash(`${action}目前仅适用于 DragonBones 网格。`);
+      return false;
+    }
+    return requireSetupMode(action);
+  }, [flash, playerRef, requireSetupMode]);
 
   const [weightVertex, setWeightVertex] = useState<number | null>(null);
   const [ffdMode, setFfdMode] = useState(false);
@@ -65,6 +77,19 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
   const [meshUvLinked, setMeshUvLinked] = useState(true);
   const [meshInteriorPoints, setMeshInteriorPoints] = useState(true);
   const [weightBonePick, setWeightBonePick] = useState(false);
+
+  const editNativeTopology = useCallback((current: Player, slot: string, operation: SpineMeshOperation) => {
+    const issue = spineMeshTopologyIssue(current, slot);
+    if (issue) { flash(issue); return null; }
+    const before = snapshotArmature(current);
+    const result = editSpineMeshTopology(current, slot, operation);
+    if (result) {
+      pushHistory(before);
+      setModelVersion((value) => value + 1);
+      refresh();
+    }
+    return result;
+  }, [flash, pushHistory, refresh, setModelVersion]);
 
   const weightSlotSync = useRef<string | null>(null);
   const paintWeight = useCallback((slot: string, vertex: number) => {
@@ -108,14 +133,16 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (!assertWritable('setWeightShare')) return;
     const current = playerRef.current;
     if (!current || !selectedSlot || weightVertex == null) return;
-    const changed = setVertexWeight(current.skeleton.armature, {
-      slot: selectedSlot, vertex: weightVertex, bone, weight: Math.max(0, Math.min(100, percent)) / 100,
-    });
+    const weight = Math.max(0, Math.min(100, percent)) / 100;
+    const changed = current.nativeSpine
+      ? (setSpineMeshWeight(current, selectedSlot, weightVertex, bone, weight) ? weight : null)
+      : setVertexWeight(current.skeleton.armature, { slot: selectedSlot, vertex: weightVertex, bone, weight });
+    if (changed === null && current.nativeSpine) flash('Spine 权重编辑需要当前顶点已绑定该骨骼，并使用独立的加权网格。');
     if (changed === null) return;
     current.applyPose();
     setModelVersion((value) => value + 1);
     refresh();
-  }, [playerRef, refresh, selectedSlot, setModelVersion, weightVertex]);
+  }, [flash, playerRef, refresh, selectedSlot, setModelVersion, weightVertex]);
 
   const dragMeshVertex = useCallback((slot: string, vertex: number, x: number, y: number) => {
     if (!assertWritable('dragMeshVertex')) return;
@@ -127,7 +154,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const displayObj = current.skeleton.skinSlots.get(slot)?.display?.[slotObj?.displayIndex ?? 0];
     const regionName = displayObj?.path ?? displayObj?.name;
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
-    const ok = setMeshVertex(current.skeleton.armature, slot, vertex, x, y, {
+    const ok = current.nativeSpine ? setSpineMeshVertex(current, slot, vertex, x, y, meshUvLinked) : setMeshVertex(current.skeleton.armature, slot, vertex, x, y, {
       bindWorld: (index) => current.skeleton.bindWorld[index] ?? null,
       uvLinked: meshUvLinked && !ffdMode,
       region: region ? { x: region.x, y: region.y, width: region.width, height: region.height } : undefined,
@@ -138,45 +165,50 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
 
   const dropMeshVertex = useCallback((slot: string, vertex: number) => {
     if (!assertWritable('dropMeshVertex')) return;
-    if (!requireArmatureMode('删除网格点')) return;
+    if (!requireSetupMode('删除网格点')) return;
     const current = playerRef.current;
     if (!current) return;
     if (!findMesh(current.skeleton.armature, slot)) return;
-    pushHistory();
-    if (!deleteMeshVerticesSmart(current.skeleton.armature, slot, [vertex])) {
+    if (!current.nativeSpine) pushHistory();
+    const removed = current.nativeSpine ? editNativeTopology(current, slot, { kind: 'delete', indices: [vertex] })
+      : deleteMeshVerticesSmart(current.skeleton.armature, slot, [vertex]);
+    if (!removed) {
       flash('删除失败：顶点越界，或网格至少需保留 3 个顶点');
       return;
     }
     setSelectedMeshVertices(new Set());
     refresh();
     flash('已删除网格顶点：' + slot + ' → 顶点 ' + vertex);
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode]);
+  }, [editNativeTopology, flash, playerRef, pushHistory, refresh, requireSetupMode]);
 
   const deleteSelectedMeshVertices = useCallback(() => {
     if (!assertWritable('deleteSelectedMeshVertices')) return;
-    if (!requireArmatureMode('删除网格点')) return;
+    if (!requireSetupMode('删除网格点')) return;
     const current = playerRef.current;
     const slot = meshEditSlot;
     if (!current || !slot || selectedMeshVertices.size === 0) return;
-    pushHistory();
+    if (!current.nativeSpine) pushHistory();
     const list = [...selectedMeshVertices];
-    if (!deleteMeshVerticesSmart(current.skeleton.armature, slot, list)) {
+    const removed = current.nativeSpine ? editNativeTopology(current, slot, { kind: 'delete', indices: list })
+      : deleteMeshVerticesSmart(current.skeleton.armature, slot, list);
+    if (!removed) {
       flash('删除失败：网格至少需保留 3 个顶点');
       return;
     }
     setSelectedMeshVertices(new Set());
     refresh();
     flash(`已删除 ${list.length} 个网格顶点`);
-  }, [flash, meshEditSlot, playerRef, pushHistory, refresh, requireArmatureMode, selectedMeshVertices]);
+  }, [editNativeTopology, flash, meshEditSlot, playerRef, pushHistory, refresh, requireSetupMode, selectedMeshVertices]);
 
   const addMeshVertexAt = useCallback((slot: string, a: number, b: number, t: number) => {
     if (!assertWritable('addMeshVertexAt')) return;
-    if (!requireArmatureMode('添加网格点')) return;
+    if (!requireSetupMode('添加网格点')) return;
     const current = playerRef.current;
     if (!current) return;
     if (!findMesh(current.skeleton.armature, slot)) return;
-    pushHistory();
-    const index = addMeshVertexOnEdge(current.skeleton.armature, slot, a, b, t, {
+    if (!current.nativeSpine) pushHistory();
+    const index = current.nativeSpine ? editNativeTopology(current, slot, { kind: 'edge', a, b, t })?.vertex ?? null
+      : addMeshVertexOnEdge(current.skeleton.armature, slot, a, b, t, {
       bindWorld: (bone) => current.skeleton.bindWorld[bone] ?? null,
     });
     if (index === null) {
@@ -186,16 +218,17 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     setSelectedMeshVertices(new Set([index]));
     refresh();
     flash('已在 ' + slot + ' 的边 ' + a + '–' + b + ' 上插入顶点 ' + index);
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode]);
+  }, [editNativeTopology, flash, playerRef, pushHistory, refresh, requireSetupMode]);
 
   const addMeshVertexInside = useCallback((slot: string, x: number, y: number) => {
     if (!assertWritable('addMeshVertexInside')) return;
-    if (!requireArmatureMode('添加网格点')) return;
+    if (!requireSetupMode('添加网格点')) return;
     const current = playerRef.current;
     if (!current) return;
     if (!findMesh(current.skeleton.armature, slot)) return;
-    pushHistory();
-    const index = addMeshVertexInsideTriangle(current.skeleton.armature, slot, x, y, {
+    if (!current.nativeSpine) pushHistory();
+    const index = current.nativeSpine ? editNativeTopology(current, slot, { kind: 'inside', x, y })?.vertex ?? null
+      : addMeshVertexInsideTriangle(current.skeleton.armature, slot, x, y, {
       bindWorld: (bone) => current.skeleton.bindWorld[bone] ?? null,
     });
     if (index === null) {
@@ -205,13 +238,18 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     setSelectedMeshVertices(new Set([index]));
     refresh();
     flash(`已在 ${slot} 内部插入顶点 ${index}`);
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode]);
+  }, [editNativeTopology, flash, playerRef, pushHistory, refresh, requireSetupMode]);
 
   const toggleMeshLine = useCallback((slot: string, a: number, b: number) => {
     if (!assertWritable('toggleMeshLine')) return;
-    if (!requireArmatureMode('添加边线')) return;
+    if (!requireSetupMode('添加边线')) return;
     const current = playerRef.current;
     if (!current) return;
+    if (current.nativeSpine) {
+      if (editNativeTopology(current, slot, { kind: 'connect', a, b })) flash(`已更新 ${slot} 的约束边`);
+      setSelectedMeshVertices(new Set());
+      return;
+    }
     const mesh = findMesh(current.skeleton.armature, slot);
     if (!mesh || isBakedMesh(mesh)) {
       flash('该网格是 dbbin 二进制形态，边线数据不在二进制里（官方写出器会清空），请用 JSON / .dbproj 保存');
@@ -235,11 +273,12 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     }
     refresh();
     flash(existing >= 0 ? '已解除约束边 ' + a + '–' + b : '已连接约束边 ' + a + '–' + b);
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode]);
+  }, [editNativeTopology, flash, playerRef, pushHistory, refresh, requireSetupMode]);
 
   const openMeshEditor = useCallback((slotOverride?: string) => {
-    if (!requireArmatureMode('编辑网格')) return;
     const current = playerRef.current;
+    if (!current?.nativeSpine && !requireSetupMode('编辑网格')) return;
+    if (current?.skeleton.armature.spineSource?.format === 'skel') return;
     const target = typeof slotOverride === 'string' ? slotOverride : selectedSlot;
     if (!current || !target) { flash('编辑网格：先选中一个网格插槽'); return; }
     const slot = current.skeleton.slots.find((entry) => entry.name === target);
@@ -250,7 +289,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     setSelectedMeshVertices(new Set());
     setFfdMode(editModeRef.current === 'animation');
     setTool('mesh');
-  }, [editModeRef, flash, playerRef, requireArmatureMode, selectedSlot, setTool]);
+  }, [editModeRef, flash, playerRef, requireSetupMode, selectedSlot, setTool]);
 
   const closeMeshEditor = useCallback(() => {
     setMeshEditMode(false);
@@ -266,7 +305,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
 
   const resetMeshSelection = useCallback(() => {
     if (!assertWritable('resetMeshSelection')) return;
-    if (!requireArmatureMode('重置网格')) return;
+    if (!requireSetupMode('重置网格')) return;
     const current = playerRef.current;
     const target = selectedSlot;
     if (!current || !target) { flash('重置网格：先选中一个网格插槽'); return; }
@@ -282,6 +321,25 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const regionName = display.path ?? display.name;
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     if (!region) { flash('重置网格：这个显示对象没有可用的图片区域'); return; }
+    if (current.nativeSpine) {
+      const issue = spineMeshTopologyIssue(current, target);
+      if (issue) { flash(issue); return; }
+      setConfirmAsk({
+        title: '重置网格',
+        message: '重置会替换当前网格，并清除它的骨骼权重及变形关键帧。可撤销。',
+        confirmLabel: '重置', tone: 'danger',
+        onConfirm: () => {
+          if (playerRef.current !== current) return;
+          const { width, height } = region;
+          const mesh = buildMeshFromOutline([[0, 0], [width, 0], [width, height], [0, height]], region);
+          if (editNativeTopology(current, target, { kind: 'rebuild', mesh })) {
+            setSelectedMeshVertices(new Set());
+            flash('已重置 Spine 网格（4 个顶点，2 个三角形）');
+          } else flash('重置网格失败：原贴图坐标无法映射到网格');
+        },
+      });
+      return;
+    }
     if (isDefaultRectMesh(display, region)) {
       setModelVersion((value) => value + 1);
       refresh();
@@ -308,7 +366,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
         flash('已重置网格：' + target + ' → 4 个顶点 / 2 个三角形');
       },
     });
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion, setTool]);
+  }, [editNativeTopology, flash, playerRef, pushHistory, refresh, requireSetupMode, selectedSlot, setConfirmAsk, setModelVersion, setTool]);
 
   /** 属性面板「网格」复选框：开启 = 图片转 4 角点网格；关闭 = 恢复普通插槽图片。 */
   const setMeshEnabled = useCallback((enabled: boolean) => {
@@ -400,7 +458,14 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       return;
     }
     if (tool === 'meshOutline') {
+      if (!requireSetupMode('重绘网格边线')) { setTool('mesh'); return; }
       if (outlineArmedRef.current) return;
+      const current = playerRef.current;
+      const name = meshEditSlotRef.current ?? selectedSlot;
+      if (current?.nativeSpine && name) {
+        const issue = spineMeshTopologyIssue(current, name);
+        if (issue) { flash(issue); setTool('mesh'); return; }
+      }
       outlineArmedRef.current = true;
       setConfirmAsk({
         title: '重绘网格边线',
@@ -412,6 +477,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
           const active = playerRef.current;
           const target = meshEditSlotRef.current ?? selectedSlot;
           if (!active || !target) return;
+          if (active.nativeSpine) { flash('沿图片绘制轮廓，点回起点后应用'); return; }
           const snap = snapshotArmature(active);
           if (snap && clearMeshGeometry(active.skeleton.armature, target)) {
             outlineRollbackRef.current = { slot: target, snapshot: snap };
@@ -434,7 +500,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       rollbackOutlineRedraw();
       if (outlineRestoreDeformRef.current) { outlineRestoreDeformRef.current = false; setFfdMode(true); }
     }
-  }, [tool, meshEditMode, ffdMode, playerRef, refresh, rollbackOutlineRedraw, selectedSlot, setConfirmAsk, setModelVersion, setTool, flash]);
+  }, [tool, meshEditMode, ffdMode, playerRef, refresh, rollbackOutlineRedraw, selectedSlot, setConfirmAsk, setModelVersion, setTool, flash, requireSetupMode]);
 
   const stageHiddenSlots = useMemo(() => {
     if (!meshEditMode || ffdMode || !meshEditSlot || !player) return hiddenSlots;
@@ -533,7 +599,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
 
   const autoOutlineSelection = useCallback(async (density: number, options: { slot?: string; openEditor?: boolean } = {}) => {
     if (!assertWritable('autoOutlineSelection')) return;
-    if (!requireArmatureMode('自动生成边线')) return;
+    if (!requireSetupMode('自动生成边线')) return;
     const current = playerRef.current;
     const target = options.slot ?? selectedSlot;
     if (!current || !target || !atlasUrl) return;
@@ -543,12 +609,36 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const regionName = display?.path ?? display?.name;
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     if (!display || !region) { flash('自动生成边线：这个显示对象没有可用的图片区域'); return; }
+    if (current.nativeSpine) {
+      const issue = spineMeshTopologyIssue(current, target);
+      if (issue) { flash(issue); return; }
+    }
     const hasWeightsOrFfd = isMeshDisplay(display) && (
       (display.weights?.length ?? 0) > 0
-      || (current.skeleton.armature.animation ?? []).some((anim) => (anim.ffd ?? []).some((t) => t.slot === target))
+      || (current.nativeSpine ? spineMeshHasDeform(current, target)
+        : (current.skeleton.armature.animation ?? []).some((anim) => (anim.ffd ?? []).some((t) => t.slot === target)))
     );
     const run = async () => {
       if (playerRef.current !== current) return;
+      if (current.nativeSpine) {
+        const armature = current.skeleton.armature;
+        const editVersion = armature.spineSource?.editVersion;
+        try {
+          const page = await decodeImageFileInBrowser(await (await fetch(atlasUrl)).blob());
+          if (playerRef.current !== current || current.skeleton.armature !== armature || armature.spineSource?.editVersion !== editVersion ||
+              current.skeleton.slots.find((item) => item.name === target)?.displayIndex !== displayIndex) return;
+          const raster = extractSpineRegion(page, { ...region, frameWidth: region.width, frameHeight: region.height, frameX: 0, frameY: 0 });
+          const alpha = Uint8Array.from({ length: raster.width * raster.height }, (_, i) => raster.rgba[i * 4 + 3]);
+          const points = outlineFromAlpha(alpha, raster.width, raster.height, DENSITY_THRESHOLDS[density - 1] ?? 0.5);
+          const mesh = buildMeshFromOutline(points, region, { interiorDensity: meshInteriorPoints ? density : 0, padding: 1.5 });
+          const result = editNativeTopology(current, target, { kind: 'rebuild', mesh });
+          if (!result) { flash('自动生成失败：贴图轮廓无法形成有效网格'); return; }
+          setSelectedMeshVertices(new Set());
+          if (options.openEditor) { setMeshEditMode(true); setMeshEditSlot(target); setFfdMode(false); setTool('mesh'); }
+          flash(`已重建 Spine 网格（${result.vertices} 个顶点，${result.faces} 个三角形）`);
+        } catch { flash('自动生成边线：图集图片读不出来'); }
+        return;
+      }
       const image = new Image();
       image.src = atlasUrl;
       try { await image.decode(); } catch { flash('自动生成边线：图集图片读不出来'); return; }
@@ -614,11 +704,11 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       return;
     }
     await run();
-  }, [atlasUrl, flash, meshInteriorPoints, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion, setTool, tool]);
+  }, [atlasUrl, editNativeTopology, flash, meshInteriorPoints, playerRef, pushHistory, refresh, requireSetupMode, selectedSlot, setConfirmAsk, setModelVersion, setTool, tool]);
 
   const completeOutline = useCallback((points: Array<{ x: number; y: number }>) => {
     if (!assertWritable('completeOutline')) return;
-    if (!requireArmatureMode('重绘网格边线')) return;
+    if (!requireSetupMode('重绘网格边线')) return;
     const current = playerRef.current;
     const targetSlot = meshEditSlotRef.current ?? selectedSlot;
     if (!current || !targetSlot || points.length < 3) return;
@@ -655,6 +745,27 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const regionName = display.path ?? display.name;
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
     if (!region) { flash('重绘网格边线：这个显示对象没有可用的图片区域'); return; }
+    if (current.nativeSpine) {
+      const pixels: Array<[number, number]> = [];
+      for (const point of points) {
+        const uv = spineMeshOutlineUv(current, targetSlot, point.x, point.y);
+        if (!uv) { flash('重绘失败：无法映射原网格贴图坐标'); return; }
+        pixels.push([uv[0] * region.width, uv[1] * region.height]);
+      }
+      if (outlineSelfIntersects(pixels)) { flash('重绘失败：轮廓存在自交'); return; }
+      const applyOutline = () => {
+        if (playerRef.current !== current) return;
+        const result = editNativeTopology(current, targetSlot, { kind: 'rebuild', mesh: buildMeshFromOutline(pixels, region) });
+        if (!result) { flash('重绘失败：轮廓无法形成有效网格'); return; }
+        setSelectedMeshVertices(new Set());
+        setTool('mesh');
+        flash(`已重绘 Spine 网格（${result.vertices} 个顶点，${result.faces} 个三角形）`);
+      };
+      if (meshEditModeRef.current) applyOutline();
+      else setConfirmAsk({ title: '重绘网格边线', message: '重绘会替换当前网格并清除它的权重及变形关键帧。可撤销。',
+        confirmLabel: '重绘', tone: 'warn', onConfirm: applyOutline });
+      return;
+    }
 
     // 必须逆变换完整的「骨骼世界 × display.transform（含编辑期覆盖）」——
     // 只逆父骨骼会漏掉 display.transform 的平移/旋转/缩放，导致 UV 越界采到图集其他部位且顶点二次偏移。
@@ -724,7 +835,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       return;
     }
     commitMesh();
-  }, [flash, playerRef, pushHistory, refresh, requireArmatureMode, selectedSlot, setConfirmAsk, setModelVersion, setTool]);
+  }, [editNativeTopology, flash, playerRef, pushHistory, refresh, requireSetupMode, selectedSlot, setConfirmAsk, setModelVersion, setTool]);
 
   const moveFfdVertex = useCallback((slot: string, vertex: number, dx: number, dy: number) => {
     if (!assertWritable('moveFfdVertex')) return;
@@ -733,11 +844,18 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       flash('FFD 需要先选中一个动画');
       return;
     }
+    if (current.nativeSpine) {
+      if (changeSpineMeshDeform(current, slot, { vertex, dx, dy })) {
+        setModelVersion((value) => value + 1);
+        refresh();
+      }
+      return;
+    }
     const mesh = findMesh(current.skeleton.armature, slot);
     if (!mesh) return;
     if (!setFfdVertex(current.animation, slot, current.position, vertex, dx, dy, meshVertexCount(mesh))) return;
     refresh();
-  }, [flash, playerRef, refresh]);
+  }, [flash, playerRef, refresh, setModelVersion]);
 
   return {
     weightVertex,

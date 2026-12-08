@@ -47,24 +47,24 @@ function parseIk(raw: Raw, bone: Bone): RuntimeConstraint {
 
 function parseTransform(raw: Raw, bone: Bone): RuntimeConstraint {
   // Spine 4.x：mixY 缺省时取 mixX，mixScaleY 缺省时取 mixScaleX
-  const mixX = num(raw.mixX, 1);
-  const mixScaleX = num(raw.mixScaleX, 1);
+  const mixX = num(raw.mixX ?? raw.translateMix, 1);
+  const mixScaleX = num(raw.mixScaleX ?? raw.scaleMix, 1);
   const setup = {
     rotate: num(raw.rotation), x: num(raw.x), y: num(raw.y),
     scaleX: num(raw.scaleX, 1), scaleY: num(raw.scaleY, 1), shearY: num(raw.shearY),
-    mixRotate: num(raw.mixRotate, 1),
+    mixRotate: num(raw.mixRotate ?? raw.rotateMix, 1),
     mixX,
     mixY: raw.mixY !== undefined ? num(raw.mixY) : mixX,
     mixScaleX,
     mixScaleY: raw.mixScaleY !== undefined ? num(raw.mixScaleY) : mixScaleX,
-    mixShearY: num(raw.mixShearY, 1),
+    mixShearY: num(raw.mixShearY ?? raw.shearMix, 1),
     local: Boolean(raw.local), relative: Boolean(raw.relative),
   };
   return {
     __kind: 'TransformConstraintData', name: str(raw.name), order: num(raw.order),
     skinRequired: Boolean(raw.skin),
     bones: (raw.bones ?? []).map((n: string) => bone(n)),
-    target: bone(str(raw.target)),
+    target: bone(str(raw.source ?? raw.target)),
     ...setup, setupPose: setupOf(setup),
     isConstraintData: true,
   } as unknown as RuntimeConstraint;
@@ -73,11 +73,11 @@ function parseTransform(raw: Raw, bone: Bone): RuntimeConstraint {
 function parsePath(raw: Raw, bone: Bone): RuntimeConstraint {
   const setup = {
     position: num(raw.position), spacing: num(raw.spacing),
-    rotationMode: str(raw.rotate) || 'tangent',
+    rotationMode: str(raw.rotateMode ?? raw.rotate) || 'tangent',
     positionMode: str(raw.positionMode) || 'percent',
     spacingMode: str(raw.spacingMode) || 'length',
-    offsetRotation: num(raw.offsetRotation),
-    mixRotate: num(raw.mixRotate, 1), mixX: num(raw.mixX, 1), mixY: num(raw.mixY, 1),
+    offsetRotation: num(raw.rotation ?? raw.offsetRotation),
+    mixRotate: num(raw.mixRotate ?? raw.rotateMix, 1), mixX: num(raw.mixX ?? raw.translateMix, 1), mixY: num(raw.mixY ?? raw.mixX ?? raw.translateMix, 1),
     mixSpacing: num(raw.mixSpacing, 1), mixPosition: 1,
   };
   return {
@@ -93,11 +93,11 @@ function parsePath(raw: Raw, bone: Bone): RuntimeConstraint {
 
 function parsePhysics(raw: Raw, bone: Bone): RuntimeConstraint {
   const setup = {
-    x: num(raw.x), y: num(raw.y), rotate: num(raw.rotation), scaleX: num(raw.scaleX), shearX: num(raw.shearX),
-    limit: num(raw.limit, 1), inertia: num(raw.inertia), strength: num(raw.strength),
-    damping: num(raw.damping), mass: num(raw.mass), wind: num(raw.wind), gravity: num(raw.gravity),
-    mixX: num(raw.mixX, 1), mixY: num(raw.mixY, 1), mixRotate: num(raw.mixRotate, 1),
-    mixScaleX: num(raw.mixScaleX, 1), mixShearX: num(raw.mixShearX, 1),
+    x: num(raw.x), y: num(raw.y), rotate: num(raw.rotate ?? raw.rotation), scaleX: num(raw.scaleX), shearX: num(raw.shearX),
+    fps: num(raw.fps, 60), limit: num(raw.limit, 5000), inertia: num(raw.inertia, 0.5), strength: num(raw.strength, 100),
+    damping: num(raw.damping, 0.85), mass: num(raw.mass, 1), wind: num(raw.wind), gravity: num(raw.gravity), mix: num(raw.mix, 1),
+    mixX: num(raw.mixX ?? raw.x), mixY: num(raw.mixY ?? raw.y), mixRotate: num(raw.mixRotate ?? raw.rotate ?? raw.rotation),
+    mixScaleX: num(raw.mixScaleX ?? raw.scaleX), mixShearX: num(raw.mixShearX ?? raw.shearX),
     mixInertia: num(raw.mixInertia, 1), mixStrength: num(raw.mixStrength, 1),
     mixDamping: num(raw.mixDamping, 1), mixMass: num(raw.mixMass, 1),
     mixWind: num(raw.mixWind, 1), mixGravity: num(raw.mixGravity, 1),
@@ -112,7 +112,7 @@ function parsePhysics(raw: Raw, bone: Bone): RuntimeConstraint {
 }
 
 function parseSlider(raw: Raw, bone: Bone): RuntimeConstraint {
-  const setup = { x: num(raw.x), y: num(raw.y), rotate: num(raw.rotation), scaleX: num(raw.scaleX), shearX: num(raw.shearX) };
+  const setup = { x: num(raw.x), y: num(raw.y), rotate: num(raw.rotation), scaleX: num(raw.scaleX), shearX: num(raw.shearX), time: num(raw.time), mix: num(raw.mix, 1) };
   return {
     __kind: 'SliderData', name: str(raw.name), order: num(raw.order),
     skinRequired: Boolean(raw.skin),

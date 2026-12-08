@@ -34,24 +34,19 @@ describe('.skel 解析', () => {
     });
   }
 
-  it('4.2 的 spineboy-pro.skel 被覆盖时与 JSON 一致，未覆盖时给出可读提示', () => {
+  it('4.2 的 spineboy-pro.skel 与 JSON 版的骨骼、约束与动画结构一致', () => {
     const bytes = new Uint8Array(readFileSync(`${FIX}/4.2/spineboy-pro.skel`));
-    let data: ReturnType<typeof readNativeSpineRuntime>['data'];
-    try {
-      data = readNativeSpineRuntime(bytes).data;
-    } catch (error) {
-      expect((error as Error).message).toMatch(/not supported|Unsupported/);
-      return;
-    }
+    const data = readNativeSpineRuntime(bytes).data;
     const json = readNativeSpineRuntime(JSON.parse(readFileSync(`${FIX}/4.2/spineboy-pro.json`, 'utf8'))).data;
     expect(data.bones.map((b) => b.name)).toEqual(json.bones.map((b) => b.name));
     expect(data.slots.map((s) => s.name)).toEqual(json.slots.map((s) => s.name));
+    expect(data.animations.map((a) => a.name)).toEqual(json.animations.map((a) => a.name));
     expect((data.ikConstraints ?? []).map((c) => c.name)).toEqual((json.ikConstraints ?? []).map((c) => c.name));
     expect((data.transformConstraints ?? []).map((c) => c.name)).toEqual((json.transformConstraints ?? []).map((c) => c.name));
     for (let i = 0; i < (data.ikConstraints ?? []).length; i++) {
       expect(data.ikConstraints![i].mix ?? 1).toBeCloseTo(json.ikConstraints![i].mix ?? 1, 4);
-      expect(data.ikConstraints![i].bones).toEqual(json.ikConstraints![i].bones);
-      expect(data.ikConstraints![i].target).toBe(json.ikConstraints![i].target);
+      expect(data.ikConstraints![i].bones.map((bone) => bone.name)).toEqual(json.ikConstraints![i].bones.map((bone) => bone.name));
+      expect(data.ikConstraints![i].target.name).toBe(json.ikConstraints![i].target.name);
     }
   });
 

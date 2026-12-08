@@ -56,7 +56,7 @@ export function SpineFeaturePanel({
           <span>{`Spine ${source.version} 专有特性`}</span>
         </div>
         <div className="prop-row" style={{ gridTemplateColumns: '1fr' }}>
-          <span className="label muted">二进制 .skel 以原始字节保留；如需编辑约束/裁剪/序列，请导入 Spine JSON。</span>
+          <span className="label muted">此 .skel 可播放和按源版本导出。编辑请导入同版本的 Spine JSON。</span>
         </div>
       </div>
     );
@@ -225,6 +225,9 @@ export function SpineFeaturePanel({
 
   return (
     <div data-spine-feature-panel="">
+      {player.nativeSpine && selectedSlot && (
+        <p className="dialog-note" data-spine-mesh-capabilities="">独立网格可在装配模式下拖点、加减顶点和重建拓扑，也可调整已有权重。</p>
+      )}
       {/* 1. Spine 专有约束 */}
       <div className="prop-group" data-spine-constraints-group="">
         <div className="group-head">

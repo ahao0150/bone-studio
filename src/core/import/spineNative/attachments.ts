@@ -108,7 +108,7 @@ function parseMesh(raw: Raw, name: string, ctx: AttachmentContext, linked: boole
     const parent = ctx.lookup(str(raw.skin) || skin, slot, str(raw.parent) || '');
     if (parent) {
       att.getParentMesh = () => parent;
-      att.getSourceMesh = () => parent;
+      att.getSourceMesh = () => raw.deform === false || raw.timelines === false ? null : parent;
       const p = parent as unknown as { uvs: number[]; triangles: number[] };
       if (!att.uvs.length) att.uvs = p.uvs ?? [];
       if (!att.regionUVs.length) att.regionUVs = att.uvs;

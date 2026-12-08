@@ -93,3 +93,16 @@ node convertTo.js -t binary -i <skeleton-dir> -o <out-dir>
 
 **注意**：随旧示例发布的 5.5 运行时**不支持** Surface（`SurfaceData` 没有 `geometry`，会产出 NaN），
 对拍必须用 5.6+ 构建。
+
+## Spine 编辑和格式互操作
+
+| 调研来源 | 对 BoneStudio 的设计依据 |
+|---|---|
+| [Spine 入门](https://esotericsoftware.com/spine-first-steps)、[关键帧](https://esotericsoftware.com/spine-keys) | 装配模式写绑定姿态，动画模式在播放头摆姿态和打键。已有键应按属性显示，临时姿态在切帧时清除。 |
+| [摄影表](https://esotericsoftware.com/spine-dopesheet)、[曲线视图](https://esotericsoftware.com/spine-graph) | 摄影表管理时间和选区，曲线编辑作用在所选通道的补间段。BoneStudio 复用现有的时间轴和曲线控件。 |
+| [皮肤](https://esotericsoftware.com/spine-skins)、[权重视图](https://esotericsoftware.com/spine-weights) | 显示资源与变形键按皮肤、插槽、附件定位。修改已有权重时归一化其余影响，并保留每根骨骼的绑定坐标。 |
+| [Spine JSON 格式](https://esotericsoftware.com/spine-json-format) | 以公开导出字段为参考，保持骨骼和附件的局部坐标、源时间、皮肤及未编辑的数据。 |
+| [Zipzi 2D](https://github.com/getzipzi/zipzi-2d/blob/main/README.zh-CN.md) | 参考按动画工作流组织编辑，以及舞台操作与撤销共享同一文档。源码许可按组件区分，SDK 为 MIT，编辑器及相关实现为 GPL-3.0-only。本轮使用公开的工作流说明。 [许可划分](https://github.com/getzipzi/zipzi-2d/blob/main/LICENSING.md) |
+| [Rigby2D 迁移手册](https://rigby2d.com/docs/migrating-from-spine.html) | 参考导入后区分可编辑和可保留的功能，并在导出时保护尚未映射的数据。已有 `.skel` 读写模块使用 Rigby2D 的可选 MIT 授权，源码及构建产物随附[许可声明](../public/licenses/Rigby2D-MIT.txt)。 [上游许可](https://github.com/jaisurya-dev-art/rigby2d/blob/develop/LICENSE-MIT) |
+
+按 2026-12-08 查阅的版本，Esoteric Software 的 Spine Runtimes 许可第 (b) 项及 Spine Editor 许可第 2.1(c) 项限制将官方运行时集成进可供他人使用的替代编辑产品。本项目对用户自己的导出资源使用独立格式实现，编辑界面沿用 BoneStudio。官方运行时代码、专有编辑器和官方样例素材均不随本轮改动分发。 [运行时许可](https://esotericsoftware.com/spine-runtimes-license) · [编辑器许可](https://esotericsoftware.com/spine-editor-license)

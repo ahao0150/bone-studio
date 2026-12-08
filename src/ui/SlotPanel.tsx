@@ -142,7 +142,8 @@ export function SlotPanel({
     ? (keyed ? '删除当前帧颜色关键帧' : '在当前帧打颜色关键帧')
     : '切换到「动画制作」再打关键帧';
   const displays = player.skeleton.skinSlots.get(slotName)?.display ?? [];
-  const displayIndex = entry.displayIndex ?? 0;
+  const binaryPreview = player.skeleton.armature.spineSource?.format === 'skel';
+  const displayIndex = (player.nativeSpine ? player.skeleton.slots.find((slot) => slot.name === slotName)?.displayIndex : entry.displayIndex) ?? 0;
   // Official 属性面板 shows 类型: 插槽 for the slot, and 类型: 网格/图片 for its display object.
   const kind = displayKindOf(player, slotName, displayIndex);
   const current = displays[displayIndex];
@@ -170,6 +171,7 @@ export function SlotPanel({
             type="button"
             className="link danger"
             data-slot-delete=""
+            disabled={binaryPreview}
             title="删除槽位（Delete）"
             onClick={onDelete}
           >
@@ -206,11 +208,12 @@ export function SlotPanel({
           <span className="label">混合模式</span>
           <select
             data-slot-blend={entry.blendMode ?? 'normal'}
+            disabled={player.nativeSpine && (!armatureMode || player.skeleton.armature.spineSource?.format === 'skel')}
             value={String(blendModeIndex(entry.blendMode))}
             onChange={(event) => onBlendMode(Number(event.target.value))}
           >
             {BLEND_MODES.map((mode) => (
-              <option key={mode.id} value={mode.id}>{mode.label}（{mode.name}）</option>
+              <option key={mode.id} value={mode.id} disabled={player.nativeSpine && !['normal', 'add', 'multiply', 'screen'].includes(mode.name)}>{mode.label}（{mode.name}）</option>
             ))}
           </select>
           <span />
@@ -220,12 +223,13 @@ export function SlotPanel({
           <span className="label">显示资源</span>
           <select
             data-slot-display={displayIndex}
+            disabled={player.nativeSpine && player.skeleton.armature.spineSource?.format === 'skel'}
             value={String(displayIndex)}
             onChange={(event) => onDisplayIndex(Number(event.target.value))}
           >
             <option value="-1">（无）</option>
             {displays.map((display, index) => (
-              <option key={index} value={index}>{display.name ?? display.path ?? `资源 ${index}`}</option>
+              <option key={index} value={index} disabled={player.nativeSpine && display.path === ''}>{display.name ?? display.path ?? `资源 ${index}`}</option>
             ))}
           </select>
           <button
@@ -289,7 +293,7 @@ export function SlotPanel({
                 type="checkbox"
                 data-mesh-toggle={kind.label === '网格' ? '1' : '0'}
                 checked={kind.label === '网格'}
-                disabled={!armatureMode}
+                disabled={!armatureMode || player.nativeSpine}
                 title={armatureMode
                   ? '勾选后图片转为网格才能编辑；取消勾选恢复为普通插槽图片'
                   : (armatureLock || '网格开关只在骨架装配模式下可用（Ctrl+Tab 切换）')}
@@ -307,7 +311,8 @@ export function SlotPanel({
               title={kind.label === '网格'
                 ? (meshEditing ? '退出网格编辑' : '编辑网格：进入后底部出现智能网格编辑工具栏')
                 : '先勾选「网格」开启后才能编辑'}
-              disabled={!armatureMode || kind.label !== '网格'}
+              disabled={binaryPreview || (!armatureMode && !player.nativeSpine) || kind.label !== '网格'
+                || (player.nativeSpine && animationMode && Boolean(current?.weights))}
               onClick={() => onMeshEdit?.()}
             >
               {meshEditing ? '退出网格编辑' : '编辑网格'}
@@ -319,7 +324,7 @@ export function SlotPanel({
               title={kind.label === '网格'
                 ? '重置网格：还原为覆盖整张图片的 4 个角点'
                 : '先勾选「网格」开启后才能重置'}
-              disabled={!armatureMode || kind.label !== '网格'}
+              disabled={!armatureMode || binaryPreview || kind.label !== '网格'}
               onClick={() => onMeshReset?.()}
             >
               重置网格
@@ -334,6 +339,7 @@ export function SlotPanel({
                 type="button"
                 className={`prop-flag${ffdKeyed ? ' on' : ''}`}
                 data-ffd-flag={ffdKeyed ? '1' : '0'}
+                disabled={binaryPreview || (player.nativeSpine && Boolean(current?.weights))}
                 title={ffdKeyed ? '删除当前帧 FFD 关键帧' : '在当前帧打 FFD 关键帧'}
                 onClick={onToggleFfdKey}
               >

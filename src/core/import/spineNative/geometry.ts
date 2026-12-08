@@ -133,7 +133,7 @@ export function attachmentWorldPositions(
 }
 
 /** 附件级静态数据缓存：UV 与三角形不随动画变化，避免逐帧分配。 */
-const uvCache = new WeakMap<object, Float32Array>();
+const uvCache = new WeakMap<object, WeakMap<TextureRegion, Float32Array>>();
 const triCache = new WeakMap<object, Uint16Array>();
 
 export function nativeRenderItems(  skeleton: NativeSkeleton, atlas: TextureAtlas, aliases: Map<string, string>,
@@ -142,6 +142,8 @@ export function nativeRenderItems(  skeleton: NativeSkeleton, atlas: TextureAtla
   let clipper: Clipper | null = null;
   let clipEnd: string | null = null;
   for (const slot of skeleton.drawOrder) {
+    const currentClip = clipper;
+    if (clipEnd === slot.data.name) { clipper = null; clipEnd = null; }
     if (!slot.bone.active || slot.data.visible === false) continue;
     const att = slot.getAttachment() as unknown as AttachmentLike | null;
     if (!att) continue;
@@ -171,18 +173,23 @@ export function nativeRenderItems(  skeleton: NativeSkeleton, atlas: TextureAtla
     if (mesh) meshWorld(att, slot, skeleton, positions);
     else regionWorld(att, slot.bone, region, positions);
     // UV 与三角形不随时间变化：按附件缓存，避免每帧重建数组造成 GC 抖动
-    let uvs = uvCache.get(att as object);
-    if (!uvs || uvs.length !== len) {
+    let byRegion = uvCache.get(att);
+    if (!byRegion) {
+      byRegion = new WeakMap();
+      uvCache.set(att, byRegion);
+    }
+    let uvs = byRegion.get(region);
+    if (!uvs) {
       uvs = new Float32Array(len);
-      const source = att.uvs;
+      const source = att.regionUVs.length ? att.regionUVs : att.uvs;
       for (let i = 0; i < len; i += 2) {
-        const u = source[i] ?? (i === 0 ? 0 : i === 2 ? 0 : i === 4 ? 1 : 1);
-        const v = source[i + 1] ?? (i === 1 ? 1 : i === 3 ? 0 : i === 5 ? 0 : 1);
+        const u = source[i] ?? (i === 2 || i === 4 ? 1 : 0);
+        const v = source[i + 1] ?? (i >= 4 ? 1 : 0);
         const [px, py] = mapRegionUv(region, u, v);
         uvs[i] = px;
         uvs[i + 1] = py;
       }
-      uvCache.set(att as object, uvs);
+      byRegion.set(region, uvs);
     }
     const base = {
       slot: slot.data.name, region, alpha,
@@ -207,14 +214,13 @@ export function nativeRenderItems(  skeleton: NativeSkeleton, atlas: TextureAtla
         triangles: t instanceof Uint16Array ? t : Uint16Array.from(t),
       });
     };
-    if (clipper) {
-      clipper.clip(positions, uvs, triangles, emitMesh);
+    if (currentClip) {
+      currentClip.clip(positions, uvs, triangles, emitMesh);
     } else if (mesh) {
       emitMesh(positions, uvs, triangles);
     } else {
       items.push({ kind: 'image', ...base, positions, uvs });
     }
-    if (clipper && clipEnd === slot.data.name) clipper = null;
   }
   return items;
 }

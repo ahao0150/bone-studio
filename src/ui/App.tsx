@@ -11,7 +11,6 @@ import { StageSelectionStatus } from './app/StageHudViews';
 import { TimelineDock } from './TimelineDock';
 import { addEventFrame, eventsAt, removeEventFrame, updateEventParams } from '../core/eventEdit';
 import { allTrackRefs } from '../core/trackKeyEdit';
-import { ffdKeyAt } from '../core/ffdEdit';
 import { setTweenRotate } from '../core/curveEdit';
 import { BoneFramePanel } from './BoneFramePanel';
 import { EventPanel } from './EventPanel';
@@ -348,7 +347,7 @@ export function App() {
 
   const applyBoneTransform = useCallback((name: string, patch: Partial<BoneTransformValues>, insert = true) => {
     const current = playerRef.current;
-    if (!current || !current.animation) return false;
+    if (!current || (!current.setupPose && !current.animation)) return false;
     const snapshot = shouldFreezeChildren(stageFilterRef.current.boneInherit) ? snapshotChildWorlds(current, name) : [];
     const slotSnapshot = shouldFreezeChildren(stageFilterRef.current.imageInherit) ? snapshotSlotWorlds(current, name) : [];
     const ok = setBoneTransform(current, name, current.position, patch, insert);
@@ -443,7 +442,7 @@ export function App() {
     selectedTrack, setSelectedTrack, hasKeyClipboard, trackSelection, setTrackSelection,
     keyPositions, entryExists, runKeyEdit,
     toggleTrackKey, deleteTrackKeyAt, runEventEdit,
-    toggleSlotColorKey, toggleDisplayKey, toggleFfdKey,
+    toggleSlotColorKey, toggleDisplayKey, toggleFfdKey, ffdKeyed,
     moveSelectedKeys, scaleSelectedKeys, deleteSelectedKeys, distributeSelectedKeys,
     copySelectedKeys, cutSelectedKeys, pasteCopiedKeys,
     deleteTrackSelection, copyTrackSelection, pasteTrackClipboard,
@@ -1027,7 +1026,7 @@ export function App() {
                 weightMode={tool === 'weight'}
                 onBeginWeight={pushHistory}
                 onWeightShare={setWeightShare}
-                ffdKeyed={Boolean(player?.animation && selectedSlot && ffdKeyAt(player.animation, selectedSlot, player.position))}
+                ffdKeyed={ffdKeyed}
                 onToggleFfdKey={toggleFfdKey}
               />
               {player?.skeleton.armature.spineSource && (
@@ -1048,7 +1047,7 @@ export function App() {
               </>
             ) : (
             <>
-            {selectedBone && boneTween?.exact && (
+            {selectedBone && boneTween?.exact && !player?.nativeSpine && (
               <BoneFramePanel
                 bone={selectedBone}
                 tween={boneTween.tween}
@@ -1082,7 +1081,7 @@ export function App() {
                 ? player.skeleton.bones[player.skeleton.boneIndexByName.get(selectedBone) ?? -1]?.length
                 : undefined}
               onBoneLength={changeBoneLength}
-              locked={player?.playing ?? false}
+              locked={!!player?.playing || player?.skeleton.armature.spineSource?.format === 'skel'}
               transformLocked={ikChainLocked}
               transformSpace={transformSpace}
               onTransformSpace={setTransformSpace}
@@ -1147,8 +1146,7 @@ export function App() {
               vertexCount={meshEditStats.vertices}
               triangleCount={meshEditStats.triangles}
               selectedCount={selectedMeshVertices.size}
-              tool={tool}
-              onTool={selectTool}
+              tool={tool} onTool={selectTool} spine={player?.nativeSpine}
               deform={ffdMode}
               onDeform={(next) => {
                 setFfdMode(next);
@@ -1199,7 +1197,7 @@ export function App() {
               onChange={(patch) => { if (selectedBone) commitTransform(patch); else commitSlotPose(patch); }}
               onLength={changeBoneLength}
               onKey={toggleKey}
-              playbackLock={player?.playing ?? false}
+              playbackLock={!!player?.playing || player?.skeleton.armature.spineSource?.format === 'skel'}
               transformLocked={!!ikChainLocked}
             />
           ) : null}

@@ -72,6 +72,21 @@ describe('导入资源到图集（官方「导入资源到资源库 / 舞台」�
     expect(result.page.width * result.page.height).toBeGreaterThanOrEqual(4);   // packer 会对齐页面尺寸
   });
 
+  it('拖图重打包会转正 Spine 的旧切片，恢复预乘颜色并保留裁剪信息', () => {
+    const atlas = parseTextureAtlas({ imagePath: 'old.png', width: 3, height: 2, SubTexture: [
+      { name: 'old', x: 0, y: 0, width: 2, height: 3, rotate: 90, frameX: 1, frameY: 2, frameWidth: 4, frameHeight: 6 },
+    ] });
+    const raster: RasterImage = { width: 3, height: 2, rgba: new Uint8Array(24) };
+    put(raster, 0, 0, [32, 0, 0, 128]);
+    put(raster, 2, 1, [0, 64, 0, 128]);
+    const result = importImageIntoAtlas({ atlas, baseRaster: raster, basePremultiplied: true, raster: green(), name: 'new.png' });
+    const old = result.atlas.byName.get('old')!;
+    expect(old).toMatchObject({ width: 2, height: 3, frameX: 1, frameY: 2, frameWidth: 4, frameHeight: 6 });
+    expect(old.rotate).toBeUndefined();
+    expect(get(result.page, old.x + 1, old.y)).toEqual([64, 0, 0, 128]);
+    expect(get(result.page, old.x, old.y + 2)).toEqual([0, 128, 0, 128]);
+  });
+
   it('重名自动加后缀，不会覆盖已有切片', () => {
     const { atlas, raster } = baseAtlasFixture();
     expect(uniqueRegionName(atlas, 'red')).toBe('red_1');

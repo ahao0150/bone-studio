@@ -49,7 +49,7 @@ export class NativeSpineRuntime implements SpineRuntime {
 
   apply(
     skeleton: RuntimeSkeleton, animation: RuntimeAnimation | null, time: number,
-    previous: number, _physics?: 'reset' | 'update' | 'pose',
+    previous: number, _physics?: 'reset' | 'update' | 'pose', beforeWorld?: (skeleton: NativeSkeleton) => void,
   ): void {
     const native = skeleton as unknown as NativeSkeleton;
     const delta = previous >= 0
@@ -57,6 +57,7 @@ export class NativeSpineRuntime implements SpineRuntime {
       : Math.min(Math.max(0, time), 1);
     native.setToSetupPose();
     if (animation) native.setAnimation(animation, time);
+    beforeWorld?.(native);
     native.updateWorldTransform(delta);
   }
 }

@@ -48,6 +48,10 @@ export interface SpineSource {
   originY?: number;
 }
 
+export function usesNativeSpine(source: SpineSource | undefined): source is SpineSource {
+  return Boolean(source && (source.format === 'skel' || source.features.length > 0 || source.baked === false || source.edited));
+}
+
 function readBinaryString(bytes: Uint8Array, start: number): { end: number; text: string } | null {
   let size = 0;
   let at = start;
@@ -126,10 +130,19 @@ export function dragonBonesExportIssues(doc: DbSkeletonData): string[] {
 export function assertDragonBonesExport(doc: DbSkeletonData): void {
   const issues = dragonBonesExportIssues(doc);
   if (issues.length) throw new Error(`DragonBones 无法保留 ${issues.join('；')}。请导出 Spine。`);
-  materializeSpineForDragonBones(doc);
+  for (const armature of doc.armature) assertCurrentSpineProjection(armature);
 }
 
 export function serializeDragonBonesExport(doc: DbSkeletonData): string {
   assertDragonBonesExport(doc);
-  return JSON.stringify({ ...doc, armature: doc.armature.map(({ spineSource, ...armature }) => armature) });
+  const exportDoc = { ...doc, armature: doc.armature.map((armature) => armature.spineSource?.baked === false ? structuredClone(armature) : armature) };
+  materializeSpineForDragonBones(exportDoc);
+  return JSON.stringify({ ...exportDoc, armature: exportDoc.armature.map(({ spineSource, ...armature }) => armature) });
+}
+
+export function assertCurrentSpineProjection(armature: DbArmatureData): void {
+  const source = armature.spineSource;
+  if (usesNativeSpine(source) && source.revision !== spineProjectionRevision(armature)) {
+    throw new Error('检测到未同步到 Spine 源数据的编辑。请撤销这些操作，再导出当前 Spine 元件。');
+  }
 }

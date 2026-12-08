@@ -2,7 +2,7 @@ import type { Player } from '../../core/player';
 import type { RenderItem } from '../../core/runtime/skeleton';
 import type { BoneSegment } from '../../render/pixiRenderer';
 import { itemOpaqueAt, type AlphaMask } from '../../core/alphaHit';
-import { findMesh, isBakedMesh, meshEdges, outlineEdges, readMesh, readUserEdges } from '../../core/meshEdit';
+import { findMeshForPlayer, isBakedMesh, meshEdges, outlineEdges, readMesh, readUserEdges } from '../../core/meshEdit';
 
 export function computeBoneGeometry(
   current: Player,
@@ -79,7 +79,7 @@ export function pickMeshEdgeAt(
   for (const item of items) {
     if (item.kind !== 'mesh') continue;
     if (onlySlot && item.slot !== onlySlot) continue;
-    const mesh = findMesh(current.skeleton.armature, item.slot);
+    const mesh = findMeshForPlayer(current, item.slot);
     if (!mesh) continue;
     const pairs = meshEdges(mesh);
     for (let i = 0; i < pairs.length; i++) {
@@ -123,7 +123,7 @@ export function pickMeshLocalInsideAt(
     const item = items[idx];
     if (item.kind !== 'mesh') continue;
     if (onlySlot && item.slot !== onlySlot) continue;
-    const mesh = findMesh(current.skeleton.armature, item.slot);
+    const mesh = findMeshForPlayer(current, item.slot);
     if (!mesh) continue;
     const { vertices } = readMesh(mesh);
     const tris = item.triangles;
@@ -173,7 +173,7 @@ export function pickUserEdgeAt(
   for (const item of items) {
     if (item.kind !== 'mesh') continue;
     if (onlySlot && item.slot !== onlySlot) continue;
-    const mesh = findMesh(current.skeleton.armature, item.slot);
+    const mesh = findMeshForPlayer(current, item.slot);
     if (!mesh || isBakedMesh(mesh)) continue;
     const pairs = readUserEdges(mesh);
     for (let i = 0; i < pairs.length; i++) {
@@ -290,6 +290,6 @@ export function pickSlotAt(
 export function buildSlotOutlineGeometry(current: Player, items: RenderItem[], slot: string) {
   const item = items.find((entry) => entry.slot === slot);
   if (!item || item.positions.length < 6) return null;
-  const mesh = findMesh(current.skeleton.armature, slot);
+  const mesh = findMeshForPlayer(current, slot);
   return { positions: item.positions, outline: (mesh ? outlineEdges(mesh) : []) as Array<[number, number]> };
 }

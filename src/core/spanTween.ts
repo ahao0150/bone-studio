@@ -10,6 +10,7 @@ import type { BoneChannelName } from './boneChannels';
 import { boneTimeline } from './editing';
 import type { Player } from './player';
 import type { DbTweenFrame } from './types';
+import { setSpineBoneCurve } from './import/spineBoneEdit';
 
 const EPS = 1e-3;
 
@@ -31,6 +32,7 @@ function apply(frame: DbTweenFrame, on: boolean) {
 }
 
 export function setSpanTween(player: Player | null, bone: string, channel: BoneChannelName | undefined, at: number, on: boolean): boolean {
+  if (player?.nativeSpine) return setSpineBoneCurve(player, bone, at, on ? 'linear' : 'step', undefined, channel);
   const timeline = boneTimeline(player, bone);
   if (!timeline) return false;
   const lists: Array<DbTweenFrame[] | undefined> = (timeline.frame?.length ?? 0) > 0

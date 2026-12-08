@@ -1,4 +1,5 @@
 import type { DbArmatureData } from '../types';
+import { extractLightweightSpineAnimations } from './spineAnimation';
 import { inspectSpineFeatures } from './spineFeatures';
 import { getCachedSpineRuntime, registerSpineRuntime } from './spineNative/cache';
 import { readNativeSpineRuntime } from './spineNative/runtime';
@@ -57,59 +58,56 @@ export function readSpineJson(armature: DbArmatureData | undefined): SpineJsonDo
 }
 
 /** 提交修改后的 Spine JSON，重算专有特性列表（维持龙骨导出拦截一致）并更新缓存。 */
-export function commitSpineJson(armature: DbArmatureData, doc: SpineJsonDoc): boolean {
+export function commitSpineJson(armature: DbArmatureData, doc: SpineJsonDoc, sync?: () => void): boolean {
   const source = armature.spineSource;
   if (!source) return false;
+  let parsed;
+  let features: SpineFeature[];
+  try {
+    parsed = readNativeSpineRuntime(doc as never);
+    features = [...inspectSpineFeatures(parsed, doc as never)];
+  } catch {
+    return false;
+  }
   const serialized = JSON.stringify(doc);
   source.data = serialized;
   source.format = 'json';
   source.edited = true;
+  source.baked = false;
   source.editVersion = (source.editVersion ?? 0) + 1;
+  source.features = features;
   parsedCache.set(source, { editVersion: source.editVersion, dataRef: serialized, doc });
-  try {
-    const parsed = readNativeSpineRuntime(doc as never);
-    registerSpineRuntime(source, parsed);
-    source.features = [...inspectSpineFeatures(parsed, doc as never)];
-  } catch {
-    source.features = inferFeaturesFromJson(doc, source.features);
-  }
-  source.revision = spineProjectionRevision(armature);
+  registerSpineRuntime(source, parsed);
+  syncSpineProjection(armature, () => {
+    const existing = new Map(armature.animation?.map((entry) => [entry.name, entry]));
+    const metadata = extractLightweightSpineAnimations(parsed, armature.frameRate ?? 24).animation;
+    armature.animation = metadata.map((entry) => {
+      const previous = existing.get(entry.name);
+      if (!previous) return entry;
+      previous.duration = entry.duration;
+      return previous;
+    });
+    sync?.();
+  });
   return true;
 }
 
-/** 无运行时模块时的静态特性兜底扫描，保证龙骨导出拦截不漏项。 */
-function inferFeaturesFromJson(doc: SpineJsonDoc, previous: SpineFeature[]): SpineFeature[] {
-  const set = new Set<SpineFeature>(previous);
-  const hasTransform = Boolean(doc.transform?.length || doc.constraints?.some((c) => c.type === 'transform'));
-  const hasPath = Boolean(doc.path?.length || doc.constraints?.some((c) => c.type === 'path'));
-  const hasPhysics = Boolean(doc.physics?.length || doc.constraints?.some((c) => c.type === 'physics'));
-  const hasSlider = Boolean(doc.constraints?.some((c) => c.type === 'slider'));
-  if (hasTransform) set.add('transform'); else set.delete('transform');
-  if (hasPath) set.add('path'); else set.delete('path');
-  if (hasPhysics) set.add('physics'); else set.delete('physics');
-  if (hasSlider) set.add('slider'); else set.delete('slider');
-  let hasClipping = false;
-  let hasSequence = false;
-  for (const skin of iterSkins(doc)) {
-    for (const slotAtts of Object.values(skin.attachments)) {
-      for (const att of Object.values(slotAtts)) {
-        if (att.type === 'clipping') hasClipping = true;
-        if (att.sequence) hasSequence = true;
-      }
-    }
-  }
-  if (hasClipping) set.add('clipping'); else set.delete('clipping');
-  if (hasSequence) set.add('sequence'); else set.delete('sequence');
-  return [...set];
+/** 原生操作只更新自己维护的映射字段，先前的投影差异仍可被导出检查发现。 */
+export function syncSpineProjection(armature: DbArmatureData, update: () => void): void {
+  const source = armature.spineSource;
+  if (!source) return;
+  const inSync = source.revision === spineProjectionRevision(armature);
+  update();
+  if (inSync) source.revision = spineProjectionRevision(armature);
 }
 
-export function mutateSpineJson(armature: DbArmatureData | undefined, mutator: (doc: SpineJsonDoc, version: SpineVersion) => boolean): boolean {
+export function mutateSpineJson(armature: DbArmatureData | undefined, mutator: (doc: SpineJsonDoc, version: SpineVersion) => boolean, sync?: () => void): boolean {
   if (!armature?.spineSource) return false;
   const current = readSpineJson(armature);
   if (!current) return false;
   const clone = structuredClone(current);
   if (!mutator(clone, armature.spineSource.version)) return false;
-  return commitSpineJson(armature, clone);
+  return commitSpineJson(armature, clone, sync);
 }
 
 /** 统一遍历 3.8（对象映射）和 4.x（数组）的 skins 结构。 */

@@ -14,6 +14,7 @@ import type {
 import type { Player } from './player';
 import { sampleBoneTransform, sampleComponentFrames } from './runtime/animation';
 import { apply, invert, matFromTransform, multiply, type Mat2D } from './runtime/math';
+import { changeSpineBoneKeys, sampleSpineBone, setSpineBoneCurve, setSpineBoneTransform, spineBoneChannels } from './import/spineBoneEdit';
 
 export interface BoneTransformValues {
   x: number;
@@ -44,6 +45,10 @@ export function boneTimeline(player: Player | null, name: string): DbBoneTimelin
 }
 
 export function keyFrames(player: Player | null, name: string): KeyFrameRef[] {
+  if (player?.nativeSpine) {
+    const frames = Object.values(spineBoneChannels(player, name)).flatMap((keys) => keys.map((key) => key.frame));
+    return [...new Set(frames)].sort((a, b) => a - b).map((frame, index) => ({ index, frame }));
+  }
   const timeline = boneTimeline(player, name);
   const frames = timeline?.frame;
   if (frames && frames.length > 0) {
@@ -76,15 +81,10 @@ export function keyFrameMap(player: Player | null): Map<string, KeyFrameRef[]> {
   const map = new Map<string, KeyFrameRef[]>();
   const anim = activeAnimation(player);
   if (!anim) return map;
-  let at = 0;
-  const starts: number[] = [];
-  for (const timeline of anim.bone ?? []) {
-    void timeline;
+  for (const { name } of player?.nativeSpine ? player.skeleton.armature.bone : anim.bone ?? []) {
+    const frames = keyFrames(player, name);
+    if (frames.length) map.set(name, frames);
   }
-  for (const timeline of anim.bone ?? []) {
-    map.set(timeline.name, keyFrames(player, timeline.name));
-  }
-  void starts;
   return map;
 }
 
@@ -130,6 +130,10 @@ export function sampleTransformDelta(player: Player, name: string, position: num
  * is what made `setBoneTransform` write `-bind` into a freshly created frame.
  */
 export function sampleTransform(player: Player, name: string, position: number): BoneTransformValues {
+  if (player.nativeSpine) {
+    const values = sampleSpineBone(player, name, position);
+    if (values) return values;
+  }
   const bind = player.skeleton.armature.bone.find((bone) => bone.name === name)?.transform ?? {};
   // 骨架装配不套动画：面板读到的就是绑定姿态，和舞台一致。
   if (player.setupPose) {
@@ -213,6 +217,7 @@ export function setBoneTransform(
   /** false：只改当前帧已有的关键帧，不新切一帧（手动打帧） */
   insert = true,
 ): boolean {
+  if (player.nativeSpine) return setSpineBoneTransform(player, name, position, patch, insert);
   if (player.setupPose) {
     const bone = player.skeleton.armature.bone.find((entry) => entry.name === name);
     if (!bone) return false;
@@ -295,6 +300,7 @@ export function setBoneTransform(
 }
 
 export function removeKeyFrame(player: Player, name: string, position: number): boolean {
+  if (player.nativeSpine) return changeSpineBoneKeys(player, [{ bone: name, frame: position }], () => null) > 0;
   const timeline = boneTimeline(player, name);
   const frames = timeline?.frame;
   if (!frames || frames.length === 0) return false;
@@ -323,7 +329,7 @@ export function neighbourKeyFrame(
   direction: -1 | 1,
 ): number | null {
   if (!player) return null;
-  const names = name ? [name] : (player.animation?.bone ?? []).map((t) => t.name);
+  const names = name ? [name] : [...keyFrameMap(player).keys()];
   const positions = new Set<number>();
   for (const boneName of names) {
     for (const ref of keyFrames(player, boneName)) positions.add(ref.frame);
@@ -402,6 +408,7 @@ export function setTweenEasing(
   position: number,
   easing: number | null,
 ): boolean {
+  if (player.nativeSpine) return setSpineBoneCurve(player, name, position, easing === null || Number.isNaN(easing) ? 'step' : 'linear');
   const timeline = boneTimeline(player, name);
   const frames = timeline?.frame;
   if (!frames || frames.length === 0) return false;
@@ -466,6 +473,7 @@ export function relatedBone(
  * IK constraints). Renaming is the F2 command from 格式规范
  */
 export function renameBone(player: Player, oldName: string, newName: string): boolean {
+  if (player.nativeSpine) return false;
   const armature = player.skeleton.armature;
   const trimmed = newName.trim();
   if (!trimmed || trimmed === oldName) return false;
@@ -615,6 +623,7 @@ function channelStarts(frames: Array<{ duration: number }>): number[] {
 export function boneChannelKeyAt(
   player: Player | null, name: string, channel: BoneChannel, frame: number,
 ): boolean {
+  if (player?.nativeSpine) return spineBoneChannels(player, name)[channel].some((key) => Math.abs(key.frame - frame) < 0.001);
   const timeline = player?.animation ? boneTimeline(player, name) : null;
   if (!timeline) return false;
   const at = round(frame);
@@ -977,6 +986,7 @@ export function removeMeshWeightBone(armature: DbArmatureData, slotName: string,
 export function setBoneChannelTransform(
   player: Player, name: string, channel: BoneChannel, position: number, absolute: BoneTransformValues,
 ): boolean {
+  if (player.nativeSpine) return setSpineBoneTransform(player, name, position, absolute, true, channel);
   const anim = player.animation;
   if (!anim) return false;
   const timeline = ensureTimeline(player, name);
@@ -1067,6 +1077,7 @@ export function setBoneChannelTransform(
 export function removeBoneChannelKey(
   player: Player, name: string, channel: BoneChannel, position: number,
 ): boolean {
+  if (player.nativeSpine) return changeSpineBoneKeys(player, [{ bone: name, frame: position, channel }], () => null) > 0;
   const timeline = player.animation ? boneTimeline(player, name) : null;
   if (!timeline) return false;
   const at = round(position);

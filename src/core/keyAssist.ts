@@ -6,7 +6,7 @@
  * - 删除非必要帧：某通道上与前后关键帧数值相同、删掉也不改变动画的键。0 帧保留。
  */
 import { boneChannelKeys, type BoneChannelName } from './boneChannels';
-import { boneTimeline, removeBoneChannelKey, sampleTransform, setBoneChannelTransform, type BoneTransformValues } from './editing';
+import { boneTimeline, removeBoneChannelKey, sampleTransform, setBoneChannelTransform, setBoneTransform, type BoneTransformValues } from './editing';
 import type { KeySelectionEntry } from './keyEdit';
 import type { Player } from './player';
 
@@ -25,6 +25,7 @@ export function touchedChannels(patch: Partial<BoneTransformValues>): BoneChanne
 
 /** 自动关键帧：把 `patch` 落成播放头处改到的那几个通道的键（已有键就改值）。 */
 export function autoKeyEdit(player: Player, bone: string, base: BoneTransformValues, patch: Partial<BoneTransformValues>): boolean {
+  if (player.nativeSpine) return setBoneTransform(player, bone, player.position, patch);
   const values = { ...base, ...patch };
   let changed = false;
   for (const channel of touchedChannels(patch)) {

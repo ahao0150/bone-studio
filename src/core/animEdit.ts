@@ -8,6 +8,7 @@
 import type { DbAnimationData } from './types';
 import { activeAnimation } from './editing';
 import type { Player } from './player';
+import { mutateSpineJson } from './import/spineEditBase';
 
 const DEFAULT_DURATION = 40;
 
@@ -27,8 +28,12 @@ export function uniqueAnimationName(player: Player | null, wanted: string): stri
 export function addAnimation(player: Player | null, name = 'animation'): string | null {
   if (!player) return null;
   const armature = player.skeleton.armature;
-  armature.animation = armature.animation ?? [];
   const unique = uniqueAnimationName(player, name);
+  if (player.nativeSpine) return mutateSpineJson(armature, (doc) => {
+    doc.animations = { ...doc.animations, [unique]: {} };
+    return true;
+  }) ? unique : null;
+  armature.animation = armature.animation ?? [];
   armature.animation.push({
     name: unique,
     duration: DEFAULT_DURATION,
@@ -44,8 +49,14 @@ export function cloneAnimation(player: Player | null, from: string): string | nu
   if (!player) return null;
   const source = (player.skeleton.armature.animation ?? []).find((entry) => entry.name === from);
   if (!source) return null;
+  const name = uniqueAnimationName(player, `${from}_copy`);
+  if (player.nativeSpine) return mutateSpineJson(player.skeleton.armature, (doc) => {
+    if (!doc.animations || !Object.hasOwn(doc.animations, from)) return false;
+    doc.animations[name] = structuredClone(doc.animations[from]);
+    return true;
+  }) ? name : null;
   const copy = JSON.parse(JSON.stringify(source)) as DbAnimationData;
-  copy.name = uniqueAnimationName(player, `${from}_copy`);
+  copy.name = name;
   player.skeleton.armature.animation = player.skeleton.armature.animation ?? [];
   player.skeleton.armature.animation.push(copy);
   return copy.name;
@@ -62,6 +73,14 @@ export function reorderAnimation(player: Player | null, name: string, toIndex: n
   if (from < 0 || list.length < 2) return false;
   const to = Math.max(0, Math.min(list.length - 1, Math.round(toIndex)));
   if (from === to) return false;
+  if (player.nativeSpine) return mutateSpineJson(player.skeleton.armature, (doc) => {
+    const entries = Object.entries(doc.animations ?? {});
+    const index = entries.findIndex(([key]) => key === name);
+    if (index < 0) return false;
+    entries.splice(to, 0, ...entries.splice(index, 1));
+    doc.animations = Object.fromEntries(entries);
+    return true;
+  });
   const [item] = list.splice(from, 1);
   list.splice(to, 0, item);
   return true;
@@ -74,12 +93,19 @@ export function removeAnimation(player: Player | null, name: string): boolean {
   if (list.length <= 1) return false;
   const index = list.findIndex((entry) => entry.name === name);
   if (index < 0) return false;
+  if (player.nativeSpine) return mutateSpineJson(player.skeleton.armature, (doc) => {
+    if (!doc.animations || !Object.hasOwn(doc.animations, name)) return false;
+    if (doc.constraints?.some((entry) => entry.type === 'slider' && entry.animation === name)) return false;
+    delete doc.animations[name];
+    return true;
+  });
   list.splice(index, 1);
   return true;
 }
 
 /** Duration is authored per animation; keep it in sync with the runtime length. */
 export function setAnimationDuration(player: Player | null, name: string, duration: number): boolean {
+  if (player?.nativeSpine) return false;
   const animation = activeAnimation(player);
   const target = (player?.skeleton.armature.animation ?? []).find((entry) => entry.name === name)
     ?? (animation && animation.name === name ? animation : null);

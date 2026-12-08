@@ -3,6 +3,7 @@
  * 曲线与插值语义按公开格式实现；不含官方源码。
  */
 import type { RuntimeAnimation, RuntimeTimeline } from '../spineRuntimeTypes';
+import { sampleSpineBoneTrack, type SpineBoneKey } from '../spineBoneTracks';
 import type { NativeBone, NativeSkeleton } from './skeleton';
 
 type Track = RuntimeTimeline & Record<string, unknown>;
@@ -48,35 +49,39 @@ export function applyTimelines(skeleton: NativeSkeleton, animation: RuntimeAnima
     const track = raw as unknown as Track;
     const kind = track.__kind as string | undefined;
     if (!kind) continue;
-    if (kind === 'RotateTimeline') {
+    if (typeof track.spineBoneTrack === 'string') {
       const bone = skeleton.bones[track.boneIndex as number];
       if (!bone) continue;
-      bone.rotation = setup(bone).rotation + sampleNumber(track, track.rotate as number[], time);
-    } else if (kind === 'TranslateTimeline') {
-      const bone = skeleton.bones[track.boneIndex as number];
-      if (!bone) continue;
-      bone.x = setup(bone).x + sampleNumber(track, track.x as number[], time);
-      bone.y = setup(bone).y + sampleNumber(track, track.y as number[], time);
-    } else if (kind === 'ScaleTimeline') {
-      const bone = skeleton.bones[track.boneIndex as number];
-      if (!bone) continue;
-      bone.scaleX = setup(bone).scaleX * sampleNumber(track, track.x as number[], time);
-      bone.scaleY = setup(bone).scaleY * sampleNumber(track, track.y as number[], time);
-    } else if (kind === 'ShearTimeline') {
-      const bone = skeleton.bones[track.boneIndex as number];
-      if (!bone) continue;
-      bone.shearX = setup(bone).shearX + sampleNumber(track, track.x as number[], time);
-      bone.shearY = setup(bone).shearY + sampleNumber(track, track.y as number[], time);
+      const name = track.spineBoneTrack;
+      const sample = (field: string) => sampleSpineBoneTrack(track.spineBoneKeys as SpineBoneKey[], name, field, String(track.spineVersion), time);
+      const base = setup(bone);
+      if (name === 'rotate') {
+        const value = sample('value');
+        if (value !== undefined) bone.rotation = base.rotation + value;
+      } else {
+        const axis = /[xy]$/.test(name) ? name.slice(-1) : '';
+        const x = axis === 'y' ? undefined : sample(axis ? 'value' : 'x');
+        const y = axis === 'x' ? undefined : sample(axis ? 'value' : 'y');
+        if (name.startsWith('translate')) {
+          if (x !== undefined) bone.x = base.x + x;
+          if (y !== undefined) bone.y = base.y + y;
+        } else if (name.startsWith('scale')) {
+          if (x !== undefined) bone.scaleX = base.scaleX * x;
+          if (y !== undefined) bone.scaleY = base.scaleY * y;
+        } else {
+          if (x !== undefined) bone.shearX = base.shearX + x;
+          if (y !== undefined) bone.shearY = base.shearY + y;
+        }
+      }
     } else if (kind === 'InheritTimeline') {
       const bone = skeleton.bones[track.boneIndex as number];
       if (!bone) continue;
-      bone.data.transformMode = sampleNumber(track, track.inherit as number[], time);
-    } else if (kind === 'RGBATimeline') {
-      applyColor(skeleton, track, time, false);
-    } else if (kind === 'RGBA2Timeline') {
-      applyColor(skeleton, track, time, true);
-    } else if (kind === 'RGB2Timeline') {
-      applyColor(skeleton, track, time, true);
+      const frames = track.frames as ArrayLike<number>;
+      if (!frames?.length || time < frames[0]) continue;
+      const at = locate(frames, time);
+      bone.inherit = (track.inherit as number[])[at.index + (at.percent === 1 ? 1 : 0)];
+    } else if (kind === 'RGBATimeline' || kind === 'RGBA2Timeline') {
+      applyColor(skeleton, track, time);
     } else if (kind === 'AttachmentTimeline') {
       const slot = skeleton.slots[track.slotIndex as number];
       if (!slot) continue;
@@ -138,6 +143,13 @@ export function applyTimelines(skeleton: NativeSkeleton, animation: RuntimeAnima
           state.mixY = sampleNumber(track, (track.mixY as number[]) ?? [1], time);
         }
       }
+    } else if (kind === 'PhysicsConstraintTimeline') {
+      const frames = track.frames as ArrayLike<number>;
+      if (!frames?.length || time < frames[0]) continue;
+      const name = (track.constraint as { name: string }).name;
+      const values = skeleton.physicsParameters.get(name) ?? {};
+      values[String(track.physicsChannel)] = sampleNumber(track, track.values as number[], time);
+      skeleton.physicsParameters.set(name, values);
     } else if (kind === 'SliderTimeline') {
       const frames = track.frames as ArrayLike<number>;
       if (!frames?.length || time < frames[0]) continue;
@@ -159,45 +171,29 @@ export function applyTimelines(skeleton: NativeSkeleton, animation: RuntimeAnima
       const index = sequenceIndexAt(keys, time, count);
       if (index !== null) slot.sequenceIndex = index;
     }
-    // 事件与路径/物理约束 timeline：预览不消费
+    // 事件由 Player 的播放头派发。
   }
 }
 
-function applyColor(skeleton: NativeSkeleton, track: Track, time: number, dark: boolean): void {
+function applyColor(skeleton: NativeSkeleton, track: Track, time: number): void {
   const slot = skeleton.slots[track.slotIndex as number];
   if (!slot) return;
-  const frames = track.frames as ArrayLike<number>;
-  if (!frames?.length) return;
-  const at = locate(frames, time);
-  const p = eased(track, at);
-  const rgba = track.rgba as number[];
-  const i = at.index * 4;
-  const blend = (target: number[], offset: number) => {
-    for (let c = 0; c < 4; c++) {
-      const from = offset + c;
-      const to = offset + 4 + c;
-      target[c] = lerp(rgba[from] ?? 1, rgba[to] ?? rgba[from] ?? 1, p);
-    }
-  };
-  if (!dark) {
-    const value = [slot.color.r, slot.color.g, slot.color.b, slot.color.a];
-    blend(value, i);
-    slot.color.r = value[0]; slot.color.g = value[1]; slot.color.b = value[2]; slot.color.a = value[3];
-  } else if (track.rgb2) {
-    const rgb2 = track.rgb2 as number[];
-    const offset = at.index * 3;
-    const value = slot.darkColor ? [slot.darkColor.r, slot.darkColor.g, slot.darkColor.b] : [1, 1, 1];
-    for (let c = 0; c < 3; c++) value[c] = lerp(rgb2[offset + c] ?? 1, rgb2[offset + 3 + c] ?? rgb2[offset + c] ?? 1, p);
-    slot.darkColor = { r: value[0], g: value[1], b: value[2], a: slot.color.a };
+  const channels = track.channels as Array<{ dark: boolean; field: 'r' | 'g' | 'b' | 'a'; keys: SpineBoneKey[] }>;
+  for (const { dark, field, keys } of channels) {
+    const value = sampleSpineBoneTrack(keys, 'color', 'value', String(track.spineVersion), time);
+    if (value === undefined) continue;
+    const target = dark ? (slot.darkColor ??= { r: 0, g: 0, b: 0, a: 1 }) : slot.color;
+    target[field] = Math.max(0, Math.min(1, value));
   }
 }
 
 function applyDeform(skeleton: NativeSkeleton, track: Track, time: number): void {
   const slot = skeleton.slots[track.slotIndex as number];
-  if (!slot) return;
+  const attachment = slot?.getAttachment();
+  if (!slot || !attachment || (attachment !== track.attachment && attachment.getSourceMesh?.() !== track.attachment)) return;
   const frames = track.frames as ArrayLike<number>;
   const list = (track.frameVertices ?? track.vertices) as number[][];
-  if (!frames?.length || !list?.length) return;
+  if (!frames?.length || !list?.length || time < frames[0]) return;
   const at = locate(frames, time);
   const p = eased(track, at);
   const from = list[at.index] ?? [];

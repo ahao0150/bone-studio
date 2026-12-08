@@ -260,6 +260,7 @@ export function PropertiesPanel({
               type="button"
               className={`prop-flag${(keyed ? keyed[field.channel] : keyAtFrame) ? ' on' : ''}`}
               data-prop-key={field.key}
+              disabled={player?.skeleton.armature.spineSource?.format === 'skel'}
               title={(keyed ? keyed[field.channel] : keyAtFrame) ? '删除当前帧这个属性的关键帧' : '在当前帧只打这个属性的关键帧'}
               onClick={() => onToggleKey(field.channel)}
             >

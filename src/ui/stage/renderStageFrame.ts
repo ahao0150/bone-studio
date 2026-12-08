@@ -7,7 +7,7 @@ import { apply } from '../../core/runtime/math';
 import { displayPivotOffset, slotDisplayWorld } from '../../core/runtime/skeleton';
 import { slotVisualCenter } from '../../core/slotPose';
 import { vertexWeightPies } from '../../core/weightPie';
-import { classifyMeshEdges, findMesh, isMeshDisplay, meshEdges, outlineEdges, readUserEdges } from '../../core/meshEdit';
+import { classifyMeshEdges, findMeshForPlayer, isMeshDisplay, meshEdges, outlineEdges, readUserEdges } from '../../core/meshEdit';
 import { outlineSelfIntersects, type Point2 } from '../../core/triangulate';
 import { boundingBoxOf, boundingBoxPoints } from '../../core/bboxEdit';
 import { computeSelectionGizmo } from '../../core/multiTransform';
@@ -299,7 +299,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
     : '';
   if (weightItem && weightSig !== overlaySigRef.current) {
     overlaySigRef.current = weightSig;
-    const mesh = findMesh(player.skeleton.armature, weightSlot!);
+    const mesh = findMeshForPlayer(player, weightSlot!);
     const slices = mesh ? vertexWeightPies(player.skeleton.armature, weightSlot!) : [];
     const pies = slices.map((pie, vertex) => ({
       x: weightItem.positions[vertex * 2],
@@ -403,7 +403,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       if (item.kind !== 'mesh') continue;
       if (state.tool === 'meshOutline') continue;
       if (activeMeshSlot && isMeshTool && item.slot !== activeMeshSlot) continue;
-      const mesh = findMesh(player.skeleton.armature, item.slot);
+      const mesh = findMeshForPlayer(player, item.slot);
       if (!mesh) continue;
       const classified = classifyMeshEdges(mesh);
       for (const [a, b] of classified.outline) {
@@ -775,7 +775,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       meshes: items
         .filter((item) => item.kind === 'mesh')
         .map((item) => {
-          const mesh = findMesh(player.skeleton.armature, item.slot);
+          const mesh = findMeshForPlayer(player, item.slot);
           const pairs = mesh ? meshEdges(mesh) : [];
           const drawn = mesh ? readUserEdges(mesh) : [];
           return {

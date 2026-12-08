@@ -10,6 +10,7 @@ import { colorKeyAt, displayKeyAt } from './slotEdit';
 import { ikKeyAt } from './ikKeyEdit';
 import { zOrderKeyed } from './zorderEdit';
 import { eventsAt } from './eventEdit';
+import { spineSlotKeyFrames } from './import/spineSlotEdit';
 import {
   clippingDeformKeyFrames, listSpineClippings, listSpineConstraints, listSpineSequences,
   sequenceKeyFrames, spineConstraintKeyFrames,
@@ -75,10 +76,10 @@ export function extraTracks(player: Player | null, frame = 0): ExtraTrack[] {
   for (const name of slotNames) {
     const slot = animSlots.get(name);
     const legacy = startsOf(slot?.frame);
-    const colorFrames = slot?.colorFrame?.length
+    const colorFrames = player.nativeSpine ? spineSlotKeyFrames(player, name, 'color') : slot?.colorFrame?.length
       ? startsOf(slot.colorFrame)
       : legacy.filter((_, index) => slot?.frame?.[index]?.color !== undefined);
-    const displayFrames = slot?.displayFrame?.length
+    const displayFrames = player.nativeSpine ? spineSlotKeyFrames(player, name, 'attachment') : slot?.displayFrame?.length
       ? startsOf(slot.displayFrame)
       : legacy.filter((_, index) => slot?.frame?.[index]?.displayIndex !== undefined);
     out.push({

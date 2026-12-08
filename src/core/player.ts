@@ -6,7 +6,8 @@ import type { SpinePreview } from './import/spinePreview';
 import { createSpinePreviewSync } from './import/spinePreview';
 import { drawNativeFrontPanels } from './frontPanel';
 import { drawNativeBootClips } from './bootOcclusion';
-import type { SpineSource } from './import/spineSource';
+import { usesNativeSpine, type SpineSource } from './import/spineSource';
+import { spineBoneChannels } from './import/spineBoneEdit';
 
 export interface PlayerEvents {
   onFrame?: (player: Player) => void;
@@ -42,6 +43,7 @@ export class Player {
   events: PlayerEvents = {};
   private readonly spinePreviews = new WeakMap<SpineSource, { preview?: SpinePreview; ready: Promise<void>; editVersion: number }>();
   private lastNativePoseKey = '';
+  private poseVersion = 0;
 
   constructor(skeletonJson: unknown, textureJson?: DbTextureAtlasData | null, events?: PlayerEvents) {
     this.doc = parseSkeletonData(skeletonJson);
@@ -57,10 +59,7 @@ export class Player {
     return this.setupPose ? null : this.animation;
   }
 
-  private usesNativeSpine(source: SpineSource | undefined): source is SpineSource {
-    if (!source) return false;
-    return source.features.length > 0 || source.baked === false || Boolean(source.edited);
-  }
+  get nativeSpine(): boolean { return usesNativeSpine(this.skeleton.armature.spineSource); }
 
   /** 按当前模式把姿态写进运行时骨架（含编辑期临时姿态，见 `poseOverrides`）。 */
   applyPose(): void {
@@ -69,9 +68,9 @@ export class Player {
     if (preview) {
       const animName = this.poseAnimation()?.name ?? null;
       const editVer = this.skeleton.armature.spineSource?.editVersion ?? 0;
-      const poseKey = `${animName ?? ''}|${this.position}|${this.skeleton.skinName ?? ''}|${editVer}`;
+      const poseKey = `${animName ?? ''}|${this.position}|${this.skeleton.skinName ?? ''}|${editVer}|${this.poseVersion}`;
       if (poseKey !== this.lastNativePoseKey) {
-        preview.sample(animName, this.position, this.duration, this.frameRate, this.skeleton.skinName);
+        preview.sample(animName, this.position, this.duration, this.frameRate, this.skeleton.skinName, this.poseOverrides, this.poseVersion);
         preview.sync(this.skeleton);
         this.lastNativePoseKey = poseKey;
       }
@@ -91,7 +90,7 @@ export class Player {
 
   private spinePreviewEntry() {
     const source = this.skeleton.armature.spineSource;
-    if (!this.usesNativeSpine(source)) return undefined;
+    if (!usesNativeSpine(source)) return undefined;
     const editVersion = source.editVersion ?? 0;
     const cached = this.spinePreviews.get(source);
     if (cached && cached.editVersion === editVersion) return cached;
@@ -119,6 +118,22 @@ export class Player {
 
   async prepareSpinePreview(): Promise<void> { await this.spinePreviewEntry()?.ready; }
 
+  spineSlotColor(name: string, frame: number) {
+    const preview = this.spinePreview();
+    if (!preview) return null;
+    if (frame === this.position) this.applyPose();
+    else {
+      preview.sample(this.poseAnimation()?.name ?? null, frame, this.duration, this.frameRate, this.skeleton.skinName);
+      this.lastNativePoseKey = '';
+    }
+    return preview.slotColor(name);
+  }
+
+  spineSlotDeform(name: string): readonly number[] {
+    this.applyPose();
+    return this.spinePreview()?.slotDeform(name) ?? [];
+  }
+
   /**
    * 编辑期临时骨骼姿态（**不落盘**）：骨骼名 → 绝对 local 变换。
    *
@@ -134,9 +149,11 @@ export class Player {
   setPoseOverride(name: string, values: DbTransform | null): void {
     if (values) this.poseOverrides.set(name, values);
     else this.poseOverrides.delete(name);
+    this.poseVersion++;
   }
 
   clearPoseOverrides(): void {
+    if (this.poseOverrides.size) this.poseVersion++;
     this.poseOverrides.clear();
   }
 
@@ -149,6 +166,10 @@ export class Player {
   }
 
   get duration(): number {
+    if (this.animation && this.nativeSpine) {
+      const seconds = this.spinePreview()?.animationDuration(this.animation.name);
+      if (seconds !== undefined) return Math.max(1, Math.ceil(seconds * this.frameRate - 1e-6));
+    }
     return this.animation?.duration ?? 0;
   }
 
@@ -219,7 +240,7 @@ export class Player {
     const playing = this.playing;
     this.skeleton = new Skeleton(armature, skinName);
     this.animation = this.skeleton.getAnimation(animationName);
-    this.position = Math.max(0, Math.min(position, this.animation?.duration ?? position));
+    this.position = Math.max(0, Math.min(position, this.animation ? this.duration : position));
     this.playing = playing;
     this.clearPoseOverrides();
     this.applyPose();
@@ -271,7 +292,7 @@ export class Player {
   seek(frame: number): void {
     const duration = Math.max(1, this.duration);
     const previous = this.position;
-    const next = ((frame % duration) + duration) % duration;
+    const next = this.nativeSpine ? Math.max(0, Math.min(frame, this.duration)) : ((frame % duration) + duration) % duration;
     this.fireActions(previous, next);
     this.position = next;
     // 临时姿态是「这一帧的姿态」，换帧即作废（官方 `_2002` 同样不跨帧存活）。
@@ -401,7 +422,7 @@ export class Player {
         name: bone.name,
         depth,
         index,
-        hasTimeline: keyedBones.has(bone.name),
+        hasTimeline: this.nativeSpine ? Object.values(spineBoneChannels(this, bone.name)).some((keys) => keys.length > 0) : keyedBones.has(bone.name),
       });
       for (const child of children.get(index) ?? []) walk(child, depth + 1);
     };

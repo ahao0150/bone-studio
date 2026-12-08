@@ -7,6 +7,7 @@ import type { BoneTransformValues } from './editing';
 import type { DbDisplayData, DbTransform } from './types';
 import { IDENTITY, apply, invert, matFromTransform, type Mat2D } from './runtime/math';
 import { slotDisplayWorld, displayPivotOffset } from './runtime/skeleton';
+import { setSpineRegionTransform } from './import/spineSlotEdit';
 
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
@@ -25,6 +26,8 @@ export function slotPoseEditable(player: Player | null, slotName: string | null)
   if (!player || !slotName) return false;
   const display = currentSlotDisplay(player, slotName);
   if (!display) return false;
+  if (player.nativeSpine) return player.skeleton.armature.spineSource?.format === 'json' && display.path !== ''
+    && (display.type === undefined || display.type === 0 || display.type === 'image');
   if ((display.vertices?.length ?? 0) === 0) return true;
   return isMeshDisplay(display);
 }
@@ -58,6 +61,7 @@ export function setSlotDisplayTransform(player: Player, slotName: string, patch:
     changed = true;
   });
   if (!changed) return false;
+  if (player.nativeSpine) return setSpineRegionTransform(player, slotName, display, next);
   display.transform = next;
   player.skeleton.setDisplayOverride(slotName, null);
   return true;

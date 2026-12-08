@@ -8,9 +8,12 @@
  * `parser/DataParser.ts#_getBlendMode`. The JSON authoring form stores the *string*
  * name, the binary form the numeric id.
  */
-import type { DbArmatureData, DbColorTransform, DbDisplayData, DbSlotData, DbSlotFrame, DbSlotTimeline } from './types';
+import type { DbArmatureData, DbColorTransform, DbDisplayData, DbSlotData, DbSlotFrame, DbSlotTimeline, DbTransform } from './types';
 import type { Player } from './player';
+import type { TextureRegion } from './parse/texture';
 import { sampleSlotTimeline } from './runtime/animation';
+import { changeSpineSlotKey, editSpineSlotStructure, setSpineSlotSetup, spineColorHex, spineSlotAttachmentName, spineSlotKeyFrames } from './import/spineSlotEdit';
+import { ensureSkinAttachments, mutateSpineJson } from './import/spineEditBase';
 
 export interface BlendModeEntry {
   id: number;
@@ -65,7 +68,7 @@ export function blendModePixi(value: number | string | undefined): string {
   return BLEND_MODES[blendModeIndex(value)].pixi;
 }
 
-export function uniqueSlotName(armature: DbArmatureData, wanted: string): string {
+export function uniqueSlotName(armature: Pick<DbArmatureData, 'slot'>, wanted: string): string {
   const base = wanted.trim() || 'slot';
   if (!armature.slot.some((entry) => entry.name === base)) return base;
   for (let i = 1; i < 1000; i++) {
@@ -86,12 +89,64 @@ export function slotNames(armature: DbArmatureData | undefined | null): string[]
 /** Official 「创建插槽」: an empty slot under `bone` (created *after* every sibling). */
 export function addSlot(player: Player | null, bone: string, name = 'slot'): string | null {
   if (!player) return null;
+  if (player.nativeSpine) return addSpineSlots(player, bone, [{ name }])[0] ?? null;
   const armature = player.skeleton.armature;
   if (!armature.bone.some((entry) => entry.name === bone)) return null;
   const unique = uniqueSlotName(armature, name);
   armature.slot.push({ name: unique, parent: bone, displayIndex: -1, blendMode: 'normal' });
   for (const skin of armature.skin ?? []) (skin.slot ??= []).push({ name: unique, display: [] });
   return unique;
+}
+
+/** 插槽、默认皮肤附件及图集引用一次提交，编辑器与源版本导出共享同一份结果。 */
+export function addSpineSlots(player: Player, bone: string, requests: Array<{
+  name: string;
+  region?: TextureRegion;
+  transform?: DbTransform;
+}>): string[] {
+  const armature = player.skeleton.armature;
+  const source = armature.spineSource;
+  if (source?.format !== 'json' || !requests.length || !armature.bone.some((entry) => entry.name === bone)) return [];
+  const regions = [...source.regions];
+  const occupied = { slot: [...armature.slot] };
+  const prepared = requests.map(({ name, region, transform }) => {
+    const slot: DbSlotData = { name: uniqueSlotName(occupied, name), parent: bone, displayIndex: region ? 0 : -1, blendMode: 'normal' };
+    occupied.slot.push(slot);
+    if (!region) return { slot };
+    const width = region.frameWidth || region.width, height = region.frameHeight || region.height;
+    let ref = regions.find((entry) => (entry.alias ?? entry.path) === region.name);
+    if (!ref) {
+      let path = region.name;
+      for (let i = 1; regions.some((entry) => entry.path === path); i++) path = `${region.name}_${i}`;
+      ref = { path, width, height, ...(path !== region.name ? { alias: region.name } : {}) };
+      regions.push(ref);
+    }
+    const display: DbDisplayData = { name: region.name, path: region.name, type: 'image', transform };
+    const attachment = { path: ref.path, width, height, x: transform?.x ?? 0, y: -(transform?.y ?? 0), rotation: -(transform?.skY ?? 0) };
+    return { slot, display, attachment };
+  });
+  const changed = mutateSpineJson(armature, (doc, version) => {
+    if (!doc.bones?.some((entry) => entry.name === bone)) return false;
+    if (prepared.some(({ slot }) => doc.slots?.some((entry) => entry.name === slot.name))) return false;
+    for (const { slot, display, attachment } of prepared) {
+      const name = display?.name;
+      (doc.slots ??= []).push({ name: slot.name, bone, ...(name ? { attachment: name } : {}) });
+      if (name && attachment) {
+        const skin = ensureSkinAttachments(doc, version);
+        Object.defineProperty(skin, slot.name, { value: { [name]: attachment }, enumerable: true, configurable: true, writable: true });
+      }
+    }
+    return true;
+  }, () => {
+    const skins = armature.skin;
+    if (!skins.length) skins.push({ name: 'default', slot: [] });
+    for (const { slot, display } of prepared) {
+      armature.slot.push(slot);
+      for (const skin of skins) (skin.slot ??= []).push({ name: slot.name, display: display ? [structuredClone(display)] : [] });
+    }
+    source.regions = regions;
+  });
+  return changed ? prepared.map(({ slot }) => slot.name) : [];
 }
 
 /**
@@ -104,15 +159,20 @@ export function removeSlot(player: Player | null, name: string): boolean {
   const armature = player.skeleton.armature;
   const index = armature.slot.findIndex((entry) => entry.name === name);
   if (index < 0) return false;
-  armature.slot.splice(index, 1);
-  for (const skin of armature.skin ?? []) {
-    const at = (skin.slot ?? []).findIndex((entry) => entry.name === name);
-    if (at >= 0) skin.slot.splice(at, 1);
-  }
-  for (const animation of armature.animation ?? []) {
-    const at = (animation.slot ?? []).findIndex((entry) => entry.name === name);
-    if (at >= 0) animation.slot!.splice(at, 1);
-  }
+  const sync = () => {
+    armature.slot.splice(index, 1);
+    for (const skin of armature.skin ?? []) {
+      const at = (skin.slot ?? []).findIndex((entry) => entry.name === name);
+      if (at >= 0) skin.slot.splice(at, 1);
+    }
+    for (const animation of armature.animation ?? []) {
+      const at = (animation.slot ?? []).findIndex((entry) => entry.name === name);
+      if (at >= 0) animation.slot!.splice(at, 1);
+      if (player.nativeSpine && animation.ffd) animation.ffd = animation.ffd.filter((track) => track.slot !== name);
+    }
+  };
+  if (player.nativeSpine) return editSpineSlotStructure(player, name, null, sync);
+  sync();
   return true;
 }
 
@@ -125,13 +185,6 @@ export function renameSlot(player: Player | null, from: string, to: string): boo
   const entry = slotData(armature, from);
   if (!entry) return false;
   if (armature.slot.some((other) => other.name === target)) return false;
-  entry.name = target;
-  for (const skin of armature.skin ?? []) {
-    for (const skinSlot of skin.slot ?? []) if (skinSlot.name === from) skinSlot.name = target;
-  }
-  for (const animation of armature.animation ?? []) {
-    for (const timeline of animation.slot ?? []) if (timeline.name === from) timeline.name = target;
-  }
   // action frames keep raw authoring objects, so walk them for `slot` references
   const walk = (node: unknown): void => {
     if (Array.isArray(node)) { for (const child of node) walk(child); return; }
@@ -140,7 +193,19 @@ export function renameSlot(player: Player | null, from: string, to: string): boo
     if (record.slot === from) record.slot = target;
     for (const value of Object.values(record)) if (value && typeof value === 'object') walk(value);
   };
-  for (const animation of armature.animation ?? []) walk(animation.frame);
+  const sync = () => {
+    entry.name = target;
+    for (const skin of armature.skin ?? []) {
+      for (const skinSlot of skin.slot ?? []) if (skinSlot.name === from) skinSlot.name = target;
+    }
+    for (const animation of armature.animation ?? []) {
+      for (const timeline of animation.slot ?? []) if (timeline.name === from) timeline.name = target;
+      if (player.nativeSpine) for (const track of animation.ffd ?? []) if (track.slot === from) track.slot = target;
+      walk(animation.frame);
+    }
+  };
+  if (player.nativeSpine) return editSpineSlotStructure(player, from, target, sync);
+  sync();
   return true;
 }
 
@@ -149,6 +214,10 @@ export function setSlotBlendMode(player: Player | null, name: string, mode: numb
   if (!entry) return false;
   const next = blendModeName(mode);
   if (entry.blendMode === next) return false;
+  if (player?.nativeSpine) {
+    if (!['normal', 'add', 'multiply', 'screen'].includes(next)) return false;
+    return setSpineSlotSetup(player, name, { blend: next === 'add' ? 'additive' : next }, () => { entry.blendMode = next; });
+  }
   entry.blendMode = next;
   return true;
 }
@@ -159,6 +228,11 @@ export function setSlotDisplayIndex(player: Player | null, name: string, index: 
   if (!entry || !Number.isFinite(index)) return false;
   const next = Math.round(index);
   if (entry.displayIndex === next) return false;
+  if (player?.nativeSpine) {
+    const attachment = spineSlotAttachmentName(player, name, next);
+    if (attachment === undefined) return false;
+    return setSpineSlotSetup(player, name, { attachment }, () => { entry.displayIndex = next; });
+  }
   entry.displayIndex = next;
   return true;
 }
@@ -176,6 +250,9 @@ export function setSlotColor(player: Player | null, name: string, color: DbColor
   const entry = player ? slotData(player.skeleton.armature, name) : undefined;
   if (!entry) return false;
   const next = { ...DEFAULT_COLOR, ...color };
+  if (player?.nativeSpine) {
+    return setSpineSlotSetup(player, name, { color: spineColorHex(next) }, () => { entry.color = next; });
+  }
   entry.color = next;
   return true;
 }
@@ -240,6 +317,7 @@ function cloneColor(color: DbColorTransform): DbColorTransform {
 export function slotColorAt(player: Player | null, name: string, frame: number): DbColorTransform | null {
   const bind = readSlotColor(player, name);
   if (!bind || !player) return bind;
+  if (player.nativeSpine) return { ...DEFAULT_COLOR, ...(player.spineSlotColor(name, frame) ?? bind) };
   const entry = slotData(player.skeleton.armature, name);
   const sample = sampleSlotTimeline(slotTimeline(player, name), Math.max(0, frame), entry?.displayIndex ?? 0);
   if (!sample.color) return bind;
@@ -253,6 +331,7 @@ function hasComponentColor(frame: { value?: DbColorTransform; color?: DbColorTra
 /** 当前帧是不是颜色关键帧的起点（区间中间的补间不算）。 */
 export function colorKeyAt(player: Player | null, name: string, frame: number): boolean {
   if (!player) return false;
+  if (player.nativeSpine) return spineSlotKeyFrames(player, name, 'color').some((at) => Math.abs(at - frame) < 0.001);
   const timeline = slotTimeline(player, name);
   if (!timeline) return false;
   const at = Math.max(0, Math.round(frame));
@@ -278,6 +357,7 @@ export function setSlotColorKeyframe(
   insert = true,
 ): boolean {
   if (!player) return false;
+  if (player.nativeSpine) return changeSpineSlotKey(player, name, frame, 'color', { color: spineColorHex(color) }, insert);
   const timeline = ensureSlotTimeline(player, name);
   if (!timeline) return false;
   const at = Math.max(0, Math.round(frame));
@@ -364,6 +444,7 @@ function dropFrame<T extends { duration?: number }>(frames: T[], index: number):
 /** 删掉当前帧的颜色键。合并帧上若还带着 `displayIndex`，只去掉 `color`。 */
 export function removeSlotColorKeyframe(player: Player | null, name: string, frame: number): boolean {
   if (!player) return false;
+  if (player.nativeSpine) return changeSpineSlotKey(player, name, frame, 'color', null);
   const timeline = slotTimeline(player, name);
   if (!timeline) return false;
   const at = Math.max(0, Math.round(frame));
@@ -434,6 +515,10 @@ export function setSlotDisplayKeyframe(
   displayIndex: number,
 ): boolean {
   if (!player) return false;
+  if (player.nativeSpine) {
+    const name = spineSlotAttachmentName(player, slotName, displayIndex);
+    return name !== undefined && changeSpineSlotKey(player, slotName, frame, 'attachment', { name });
+  }
   const animation = player.animation;
   if (!animation) return false;
   const armature = player.skeleton.armature;
@@ -542,6 +627,7 @@ function slotFrameStarts(frames: Array<{ duration?: number }> | undefined): numb
  * 组件形式看 `displayFrame`；4.x 合成形式看 `frame[]` 里有没有写 `displayIndex`。
  */
 export function displayKeyAt(player: Player | null, slotName: string, frame: number): boolean {
+  if (player?.nativeSpine) return spineSlotKeyFrames(player, slotName, 'attachment').some((at) => Math.abs(at - frame) < 0.001);
   const timeline = player?.animation?.slot?.find((entry) => entry.name === slotName);
   if (!timeline) return false;
   const at = Math.max(0, Math.round(frame));
@@ -555,6 +641,7 @@ export function displayKeyAt(player: Player | null, slotName: string, frame: num
 
 /** 删掉插槽「显示资源」在当前帧的键（旗杆再点一次）。 */
 export function removeSlotDisplayKeyframe(player: Player | null, slotName: string, frame: number): boolean {
+  if (player?.nativeSpine) return changeSpineSlotKey(player, slotName, frame, 'attachment', null);
   const timeline = player?.animation?.slot?.find((entry) => entry.name === slotName);
   if (!timeline) return false;
   const at = Math.max(0, Math.round(frame));

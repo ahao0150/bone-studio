@@ -9,7 +9,7 @@ import { itemOpaqueAt, type AlphaMask } from '../../core/alphaHit';
 import { boundingBoxOf, boundingBoxPoints } from '../../core/bboxEdit';
 import { effectiveTransform } from '../../core/editing';
 import { computeGroupTransformPatches, resolveEffectiveTransformMode } from '../../core/multiTransform';
-import { findMesh, isMeshDisplay, readMesh } from '../../core/meshEdit';
+import { findMeshForPlayer, isMeshDisplay, readMesh } from '../../core/meshEdit';
 import { apply, IDENTITY, invert } from '../../core/runtime/math';
 import { displayPivotOffset, slotDisplayWorld, type RenderItem } from '../../core/runtime/skeleton';
 import { pickOutlineEdge, pickOutlineVertex } from '../../core/slotOutlinePick';
@@ -267,7 +267,7 @@ export function handleStagePointerDown(event: ReactPointerEvent<HTMLDivElement>,
         stateRef.current.onSelectMeshVertices(next);
         return;
       }
-      const mesh = findMesh(current.skeleton.armature, hit.slot);
+      const mesh = findMeshForPlayer(current, hit.slot);
       const allLocal = mesh ? readMesh(mesh).vertices : [];
       const local = allLocal[hit.vertex];
       if (local) {

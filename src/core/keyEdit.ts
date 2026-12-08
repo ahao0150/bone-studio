@@ -9,6 +9,7 @@
 import type { DbAnimationData, DbBoneFrame, DbBoneTimeline } from './types';
 import { activeAnimation, boneTimeline, materializeComponentTimeline } from './editing';
 import type { Player } from './player';
+import { changeSpineBoneKeys, copySpineBoneKeys, pasteSpineBoneKeys, type SpineBoneClipboard } from './import/spineBoneEdit';
 import { boneChannelKeys, type BoneChannelKeys, type BoneChannelName } from './boneChannels';
 import {
   isComponentTimeline, putChannelKeys, readChannelKeys, relocateChannelKeys, takeChannelKeys,
@@ -30,6 +31,7 @@ export interface KeyClipboard {
   span: number;
   /** `channel` 存在时 `frame.transform` 只带该通道的字段（bind 相对量） */
   tracks: Array<{ bone: string; channel?: BoneChannelName; keys: Array<{ offset: number; frame: DbBoneFrame }> }>;
+  spine?: SpineBoneClipboard;
 }
 
 interface PositionedKey {
@@ -183,6 +185,11 @@ export function moveKeys(player: Player, selection: KeySelectionEntry[], delta: 
   const animation: DbAnimationData | null = activeAnimation(player);
   if (!animation || selection.length === 0 || delta === 0) return 0;
   const duration = animation.duration || player.duration || 1;
+  if (player.nativeSpine) {
+    const min = Math.min(...selection.map(({ frame }) => frame));
+    const shift = Math.max(-min, Math.round(delta));
+    return changeSpineBoneKeys(player, selection, (frame) => frame + shift);
+  }
   const { whole, groups } = partition(player, selection);
   const range = selectionRange(player, whole, groups);
   if (!range) return 0;
@@ -216,6 +223,10 @@ export function moveKeys(player: Player, selection: KeySelectionEntry[], delta: 
 export function scaleKeys(player: Player, selection: KeySelectionEntry[], factor: number): number {
   const animation = activeAnimation(player);
   if (!animation || selection.length === 0 || !Number.isFinite(factor) || factor <= 0) return 0;
+  if (player.nativeSpine) {
+    const start = Math.min(...selection.map(({ frame }) => frame));
+    return changeSpineBoneKeys(player, selection, (frame) => round(start + (frame - start) * factor));
+  }
   const duration = animation.duration || player.duration || 1;
   const { whole, groups } = partition(player, selection);
   const range = selectionRange(player, whole, groups);
@@ -246,6 +257,7 @@ export function scaleKeys(player: Player, selection: KeySelectionEntry[], factor
 export function deleteKeys(player: Player, selection: KeySelectionEntry[]): number {
   const animation = activeAnimation(player);
   if (!animation || selection.length === 0) return 0;
+  if (player.nativeSpine) return changeSpineBoneKeys(player, selection, () => null);
   const duration = animation.duration || player.duration || 1;
   const { whole, groups } = partition(player, selection);
   const byBone = selectionByBone(whole);
@@ -272,6 +284,13 @@ export function deleteKeys(player: Player, selection: KeySelectionEntry[]): numb
 
 /** Copy the selection (offsets relative to its earliest key). */
 export function copyKeys(player: Player, selection: KeySelectionEntry[]): KeyClipboard | null {
+  if (player.nativeSpine) {
+    const spine = copySpineBoneKeys(player, selection);
+    if (!spine) return null;
+    const tracks = spine.tracks.map(({ bone, channel, keys }) => ({ bone, channel,
+      keys: keys.map(({ frame }) => ({ offset: round(frame - spine.first), frame: { duration: 0 } })) }));
+    return { spine, tracks, span: Math.max(...tracks.flatMap(({ keys }) => keys.map(({ offset }) => offset))) };
+  }
   const { whole, groups } = partition(player, selection);
   const range = selectionRange(player, whole, groups);
   if (!range) return null;
@@ -302,6 +321,7 @@ export function copyKeys(player: Player, selection: KeySelectionEntry[]): KeyCli
 export function pasteKeys(player: Player, clipboard: KeyClipboard | null, atFrame: number): number {
   const animation = activeAnimation(player);
   if (!animation || !clipboard) return 0;
+  if (player.nativeSpine || clipboard.spine) return player.nativeSpine && clipboard.spine ? pasteSpineBoneKeys(player, clipboard.spine, atFrame) : 0;
   const duration = animation.duration || player.duration || 1;
   const start = clamp(Math.round(atFrame), 0, duration);
   let pasted = 0;
@@ -343,6 +363,22 @@ export function selectionSize(selection: KeySelectionEntry[]): number {
 export function distributeKeys(player: Player, selection: KeySelectionEntry[]): number {
   const animation: DbAnimationData | null = activeAnimation(player);
   if (!animation || selection.length === 0) return 0;
+  if (player.nativeSpine) {
+    const frames = new Map<string, Map<number, number>>();
+    for (const { bone, channel, keys } of copySpineBoneKeys(player, selection)?.tracks ?? []) {
+      const id = JSON.stringify([bone, channel]);
+      const group = frames.get(id) ?? new Map<number, number>();
+      for (const { frame } of keys) group.set(frame, frame);
+      frames.set(id, group);
+    }
+    for (const group of frames.values()) {
+      const times = [...group.keys()].sort((a, b) => a - b);
+      if (times.length < 3) continue;
+      const step = (times[times.length - 1] - times[0]) / (times.length - 1);
+      times.forEach((frame, index) => group.set(frame, round(times[0] + index * step)));
+    }
+    return changeSpineBoneKeys(player, selection, (frame, bone, channel) => frames.get(JSON.stringify([bone, channel]))?.get(frame) ?? frame);
+  }
   const duration = animation.duration || player.duration || 1;
   const { whole, groups } = partition(player, selection);
   const byBone = selectionByBone(whole);

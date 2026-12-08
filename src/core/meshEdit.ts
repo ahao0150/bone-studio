@@ -13,6 +13,7 @@
  */
 
 import type { DbArmatureData, DbDisplayData } from './types';
+import type { Player } from './player';
 import { invert, type Mat2D } from './runtime/math';
 import { restoreConstraint, triangulateMesh, type IndexEdge, type Point2, type Tri } from './triangulate';
 
@@ -43,6 +44,14 @@ export function findMesh(armature: DbArmatureData, slotName: string): DbDisplayD
     }
   }
   return null;
+}
+
+/** Spine 同一个槽位可以切换多个网格，舞台拾取必须使用当前皮肤附件。 */
+export function findMeshForPlayer(player: Player, slotName: string): DbDisplayData | null {
+  if (!player.nativeSpine) return findMesh(player.skeleton.armature, slotName);
+  const slot = player.skeleton.slots.find((entry) => entry.name === slotName);
+  const display = player.skeleton.skinSlots.get(slotName)?.display?.[slot?.displayIndex ?? -1];
+  return display && isMeshDisplay(display) ? display : null;
 }
 
 export function meshVertexCount(display: DbDisplayData): number {
@@ -233,6 +242,10 @@ export function setMeshVertex(
 ): boolean {
   const display = findMesh(armature, slotName);
   if (!display) return false;
+  return setMeshDisplayVertex(display, vertex, x, y, context);
+}
+
+export function setMeshDisplayVertex(display: DbDisplayData, vertex: number, x: number, y: number, context?: MeshEditContext): boolean {
   const count = meshVertexCount(display);
   if (vertex < 0 || vertex >= count) return false;
   const vertices = display.vertices as number[];

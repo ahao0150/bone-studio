@@ -12,7 +12,7 @@ import { Icon } from '../icons';
 import { AiMcpDialog } from '../AiMcpDialog';
 import { ConfirmDialog, type ConfirmRequest } from '../ConfirmDialog';
 import { ExportDialog } from '../ExportDialog';
-import { dragonBonesExportIssues, spineProjectionRevision } from '../../core/import/spineSource';
+import { dragonBonesExportIssues, spineProjectionRevision, usesNativeSpine } from '../../core/import/spineSource';
 import type { DbArmatureData } from '../../core/types';
 import { HelpDialog, type HelpTopic } from '../HelpDialog';
 import { ImportDataDialog, type ImportDataCommit } from '../ImportDataDialog';
@@ -95,8 +95,9 @@ export interface AppDialogsProps {
 function spineExportSource(armature: DbArmatureData) {
   const source = armature.spineSource;
   if (!source) return undefined;
-  const unchanged = source.revision === spineProjectionRevision(armature) || Boolean(source.edited);
-  return { version: source.version, format: source.format, required: source.features.length > 0, unchanged, edited: Boolean(source.edited) };
+  const unchanged = source.revision === spineProjectionRevision(armature);
+  return { version: source.version, format: source.format, required: source.features.length > 0, unchanged,
+    edited: Boolean(source.edited), native: usesNativeSpine(source), stale: usesNativeSpine(source) && !unchanged };
 }
 
 export function AppDialogs(props: AppDialogsProps) {

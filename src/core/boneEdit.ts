@@ -12,6 +12,8 @@ import type { Player } from './player';
 import { apply, decomposeMatrix, invert, matFromTransform, multiply, type Mat2D } from './runtime/math';
 import { bindWorlds } from './editing';
 import { reparentKeepingWorld } from './bindCompensate';
+import { mutateSpineJson } from './import/spineEditBase';
+import { usesNativeSpine } from './import/spineSource';
 
 const IDENTITY: Mat2D = [1, 0, 0, 1, 0, 0];
 const RAD2DEG = 180 / Math.PI;
@@ -70,7 +72,7 @@ export interface AddBoneOptions {
 /** Create a bone (the "创建骨骼" tool draws one as a child of the selection). */
 export function addBone(player: Player, options: AddBoneOptions = {}): string | null {
   const armature = player.skeleton.armature;
-  const parentName = (options.parent ?? '').trim();
+  const parentName = (options.parent || (player.nativeSpine ? armature.bone[0]?.name : '') || '').trim();
   if (parentName && !armature.bone.some((entry) => entry.name === parentName)) return null;
 
   const name = uniqueBoneName(armature, options.name ?? 'bone');
@@ -80,7 +82,16 @@ export function addBone(player: Player, options: AddBoneOptions = {}): string | 
   if (transform) bone.transform = transform;
   if (typeof options.length === 'number' && options.length > 0) bone.length = round2(options.length);
 
-  armature.bone.push(bone);
+  if (player.nativeSpine) {
+    const rotation = -(transform?.skY ?? 0);
+    const changed = mutateSpineJson(armature, (doc) => {
+      (doc.bones ??= []).push({ name, ...(parentName ? { parent: parentName } : {}), length: bone.length ?? 0,
+        x: transform?.x ?? 0, y: -(transform?.y ?? 0), rotation, shearY: -(transform?.skX ?? 0) - rotation,
+        scaleX: transform?.scX ?? 1, scaleY: transform?.scY ?? 1 });
+      return true;
+    }, () => { armature.bone.push(bone); });
+    if (!changed) return null;
+  } else armature.bone.push(bone);
   rebuildRuntime(player);
   return name;
 }
@@ -96,11 +107,12 @@ export function addBoneBetween(
   parent?: string | null,
 ): string | null {
   const armature = player.skeleton.armature;
-  const parentName = (parent ?? '').trim();
+  const parentName = (parent || (player.nativeSpine ? armature.bone[0]?.name : '') || '').trim();
   if (parentName && !armature.bone.some((entry) => entry.name === parentName)) return null;
 
   const parentWorld: Mat2D = parentName
-    ? bindWorlds(armature.bone).get(parentName) ?? IDENTITY
+    ? (player.nativeSpine && player.setupPose ? player.skeleton.bones[player.skeleton.boneIndexByName.get(parentName) ?? -1]?.world
+      : bindWorlds(armature.bone).get(parentName)) ?? IDENTITY
     : IDENTITY;
   const inverse = invert(parentWorld);
   const start = apply(inverse, from.x, from.y);
@@ -124,6 +136,7 @@ export function addBoneBetween(
  * The last remaining bone cannot be deleted (an armature needs a root).
  */
 export function removeBone(player: Player, name: string): boolean {
+  if (player.nativeSpine) return false;
   const armature = player.skeleton.armature;
   if (armature.bone.length <= 1) return false;
   const index = armature.bone.findIndex((entry) => entry.name === name);
@@ -149,6 +162,7 @@ export function removeBone(player: Player, name: string): boolean {
  * "设置父级" two-click flow both behave that way). Refuses cycles and self-parents.
  */
 export function setBoneParent(player: Player, name: string, parent: string | null): boolean {
+  if (player.nativeSpine) return false;
   const armature = player.skeleton.armature;
   const bone = armature.bone.find((entry) => entry.name === name);
   if (!bone) return false;
@@ -194,7 +208,14 @@ export function setBoneLength(armature: DbArmatureData, name: string, length: nu
   const bone = (armature.bone ?? []).find((entry) => entry.name === name);
   if (!bone) return false;
   if (!Number.isFinite(length) || length < 0) return false;
-  bone.length = Math.round(length * 1000) / 1000;
+  const next = Math.round(length * 1000) / 1000;
+  if (usesNativeSpine(armature.spineSource)) return mutateSpineJson(armature, (doc) => {
+    const source = doc.bones?.find((entry) => entry.name === name);
+    if (!source) return false;
+    source.length = next;
+    return true;
+  }, () => { bone.length = next; });
+  bone.length = next;
   return true;
 }
 
@@ -208,6 +229,7 @@ const deepCopy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
  * 返回新子树的根骨骼名；骨骼不存在时返回 null。
  */
 export function cloneBone(player: Player, name: string): string | null {
+  if (player.nativeSpine) return null;
   const armature = player.skeleton.armature;
   const bones = armature.bone ?? [];
   const source = bones.find((entry) => entry.name === name);

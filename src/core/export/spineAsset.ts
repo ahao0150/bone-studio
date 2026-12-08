@@ -1,6 +1,6 @@
 import type { DbArmatureData, DbSkeletonData, DbTextureAtlasData } from '../types';
 import { ensureSpineAnimationsBaked } from '../import/spineConvert';
-import { decodeSpineSource, spineProjectionRevision, type SpineVersion } from '../import/spineSource';
+import { assertCurrentSpineProjection, decodeSpineSource, spineProjectionRevision, type SpineVersion } from '../import/spineSource';
 import { serializeSpineAtlas } from './atlas';
 import { exportSpine4, serializeSpine4Atlas, type Spine4Options } from './spine4';
 
@@ -121,9 +121,10 @@ export function exportSpineAsset(doc: DbSkeletonData, options: ExportOptions = {
   const armature = doc.armature.find((a) => a.name === options.armature) ?? doc.armature[0];
   if (!armature) throw new Error('工程没有可导出的元件');
   const source = armature.spineSource;
+  assertCurrentSpineProjection(armature);
   const version = options.version ?? source?.version ?? '4.2';
   const unchanged = source && source.revision === spineProjectionRevision(armature);
-  if (source && (unchanged || source.edited) && version === source.version) {
+  if (source && unchanged && version === source.version) {
     const input = decodeSpineSource(source);
     const atlas = options.texture ? originalAtlas(armature, options.texture, version) : '';
     return input instanceof Uint8Array
@@ -132,9 +133,10 @@ export function exportSpineAsset(doc: DbSkeletonData, options: ExportOptions = {
   }
   if (source?.features.length) throw new Error(`此元件的 Spine 专有数据需要以源版本 ${source.version} 导出，且需保留导入时的骨架数据。`);
   if (version === '4.0') throw new Error('Spine 4.0 仅支持按源文件导出，请选择 4.1 或 4.2');
-  if (source?.baked === false) ensureSpineAnimationsBaked(armature);
+  const exportArmature = source?.baked === false ? structuredClone(armature) : armature;
+  if (exportArmature !== armature) ensureSpineAnimationsBaked(exportArmature);
   const patches = { '3.8': '3.8.99', '4.3': '4.3.13' } as const;
-  const result = exportSpine4(doc, {
+  const result = exportSpine4({ ...doc, armature: [exportArmature] }, {
     ...options, armature: armature.name, version: version === '4.1' ? '4.1' : '4.2',
     versionString: version === '3.8' || version === '4.3' ? patches[version] : undefined,
   });

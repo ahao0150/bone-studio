@@ -11,7 +11,7 @@ import type { AlphaMask } from '../../core/alphaHit';
 import { effectiveTransform } from '../../core/editing';
 import { captureGroupSnapshot, computeSelectionGizmo } from '../../core/multiTransform';
 import { selectInMarquee, worldRectFromScreen } from '../../core/stageMarquee';
-import { findMesh, readMesh } from '../../core/meshEdit';
+import { findMeshForPlayer, readMesh } from '../../core/meshEdit';
 import type { Player } from '../../core/player';
 import type { RenderItem } from '../../core/runtime/skeleton';
 import { readSlotDisplayTransform, slotCenterLocal, slotPoseEditable, slotVisualCenter } from '../../core/slotPose';
@@ -208,7 +208,7 @@ export function useStagePointer(params: UseStagePointerParams) {
     const current = stateRef.current.player;
     const picked = outlinePick;
     if (!current || !picked) return;
-    const mesh = findMesh(current.skeleton.armature, picked.slot);
+    const mesh = findMeshForPlayer(current, picked.slot);
     if (!mesh) return;
     const { vertices } = readMesh(mesh);
     const group = picked.vertices.map((vertex) => {
@@ -491,7 +491,7 @@ export function useStagePointer(params: UseStagePointerParams) {
         }
         const slotHit = pickSlot(event.clientX, event.clientY);
         const current = stateRef.current.player;
-        const meshHit = !!(slotHit && current && findMesh(current.skeleton.armature, slotHit));
+        const meshHit = !!(slotHit && current && findMeshForPlayer(current, slotHit));
         if (meshHit && slotHit && stateRef.current.onSelectSlot && !stateRef.current.disableSlotPick) {
           weightVertexRef.current = null;
           stateRef.current.onSelectSlot(slotHit);

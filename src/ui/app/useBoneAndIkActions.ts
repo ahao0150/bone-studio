@@ -430,17 +430,17 @@ export function useBoneAndIkActions({
 
   const applyPoseEdit = useCallback((bone: string, patch: Partial<BoneTransformValues>): boolean => {
     const current = playerRef.current;
-    if (!current || !current.animation) return false;
+    if (!current || (!current.setupPose && !current.animation) || current.skeleton.armature.spineSource?.format === 'skel') return false;
     if (ikRoleOf(current.skeleton.armature, bone)?.role === 'chain') return false;
     if (current.setupPose) return applyBoneTransform(bone, patch, false);
-    const onKey = keyFrames(current, bone).some((ref) => Math.abs(ref.frame - current.position) < 0.5);
+    const onKey = keyFrames(current, bone).some((ref) => Math.abs(ref.frame - current.position) < (current.nativeSpine ? 0.001 : 0.5));
     const base = effectiveTransform(current, bone, current.position);
     let ok: boolean;
-    if (onKey) ok = applyBoneTransform(bone, patch, false);
-    else if (autoKeyRef.current) {
+    ok = onKey && applyBoneTransform(bone, patch, false);
+    if (!ok && autoKeyRef.current) {
       ok = autoKeyEdit(current, bone, base, patch);
       if (ok) current.setPoseOverride(bone, null);
-    } else {
+    } else if (!ok) {
       current.setPoseOverride(bone, {
         x: patch.x ?? base.x,
         y: patch.y ?? base.y,
@@ -459,9 +459,10 @@ export function useBoneAndIkActions({
     if (!assertWritable('commitTransform')) return;
     const current = playerRef.current;
     const bone = selectedBone;
-    if (!current || !bone || !current.animation || current.playing) return;
+    if (!current || !bone || (!current.setupPose && !current.animation) || current.playing) return;
+    const before = withHistory && current.nativeSpine ? snapshotArmature(current) : undefined;
     if (!applyPoseEdit(bone, patch)) return;
-    if (withHistory) pushHistory();
+    if (withHistory) pushHistory(before);
     current.applyPose();
     setModelVersion((value) => value + 1);
     refresh();
@@ -471,14 +472,15 @@ export function useBoneAndIkActions({
     if (!assertWritable('beginStageDrag')) return;
     const current = playerRef.current;
     if (bone && current && !current.setupPose && editModeRef.current === 'animation'
+      && !(current.nativeSpine && autoKeyRef.current)
       && !keyFrames(current, bone).some((ref) => Math.abs(ref.frame - current.position) < 0.5)) return;
     pushHistory();
-  }, [editModeRef, playerRef, pushHistory]);
+  }, [autoKeyRef, editModeRef, playerRef, pushHistory]);
 
   const commitDrag = useCallback((bone: string, patch: Partial<BoneTransformValues>) => {
     if (!assertWritable('commitDrag')) return;
     const current = playerRef.current;
-    if (!current || !current.animation || current.playing) return;
+    if (!current || (!current.setupPose && !current.animation) || current.playing) return;
     if (!applyPoseEdit(bone, patch)) return;
     current.applyPose();
     setModelVersion((value) => value + 1);

@@ -18,6 +18,7 @@ export interface MeshEditorBarProps {
   /** 当前选中的顶点数 */
   selectedCount?: number;
   tool: ToolId;
+  spine?: boolean;
   onTool: (id: ToolId) => void;
   /** 勾选=编辑变形层(FFD)；不勾=编辑基础网格并只显示当前网格 */
   deform: boolean;
@@ -44,7 +45,7 @@ const TOOL_BUTTONS: Array<{ id: ToolId; icon: string; label: string; hint: strin
 ];
 
 export function MeshEditorBar({
-  slot, vertexCount, triangleCount, selectedCount = 0, tool, onTool, deform, onDeform,
+  slot, vertexCount, triangleCount, selectedCount = 0, tool, spine = false, onTool, deform, onDeform,
   uvLinked = true, onUvLinked, interiorPoints = true, onInteriorPoints,
   density, onDensity, onAutoOutline, onDeleteSelected, onReset, onClose,
 }: MeshEditorBarProps) {
@@ -60,6 +61,7 @@ export function MeshEditorBar({
           <button
             type="button"
             className={`meb-seg-btn${!deform ? ' on' : ''}`}
+            disabled={spine && deform}
             title="基础网格：修改顶点几何并隐藏其余干扰部件"
             onClick={() => onDeform(false)}
           >
@@ -68,6 +70,7 @@ export function MeshEditorBar({
           <button
             type="button"
             className={`meb-seg-btn${deform ? ' on' : ''}`}
+            disabled={spine && !deform}
             title="FFD 变形：拖动顶点写入当前帧的网格变形关键帧"
             onClick={() => onDeform(true)}
           >
@@ -77,6 +80,7 @@ export function MeshEditorBar({
               className="meb-deform-input"
               data-mesh-deform={deform ? '1' : '0'}
               checked={deform}
+              disabled={spine}
               aria-label="变形"
               onChange={(event) => onDeform(event.target.checked)}
             />
@@ -89,7 +93,7 @@ export function MeshEditorBar({
           {selectedCount > 0 && (
             <span className="meb-sel-pill">
               已选 {selectedCount}
-              {onDeleteSelected && (
+              {onDeleteSelected && !deform && (
                 <button
                   type="button"
                   className="meb-sel-del"
@@ -105,7 +109,7 @@ export function MeshEditorBar({
         </span>
         <span
           className="meb-help"
-          title="智能操作：拖动顶点移动 · 拖空白处框选多点 · Shift+点击多选 · 双击边线或面内插点 · Ctrl+拖顶点连线 · Ctrl+A全选 · Delete删点 · Esc退出"
+          title="拖动顶点移动 · 拖空白处框选 · 双击插点 · Ctrl+拖顶点连线 · Delete 删除 · Esc 退出"
         >
           ?
         </span>
@@ -124,7 +128,7 @@ export function MeshEditorBar({
                 className={`meb-tool${tool === entry.id ? ' active' : ''}`}
                 data-mesh-tool={entry.id}
                 disabled={topoLocked}
-                title={topoLocked ? '切换到「基础网格」才能修改网格拓扑' : `${entry.label}：${entry.hint}`}
+                title={topoLocked ? '在骨架装配中修改网格拓扑' : `${entry.label}：${entry.hint}`}
                 onClick={() => { if (!topoLocked) onTool(entry.id); }}
               >
                 <Icon name={entry.icon} size={14} />
@@ -161,7 +165,7 @@ export function MeshEditorBar({
           <span>UV 联动</span>
         </label>
         <span className="meb-sep" />
-        <div className="meb-group meb-gen">
+        {(!spine || !deform) && <div className="meb-group meb-gen">
           <span className="meb-label">密度</span>
           <input
             type="number"
@@ -205,7 +209,7 @@ export function MeshEditorBar({
           >
             <Icon name="reset" size={13} />
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   );

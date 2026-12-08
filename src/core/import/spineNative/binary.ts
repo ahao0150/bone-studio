@@ -1377,38 +1377,24 @@ function readAttachment42(r, flags, key, nonessential) {
   throw new Unsupported(`Attachment options in format 4.2 (flags 0x${flags.toString(16)}) on '${key}'`);
 }
 
-/** 4.2 颜色时间轴：段首 bezier 段数，帧为 time+颜色，中间帧后跟曲线字节。 */
-function readColorKeys42(r, frames, twoColors) {
-  r.varint(); // bezier 段数
-  const keys = [];
-  for (let k = 0; k < frames; k++) {
-    const time = r.float();
-    const key = { ...(time ? { time } : {}), color: r.color() };
-    if (twoColors) key.color2 = r.color();
-    keys.push(key);
-    if (k >= 1) readCurve42(r, keys[k - 1]);
-  }
-  return keys;
-}
-
-/** 4.2 透明时间轴：与颜色同构，帧值是一个 float。 */
-function readAlphaKeys42(r, frames) {
-  r.varint(); // bezier 段数
-  const keys = [];
-  for (let k = 0; k < frames; k++) {
-    const time = r.float();
-    keys.push({ ...(time ? { time } : {}), value: r.float() });
-    if (k >= 1) readCurve42(r, keys[k - 1]);
-  }
-  return keys;
-}
-
-/** 读一个 4.2 曲线字节（0 线性、1 折线、2 贝塞尔）。 */
-function readCurve42(r, prev) {
-  const type = r.byte();
-  if (type === CURVE_STEPPED) prev.curve = 'stepped';
-  else if (type === CURVE_BEZIER) prev.curve = [r.float(), r.float(), r.float(), r.float()];
-  else if (type !== CURVE_LINEAR) throw new Unsupported(`Curve type ${type} in this file is not covered yet`);
+/** 每个颜色分量各有一组贝塞尔控制点。双色键的暗色始终是 RGB。 */
+function readColorKeys42(r, frames, type) {
+  r.varint();
+  return readCurveKeys(r, frames, (reader, key) => {
+    if (type === 5) {
+      key.value = reader.byte() / 255;
+      return 1;
+    }
+    const alpha = type === 1 || type === 3;
+    const light = alpha ? reader.color() : reader.color3();
+    if (type === 3 || type === 4) {
+      key.light = light;
+      key.dark = reader.color3();
+      return alpha ? 7 : 6;
+    }
+    key.color = light;
+    return alpha ? 4 : 3;
+  });
 }
 
 /** Weighted vertices without a size hint: per vertex, a bone count, then bone, x, y and weight. */function readWeights42(r, count) {
@@ -1440,11 +1426,9 @@ function readAnimation42(r, out, animName) {
           const key: Record<string, unknown> = { ...(time ? { time } : {}), ...(name !== null ? { name } : {}) };
           timelines.attachment.push(key);
         }
-      } else if (type === 1 || type === 3) {
-        // 4.2 颜色时间轴：段首一个 bezier 段数，帧为 time+颜色，中间帧后才跟曲线字节
-        timelines[type === 1 ? 'rgba' : 'rgba2'] = readColorKeys42(r, frames, type === 3);
-      } else if (type === 5) {
-        timelines.alpha = readAlphaKeys42(r, frames);
+      } else if (type >= 1 && type <= 5) {
+        const kind = ['attachment', 'rgba', 'rgb', 'rgba2', 'rgb2', 'alpha'][type];
+        timelines[kind] = readColorKeys42(r, frames, type);
       } else {
         throw new Unsupported(`Slot timeline type ${type} in format 4.2`);
       }

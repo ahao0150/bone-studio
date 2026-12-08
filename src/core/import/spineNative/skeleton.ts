@@ -30,6 +30,7 @@ export class NativeBone implements RuntimeBone {
   originX = 0;
   originY = 0;
   x = 0; y = 0; rotation = 0; scaleX = 1; scaleY = 1; shearX = 0; shearY = 0;
+  inherit = 0;
   a = 1; b = 0; c = 0; d = 1; worldX = 0; worldY = 0;
   ax = 0; ay = 0; arotation = 0; ascaleX = 1; ascaleY = 1; ashearX = 0; ashearY = 0;
   active = true;
@@ -50,6 +51,7 @@ export class NativeBone implements RuntimeBone {
     this.x = p.x; this.y = p.y; this.rotation = p.rotation;
     this.scaleX = p.scaleX; this.scaleY = p.scaleY;
     this.shearX = p.shearX; this.shearY = p.shearY;
+    this.inherit = p.inherit ?? this.data.transformMode ?? 0;
   }
 
   updateWorldTransform(): void {
@@ -77,7 +79,7 @@ export class NativeBone implements RuntimeBone {
     const lb = Math.cos(ry) * this.scaleY;
     const lc = Math.sin(rx) * this.scaleX;
     const ld = Math.sin(ry) * this.scaleY;
-    switch (this.data.transformMode ?? this.data.inherit ?? 0) {
+    switch (this.inherit) {
       case 1: // onlyTranslation
         this.a = la; this.b = lb; this.c = lc; this.d = ld;
         break;
@@ -102,7 +104,7 @@ export class NativeBone implements RuntimeBone {
         if (s > 1e-5) s = 1 / s;
         za *= s; zc *= s;
         s = Math.sqrt(za * za + zc * zc);
-        if ((this.data.transformMode ?? 0) === 3 && (pa * pd - pb * pc < 0)) s = -s;
+        if (this.inherit === 3 && (pa * pd - pb * pc < 0)) s = -s;
         const r2 = Math.PI / 2 + Math.atan2(zc, za);
         const zb = Math.cos(r2) * s;
         const zd = Math.sin(r2) * s;
@@ -171,6 +173,7 @@ export class NativeSkeleton implements RuntimeSkeleton {
   pathStates = new Map<string, { position: number; spacing: number; mixRotate: number; mixX: number; mixY: number }>();
   /** 滑块约束运行时状态（time/mix）。 */
   sliderStates = new Map<string, { time: number; mix: number }>();
+  physicsParameters = new Map<string, Record<string, number>>();
   private skin: RuntimeSkin | null = null;
   private bySlot = new Map<number, Map<string, RuntimeAttachment>>();
   private indexOf = new Map<NativeBone, number>();
@@ -237,15 +240,19 @@ export class NativeSkeleton implements RuntimeSkeleton {
   setSkin(skin: RuntimeSkin | null): void {
     this.skin = skin ?? this.data.defaultSkin;
     this.bySlot.clear();
-    for (const { slotIndex, name, attachment } of this.skin?.getAttachments() ?? []) {
-      const map = this.bySlot.get(slotIndex) ?? new Map();
-      map.set(name ?? attachment.name, attachment);
-      this.bySlot.set(slotIndex, map);
-      for (const alias of [name, attachment.name]) if (alias) map.set(alias, attachment);
+    const skins = [this.data.defaultSkin, this.skin === this.data.defaultSkin ? null : this.skin];
+    for (const entry of skins) {
+      for (const { slotIndex, name, attachment } of entry?.getAttachments() ?? []) {
+        const map = this.bySlot.get(slotIndex) ?? new Map();
+        map.set(name ?? attachment.name, attachment);
+        if (!map.has(attachment.name)) map.set(attachment.name, attachment);
+        this.bySlot.set(slotIndex, map);
+      }
     }
   }
 
   setToSetupPose(): void {
+    this.physicsParameters.clear();
     for (const bone of this.bones) bone.setToSetup();
     for (const slot of this.slots) {
       const setup = slot.data.setupPose;
@@ -356,10 +363,13 @@ export class NativeSkeleton implements RuntimeSkeleton {
     const bi = this.boneIndex(boneData);
     const bone = this.bones[bi];
     if (!bone) return;
-    const mixX = (p.mixX as number) ?? 1;
-    const mixY = (p.mixY as number) ?? 1;
-    const mixRotate = (p.mixRotate as number) ?? 1;
-    const mixScaleX = (p.mixScaleX as number) ?? 1;
+    const keyed = this.physicsParameters.get(c.name);
+    const parameter = (field: string, fallback: number) => keyed?.[field] ?? (p[field] as number | undefined) ?? fallback;
+    const mix = parameter('mix', 1);
+    const mixX = parameter('mixX', 0) * mix;
+    const mixY = parameter('mixY', 0) * mix;
+    const mixRotate = parameter('mixRotate', 0) * mix;
+    const mixScaleX = parameter('mixScaleX', 0) * mix;
     const axis = Math.hypot(bone.a, bone.c) || 1;
     const len = Math.max(10, (boneData.length ?? 0) * axis);
     const origin = [bone.worldX, bone.worldY];
@@ -376,12 +386,12 @@ export class NativeSkeleton implements RuntimeSkeleton {
       let steps = Math.floor(sim.rest / step);
       sim.rest -= steps * step;
       steps = Math.min(steps, Math.max(1, fps));
-      const inertia = (p.inertia as number) ?? 0;
-      const strength = (p.strength as number) ?? 0;
-      const damping = (p.damping as number) ?? 0;
-      const mass = (p.mass as number) ?? 0;
-      const wind = (p.wind as number) ?? 0;
-      const gravity = (p.gravity as number) ?? 0;
+      const inertia = parameter('inertia', 0.5);
+      const strength = parameter('strength', 100);
+      const damping = parameter('damping', 0.85);
+      const mass = parameter('mass', 1);
+      const wind = parameter('wind', 0);
+      const gravity = parameter('gravity', 0);
       const limit = (p.limit as number) ?? 1;
       if (steps > 0) {
         for (let k = 0; k < 2; k++) {

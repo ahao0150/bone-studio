@@ -74,8 +74,8 @@ export function TitlebarActions({
         </select>
       )}
       {!showWelcome && !!spine && (
-        <span className="muted" data-spine-preview="" title="原生 Spine 运行时驱动，支持编辑约束、裁剪、图像序列并按对应版本导出">
-          {`Spine ${spine.version} 原生${spine.features.length ? '编辑' : '直驱'}`}
+        <span className="muted" data-spine-preview="" title={spine.format === 'skel' ? '可播放和按源版本导出。编辑请打开同版本 Spine JSON。' : '使用 BoneStudio 的编辑工具修改 Spine JSON，并按源版本导出。'}>
+          {`Spine ${spine.version} ${spine.format === 'skel' ? '二进制预览' : player?.nativeSpine ? 'JSON 编辑' : '兼容编辑'}`}
         </span>
       )}
       {availableUpdate?.hasUpdate && availableUpdate.latestVersion && onOpenUpdates && (

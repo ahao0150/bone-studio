@@ -11,8 +11,8 @@ import { assertWritable } from '../../core/readonlyGuard';
 import { apply, IDENTITY, invert, parseBoolean } from '../../core/runtime/math';
 import { readSlotDisplayTransform, setSlotDisplayTransform, slotPoseEditable } from '../../core/slotPose';
 import {
-  addSlot, blendModeLabel, colorKeyAt, readSlotColor, removeSlot, removeSlotColorKeyframe,
-  renameSlot, setSlotBlendMode, setSlotColor, setSlotColorKeyframe, setSlotDisplayIndex,
+  addSlot, addSpineSlots, blendModeLabel, colorKeyAt, readSlotColor, removeSlot, removeSlotColorKeyframe,
+  renameSlot, setSlotBlendMode, setSlotColor, setSlotColorKeyframe, setSlotDisplayIndex, setSlotDisplayKeyframe,
   slotColorAt, slotData,
 } from '../../core/slotEdit';
 import { vertexWeightByBone } from '../../core/weightPie';
@@ -124,9 +124,10 @@ export function useSlotAndOrderActions({
   const changeSlotDisplay = useCallback((index: number) => {
     const target = selectedSlot;
     if (!target) return;
-    if (!runSlotEdit((current) => setSlotDisplayIndex(current, target, index))) return;
+    if (!runSlotEdit((current) => current.nativeSpine && editModeRef.current === 'animation'
+      ? setSlotDisplayKeyframe(current, target, current.position, index) : setSlotDisplayIndex(current, target, index))) return;
     flash(`槽位 ${target} 显示资源 → ${index < 0 ? '无' : index}`);
-  }, [flash, runSlotEdit, selectedSlot]);
+  }, [editModeRef, flash, runSlotEdit, selectedSlot]);
 
   const changeSlotColor = useCallback((color: Parameters<typeof setSlotColor>[2]) => {
     const target = selectedSlot;
@@ -316,24 +317,24 @@ export function useSlotAndOrderActions({
     }
     const rootBone = armature.bone[0];
     if (!rootBone) { flash('这个工程没有骨骼，无法新建插槽'); return; }
-    if (!current.atlas?.byName.has(name)) { flash(`切片 ${name} 不在当前图集里`); return; }
+    const region = current.atlas?.byName.get(name);
+    if (!region) { flash(`切片 ${name} 不在当前图集里`); return; }
+    if (current.skeleton.armature.spineSource?.format === 'skel') { flash('请打开同版本 Spine JSON 后拖入图片'); return; }
 
     pushHistory();
-    const slotName = addSlot(current, rootBone.name, name);
-    if (!slotName) { flash('新建插槽失败'); return; }
     const bone = current.skeleton.bones.find((entry) => entry.name === rootBone.name);
     const toLocal = bone ? invert(bone.world) : IDENTITY;
     const [lx, ly] = apply(toLocal, world.x, world.y);
     const rotation = bone ? -Math.atan2(bone.world[1], bone.world[0]) * 180 / Math.PI : 0;
-    const skinSlot = current.skeleton.armature.skin?.[0]?.slot.find((entry) => entry.name === slotName);
-    if (skinSlot) {
-      skinSlot.display.push({
-        name, path: name, type: 'image',
-        transform: { x: lx, y: ly, skX: rotation, skY: rotation },
-      });
+    const transform = { x: lx, y: ly, skX: rotation, skY: rotation };
+    const slotName = current.nativeSpine ? addSpineSlots(current, rootBone.name, [{ name, region, transform }])[0] : addSlot(current, rootBone.name, name);
+    if (!slotName) { flash('新建插槽失败'); return; }
+    if (!current.nativeSpine) {
+      const skinSlot = armature.skin?.[0]?.slot.find((entry) => entry.name === slotName);
+      skinSlot?.display.push({ name, path: name, type: 'image', transform });
+      const slot = slotData(armature, slotName);
+      if (slot) slot.displayIndex = 0;
     }
-    const slot = slotData(armature, slotName);
-    if (slot) slot.displayIndex = 0;
     current.rebuildSkeleton();
     setSelectedSlot(slotName);
     setSelectedSlots(new Set([slotName]));

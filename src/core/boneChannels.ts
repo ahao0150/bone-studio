@@ -9,6 +9,7 @@ import type { Player } from './player';
 import type { DbTweenFrame } from './types';
 import { boneTimeline } from './editing';
 import { resolveTween } from './runtime/animation';
+import { spineBoneChannels } from './import/spineBoneEdit';
 
 export type BoneChannelName = 'translate' | 'rotate' | 'scale';
 
@@ -36,6 +37,7 @@ function walk(frames: DbTweenFrame[] | undefined, keep?: (index: number) => bool
 }
 
 export function boneChannelKeys(player: Player | null, bone: string): BoneChannelKeys {
+  if (player?.nativeSpine) return spineBoneChannels(player, bone);
   const timeline = boneTimeline(player, bone);
   const empty: BoneChannelKeys = { translate: [], rotate: [], scale: [] };
   if (!timeline) return empty;
