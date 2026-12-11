@@ -16,6 +16,7 @@ import {
   slotColorAt, slotData,
 } from '../../core/slotEdit';
 import { vertexWeightByBone } from '../../core/weightPie';
+import { findMeshForPlayer } from '../../core/meshEdit';
 import {
   bindOrder, drawOrder, moveSlotOrder, namesToOrder, orderMarks, removeZOrderKeyframe,
   setBindOrder, setZOrderKeyframe, zOrderKeyed, zOrderKeyStatus,
@@ -466,9 +467,9 @@ export function useSlotAndOrderActions({
   ), [editMode, player, selectedSlot, modelVersion]);
   const weightShares = useMemo(() => (
     player && selectedSlot && weightVertex != null
-      ? vertexWeightByBone(player.skeleton.armature, selectedSlot, weightVertex)
+      ? vertexWeightByBone(player.skeleton.armature, selectedSlot, weightVertex, findMeshForPlayer(player, selectedSlot))
       : null
-  ), [player, selectedSlot, weightVertex, modelVersion]);
+  ), [player, selectedSlot, weightVertex, modelVersion, currentAnimation, position]);
   const selectedKeys = useMemo(() => keyFrames(player, selectedBone ?? ''), [player, currentAnimation, selectedBone, modelVersion, keyMap]);
   const keyAtFrame = selectedKeys.some((ref) => Math.abs(ref.frame - position) < 0.5);
   const ikEntry = useMemo(() => (

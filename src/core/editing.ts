@@ -828,12 +828,13 @@ export function setVertexWeight(
   doc: DbSkeletonData | DbArmatureData,
   edit: VertexWeightEdit,
   armatureIndex = 0,
+  target?: DbDisplayData | null,
 ): number | null {
   const armature = 'armature' in doc ? doc.armature?.[armatureIndex] : doc;
   if (!armature) return null;
   const boneIndex = armature.bone.findIndex((bone) => bone.name === edit.bone);
   if (boneIndex < 0) return null;
-  const display = findMeshDisplay(armature, edit.slot);
+  const display = target === undefined ? findMeshDisplay(armature, edit.slot) : target;
   if (!display) return null;
   const vertices = display.vertices ?? [];
   const vertexCount = Math.floor(vertices.length / 2);
@@ -887,8 +888,9 @@ export function setVertexWeight(
  * 早期实现「`bonePose` 非空就直接返回」，于是 dbbin 网格上刚加绑的骨骼会把列表短路成
  * 只剩它自己 —— 所以这里改成取并集：先按 `bonePose` 顺序排，再补 `weights` 里出现过的。
  */
-export function meshWeightBones(armature: DbArmatureData, slotName: string): string[] {
-  const display = findMeshDisplay(armature, slotName);
+export function meshWeightBones(
+  armature: DbArmatureData, slotName: string, display = findMeshDisplay(armature, slotName),
+): string[] {
   if (!display) return [];
   const seen = new Set<number>();
   const out: string[] = [];
@@ -915,12 +917,13 @@ export function meshWeightBones(armature: DbArmatureData, slotName: string): str
  * the user paints it with the weight tool (official behaves the same way). Returns false when
  * the bone is unknown, the slot has no mesh, or the bone is already bound.
  */
-export function addMeshWeightBone(armature: DbArmatureData, slotName: string, boneName: string): boolean {
+export function addMeshWeightBone(
+  armature: DbArmatureData, slotName: string, boneName: string, display = findMeshDisplay(armature, slotName),
+): boolean {
   const boneIndex = armature.bone.findIndex((bone) => bone.name === boneName);
   if (boneIndex < 0) return false;
-  const display = findMeshDisplay(armature, slotName);
   if (!display) return false;
-  if (meshWeightBones(armature, slotName).includes(boneName)) return false;
+  if (meshWeightBones(armature, slotName, display).includes(boneName)) return false;
   const bindWorld = bindWorlds(armature.bone).get(boneName);
   if (!bindWorld) return false;
   const pose = display.bonePose ?? (display.bonePose = []);
@@ -943,10 +946,11 @@ export function addMeshWeightBone(armature: DbArmatureData, slotName: string, bo
  * 会让删除实际生效却返回 `false`，调用方（`App.tsx#runSlotEdit`）于是不刷新、不记历史，
  * 还误报「不在权重骨骼列表里」。
  */
-export function removeMeshWeightBone(armature: DbArmatureData, slotName: string, boneName: string): boolean {
+export function removeMeshWeightBone(
+  armature: DbArmatureData, slotName: string, boneName: string, display = findMeshDisplay(armature, slotName),
+): boolean {
   const boneIndex = armature.bone.findIndex((bone) => bone.name === boneName);
   if (boneIndex < 0) return false;
-  const display = findMeshDisplay(armature, slotName);
   if (!display) return false;
   const pose = display.bonePose ?? [];
   const kept: number[] = [];

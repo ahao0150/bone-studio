@@ -11,8 +11,8 @@ import { setFfdVertex } from '../../core/ffdEdit';
 import {
   addMeshVertexInsideTriangle, addMeshVertexOnEdge, clearMeshGeometry, constrainMeshEdge, convertImageToMesh, convertMeshToImage,
   deleteMeshVerticesSmart,
-  findMesh, findUserEdgeIndex, isBakedMesh, isDefaultRectMesh, isMeshDisplay, meshVertexCount,
-  removeUserEdge, resetMeshGeometry, setMeshVertex,
+  findMeshForPlayer, findUserEdgeIndex, isBakedMesh, isDefaultRectMesh, isMeshDisplay, meshVertexCount,
+  removeUserEdge, resetMeshGeometry, setMeshDisplayVertex,
 } from '../../core/meshEdit';
 import { buildMeshFromOutline, outlineFromAlpha } from '../../core/meshOutline';
 import { assertWritable } from '../../core/readonlyGuard';
@@ -96,7 +96,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (!assertWritable('paintWeight')) return;
     const current = playerRef.current;
     if (!current) return;
-    if (meshWeightBones(current.skeleton.armature, slot).length === 0) {
+    if (meshWeightBones(current.skeleton.armature, slot, findMeshForPlayer(current, slot)).length === 0) {
       flash('这个网格还没有绑定骨骼');
       return;
     }
@@ -115,7 +115,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
   useEffect(() => {
     if (tool !== 'weight' || !selectedSlot) return;
     const current = playerRef.current;
-    if (current && findMesh(current.skeleton.armature, selectedSlot)) return;
+    if (current && findMeshForPlayer(current, selectedSlot)) return;
     setSelectedSlot(null);
     setSelectedSlots(new Set());
     setWeightVertex(null);
@@ -136,7 +136,8 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const weight = Math.max(0, Math.min(100, percent)) / 100;
     const changed = current.nativeSpine
       ? (setSpineMeshWeight(current, selectedSlot, weightVertex, bone, weight) ? weight : null)
-      : setVertexWeight(current.skeleton.armature, { slot: selectedSlot, vertex: weightVertex, bone, weight });
+      : setVertexWeight(current.skeleton.armature, { slot: selectedSlot, vertex: weightVertex, bone, weight }, 0,
+        findMeshForPlayer(current, selectedSlot));
     if (changed === null && current.nativeSpine) flash('Spine 权重编辑需要当前顶点已绑定该骨骼，并使用独立的加权网格。');
     if (changed === null) return;
     current.applyPose();
@@ -149,12 +150,11 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (editModeRef.current !== 'armature') return;
     const current = playerRef.current;
     if (!current) return;
-    if (!findMesh(current.skeleton.armature, slot)) return;
-    const slotObj = current.skeleton.slots.find((entry) => entry.name === slot);
-    const displayObj = current.skeleton.skinSlots.get(slot)?.display?.[slotObj?.displayIndex ?? 0];
-    const regionName = displayObj?.path ?? displayObj?.name;
+    const mesh = findMeshForPlayer(current, slot);
+    if (!mesh) return;
+    const regionName = mesh.path ?? mesh.name;
     const region = regionName ? current.atlas?.byName.get(regionName) : undefined;
-    const ok = current.nativeSpine ? setSpineMeshVertex(current, slot, vertex, x, y, meshUvLinked) : setMeshVertex(current.skeleton.armature, slot, vertex, x, y, {
+    const ok = current.nativeSpine ? setSpineMeshVertex(current, slot, vertex, x, y, meshUvLinked) : setMeshDisplayVertex(mesh, vertex, x, y, {
       bindWorld: (index) => current.skeleton.bindWorld[index] ?? null,
       uvLinked: meshUvLinked && !ffdMode,
       region: region ? { x: region.x, y: region.y, width: region.width, height: region.height } : undefined,
@@ -168,10 +168,11 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (!requireSetupMode('删除网格点')) return;
     const current = playerRef.current;
     if (!current) return;
-    if (!findMesh(current.skeleton.armature, slot)) return;
+    const mesh = findMeshForPlayer(current, slot);
+    if (!mesh) return;
     if (!current.nativeSpine) pushHistory();
     const removed = current.nativeSpine ? editNativeTopology(current, slot, { kind: 'delete', indices: [vertex] })
-      : deleteMeshVerticesSmart(current.skeleton.armature, slot, [vertex]);
+      : deleteMeshVerticesSmart(current.skeleton.armature, slot, [vertex], mesh);
     if (!removed) {
       flash('删除失败：顶点越界，或网格至少需保留 3 个顶点');
       return;
@@ -187,10 +188,12 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const current = playerRef.current;
     const slot = meshEditSlot;
     if (!current || !slot || selectedMeshVertices.size === 0) return;
+    const mesh = findMeshForPlayer(current, slot);
+    if (!mesh) return;
     if (!current.nativeSpine) pushHistory();
     const list = [...selectedMeshVertices];
     const removed = current.nativeSpine ? editNativeTopology(current, slot, { kind: 'delete', indices: list })
-      : deleteMeshVerticesSmart(current.skeleton.armature, slot, list);
+      : deleteMeshVerticesSmart(current.skeleton.armature, slot, list, mesh);
     if (!removed) {
       flash('删除失败：网格至少需保留 3 个顶点');
       return;
@@ -205,12 +208,13 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (!requireSetupMode('添加网格点')) return;
     const current = playerRef.current;
     if (!current) return;
-    if (!findMesh(current.skeleton.armature, slot)) return;
+    const mesh = findMeshForPlayer(current, slot);
+    if (!mesh) return;
     if (!current.nativeSpine) pushHistory();
     const index = current.nativeSpine ? editNativeTopology(current, slot, { kind: 'edge', a, b, t })?.vertex ?? null
       : addMeshVertexOnEdge(current.skeleton.armature, slot, a, b, t, {
       bindWorld: (bone) => current.skeleton.bindWorld[bone] ?? null,
-    });
+    }, mesh);
     if (index === null) {
       flash('加点失败：这条边不属于任何三角形');
       return;
@@ -225,12 +229,13 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (!requireSetupMode('添加网格点')) return;
     const current = playerRef.current;
     if (!current) return;
-    if (!findMesh(current.skeleton.armature, slot)) return;
+    const mesh = findMeshForPlayer(current, slot);
+    if (!mesh) return;
     if (!current.nativeSpine) pushHistory();
     const index = current.nativeSpine ? editNativeTopology(current, slot, { kind: 'inside', x, y })?.vertex ?? null
       : addMeshVertexInsideTriangle(current.skeleton.armature, slot, x, y, {
       bindWorld: (bone) => current.skeleton.bindWorld[bone] ?? null,
-    });
+    }, mesh);
     if (index === null) {
       flash('加点失败：点击位置不在网格三角形内');
       return;
@@ -250,7 +255,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       setSelectedMeshVertices(new Set());
       return;
     }
-    const mesh = findMesh(current.skeleton.armature, slot);
+    const mesh = findMeshForPlayer(current, slot);
     if (!mesh || isBakedMesh(mesh)) {
       flash('该网格是 dbbin 二进制形态，边线数据不在二进制里（官方写出器会清空），请用 JSON / .dbproj 保存');
       return;
@@ -265,8 +270,8 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     }
     pushHistory();
     const ok = existing >= 0
-      ? removeUserEdge(current.skeleton.armature, slot, a, b)
-      : constrainMeshEdge(current.skeleton.armature, slot, a, b);
+      ? removeUserEdge(current.skeleton.armature, slot, a, b, mesh)
+      : constrainMeshEdge(current.skeleton.armature, slot, a, b, mesh);
     if (!ok) {
       flash('边线操作失败');
       return;
@@ -529,11 +534,11 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     const current = playerRef.current;
     if (!target || !current) return;
     if (!requireArmatureMode('添加绑定骨骼')) return;
-    if (meshWeightBones(current.skeleton.armature, target).includes(bone)) {
+    if (meshWeightBones(current.skeleton.armature, target, findMeshForPlayer(current, target)).includes(bone)) {
       flash(`${bone} 已在权重列表里`);
       return;
     }
-    if (!runSlotEdit((p) => addMeshWeightBone(p.skeleton.armature, target, bone))) {
+    if (!runSlotEdit((p) => addMeshWeightBone(p.skeleton.armature, target, bone, findMeshForPlayer(p, target)))) {
       setNotice(`${bone} 无法绑定（当前槽位不是网格，或找不到这根骨骼）。`);
       return;
     }
@@ -545,7 +550,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     if (!target) return;
     if (!requireArmatureMode('解绑骨骼')) return;
     const run = () => {
-      if (!runSlotEdit((p) => removeMeshWeightBone(p.skeleton.armature, target, bone))) {
+      if (!runSlotEdit((p) => removeMeshWeightBone(p.skeleton.armature, target, bone, findMeshForPlayer(p, target)))) {
         setNotice(`${bone} 不在这个网格的权重骨骼列表里。`);
         return;
       }
@@ -851,7 +856,7 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
       }
       return;
     }
-    const mesh = findMesh(current.skeleton.armature, slot);
+    const mesh = findMeshForPlayer(current, slot);
     if (!mesh) return;
     if (!setFfdVertex(current.animation, slot, current.position, vertex, dx, dy, meshVertexCount(mesh))) return;
     refresh();

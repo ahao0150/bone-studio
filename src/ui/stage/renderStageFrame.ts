@@ -275,8 +275,9 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
   const weightItem = weightSlot
     ? items.find((item) => item.kind === 'mesh' && item.slot === weightSlot)
     : undefined;
+  const poseKey = `${player.skeleton.skinName ?? ''}|${player.animation?.name ?? ''}|${player.setupPose}|${player.position.toFixed(3)}`;
   const weightSig = weightItem
-    ? `weight|${weightSlot}|${state.version ?? 0}|${player.position.toFixed(3)}|${scale.toFixed(4)}|${pan.x.toFixed(2)}|${pan.y.toFixed(2)}|${weightVertexRef.current ?? -1}|h${hoverWeightRef.current ?? -1}|${weightItem.positions.length}`
+    ? `weight|${weightSlot}|${state.version ?? 0}|${poseKey}|${scale.toFixed(4)}|${pan.x.toFixed(2)}|${pan.y.toFixed(2)}|${weightVertexRef.current ?? -1}|h${hoverWeightRef.current ?? -1}|${weightItem.positions.length}`
     : '';
   const activeMeshSlot = state.meshEditSlot;
   const selectedVertKey = [...selectedMeshVertices].sort((a, b) => a - b).join(',');
@@ -286,7 +287,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
   const gridTool = bboxWorldPts.length > 0 || state.tool === 'mesh' || state.tool === 'meshAdd'
     || state.tool === 'meshDelete' || state.tool === 'meshEdge' || state.tool === 'meshOutline';
   const overlaySig = gridTool
-    ? `${state.tool}|${activeMeshSlot ?? ''}|${state.version ?? 0}|bb:${bboxWorldPts.length}|${outlinePointsRef.current.length}|${player.position.toFixed(3)}|`
+    ? `${state.tool}|${activeMeshSlot ?? ''}|${state.version ?? 0}|bb:${bboxWorldPts.length}|${outlinePointsRef.current.length}|${poseKey}|`
       + `${scale.toFixed(4)}|${pan.x.toFixed(2)}|${pan.y.toFixed(2)}|`
       + `${hoverEdgeRef.current?.slot ?? ''}:${hoverEdgeRef.current?.index ?? -1}:${hoverEdgeRef.current?.t.toFixed(3) ?? ''}|`
       + `${hoverUserEdgeRef.current?.slot ?? ''}:${hoverUserEdgeRef.current?.index ?? -1}|`
@@ -300,7 +301,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
   if (weightItem && weightSig !== overlaySigRef.current) {
     overlaySigRef.current = weightSig;
     const mesh = findMeshForPlayer(player, weightSlot!);
-    const slices = mesh ? vertexWeightPies(player.skeleton.armature, weightSlot!) : [];
+    const slices = vertexWeightPies(player.skeleton.armature, weightSlot!, mesh);
     const pies = slices.map((pie, vertex) => ({
       x: weightItem.positions[vertex * 2],
       y: weightItem.positions[vertex * 2 + 1],
@@ -421,14 +422,14 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
           item.positions[b * 2], item.positions[b * 2 + 1],
         ]);
       }
-      for (const [a, b] of readUserEdges(mesh)) {
+      for (const [edgeIndex, [a, b]] of readUserEdges(mesh).entries()) {
         if (a * 2 + 1 >= item.positions.length || b * 2 + 1 >= item.positions.length) continue;
         const line: [number, number, number, number] = [
           item.positions[a * 2], item.positions[a * 2 + 1],
           item.positions[b * 2], item.positions[b * 2 + 1],
         ];
         userLines.push(line);
-        if (hoverUser && hoverUser.slot === item.slot && hoverUser.index === userLines.length - 1) {
+        if (hoverUser && hoverUser.slot === item.slot && hoverUser.index === edgeIndex) {
           highlightUser = line;
         }
       }
@@ -489,7 +490,7 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
       highlightUserEdge: highlightUser,
       pendingVertex: pendingWorld,
     });
-  } else if (!weightSlot && !gridTool && overlaySigRef.current) {
+  } else if (!weightItem && (weightSlot || !gridTool) && overlaySigRef.current) {
     overlaySigRef.current = '';
     weightPieCountRef.current = 0;
     hoverEdgeRef.current = null;
@@ -503,7 +504,6 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
 
   const outlineSlot = state.selectedSlot;
   const outlineOf = (slot: string): SlotOutlineGeometry => computeSlotOutline(
-    player.skeleton.armature,
     items.find((entry) => entry.slot === slot),
   );
   const selectedSlotSet = new Set<string>(selectedSlots);

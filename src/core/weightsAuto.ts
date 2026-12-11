@@ -14,7 +14,7 @@
  */
 import type { DbArmatureData, DbDisplayData } from './types';
 import type { Player } from './player';
-import { findMesh, isBakedMesh } from './meshEdit';
+import { findMeshForPlayer, isBakedMesh } from './meshEdit';
 import { bindWorlds } from './editing';
 import type { Mat2D } from './runtime/math';
 
@@ -102,9 +102,9 @@ function boundBones(armature: DbArmatureData, display: DbDisplayData): number[] 
 }
 
 export function autoWeightMesh(player: Player | null, slotName: string): AutoWeightResult {
-  const armature = player?.skeleton.armature;
-  if (!armature) return { vertices: 0, bones: 0, skipped: '没有打开的工程' };
-  const display = findMesh(armature, slotName);
+  if (!player) return { vertices: 0, bones: 0, skipped: '没有打开的工程' };
+  const armature = player.skeleton.armature;
+  const display = findMeshForPlayer(player, slotName);
   if (!display) return { vertices: 0, bones: 0, skipped: `${slotName} 不是网格` };
   if (isBakedMesh(display)) return { vertices: 0, bones: 0, skipped: 'dbbin 烘焙形态的网格不支持自动权重' };
 
