@@ -33,7 +33,7 @@ win:
     - target: nsis
       arch:
         - x64
-  signAndEditExecutable: false
+  signExecutable: false
   artifactName: "BoneStudio-Setup-${version}-${arch}.${ext}"
 nsis:
   include: tools/desktop/installer.nsh
