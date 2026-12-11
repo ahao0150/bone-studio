@@ -1,4 +1,4 @@
-import { findMesh, isMeshDisplay } from '../../core/meshEdit';
+import { findMesh, findMeshForPlayer } from '../../core/meshEdit';
 import type { Player } from '../../core/player';
 import { READONLY_TOOLS } from '../../core/readonlyGuard';
 import { STRUCTURE_MESH_TOOLS, TOOLS, type ToolId, type ToolLock } from '../chrome';
@@ -17,11 +17,8 @@ const NO_MESH_REASON = '当前骨架没有网格（先在骨架装配模式将�
 /** 判断当前骨架是否存在至少一个可用网格显示对象（含重绘轮廓过程中临时清空顶点的网格）。 */
 export function armatureHasMesh(player: Player | null): boolean {
   if (!player) return false;
-  return player.skeleton.slots.some((slot) => {
-    if (findMesh(player.skeleton.armature, slot.name)) return true;
-    const display = player.skeleton.skinSlots.get(slot.name)?.display?.[slot.displayIndex ?? 0];
-    return isMeshDisplay(display);
-  });
+  return player.skeleton.slots.some((slot) =>
+    findMeshForPlayer(player, slot.name) !== null || findMesh(player.skeleton.armature, slot.name) !== null);
 }
 
 /**
@@ -38,10 +35,9 @@ export function findDefaultMeshSlot(
   preferWeighted = false,
 ): string | null {
   if (!player) return null;
-  const armature = player.skeleton.armature;
-  if (selectedSlot && findMesh(armature, selectedSlot)) return selectedSlot;
+  if (selectedSlot && findMeshForPlayer(player, selectedSlot)) return selectedSlot;
 
-  const meshSlots = player.skeleton.slots.filter((slot) => !!findMesh(armature, slot.name));
+  const meshSlots = player.skeleton.slots.filter((slot) => findMeshForPlayer(player, slot.name) !== null);
   if (meshSlots.length === 0) return null;
 
   if (selectedBone) {
@@ -50,7 +46,7 @@ export function findDefaultMeshSlot(
   }
 
   if (preferWeighted) {
-    const weighted = meshSlots.find((slot) => (findMesh(armature, slot.name)?.weights?.length ?? 0) > 0);
+    const weighted = meshSlots.find((slot) => (findMeshForPlayer(player, slot.name)?.weights?.length ?? 0) > 0);
     if (weighted) return weighted.name;
   }
 

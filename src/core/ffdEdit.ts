@@ -2,7 +2,7 @@
  * FFD（网格变形）编辑 —— M4 的「FFD 可视化编辑」。
  *
  * 数据契约（§23.12–23.18 已格式验证）：
- *   - `animation.ffd[]` 按**槽位**一条轨道，轨道有自己的 `offset`（窗口在顶点浮点轴上的起点）；
+ *   - `animation.ffd[]` 可按皮肤、槽位和附件区分轨道，每条轨道有自己的 `offset`；
  *   - 每个关键帧的 `vertices` 是**偏移量**（不是绝对坐标），索引 = `offset + 顶点浮点索引`；
  *   - 求值是 `base[i] = display.vertices[i] + lerp(frame.vertices[offset+i], next.vertices[offset+i])`
  *     （`runtime/animation.ts` 的 `sampleFfd`）。
@@ -10,7 +10,7 @@
  * 写帧沿用骨骼时间轴的同一套插帧语义（`editing.ts` 的 `setBoneTransform`）：
  * 命中已有帧就改；落在区间里就把该帧一分为二；在末尾之后则缩短末帧并追加。
  */
-import type { DbAnimationData, DbFfdFrame, DbFfdTimeline } from './types';
+import type { DbAnimationData, DbDisplayData, DbFfdFrame, DbFfdTimeline } from './types';
 import { sampleFfd } from './runtime/animation';
 
 const EPS = 1e-4;
@@ -29,16 +29,39 @@ export function ffdFrameStarts(frames: DbFfdFrame[]): number[] {
 
 const startPositions = ffdFrameStarts;
 
-export function ffdTimelineOf(animation: DbAnimationData, slot: string): DbFfdTimeline | null {
-  return (animation.ffd ?? []).find((timeline) => timeline.slot === slot) ?? null;
+export interface FfdDisplayTarget {
+  display: DbDisplayData;
+  skinName?: string;
 }
 
-function ensureTimeline(animation: DbAnimationData, slot: string): DbFfdTimeline {
-  if (!animation.ffd) animation.ffd = [];
-  const existing = ffdTimelineOf(animation, slot);
-  if (existing) return existing;
-  const created: DbFfdTimeline = { slot, frame: [] };
-  animation.ffd.push(created);
+export function findFfdTimelineForDisplay(
+  tracks: readonly DbFfdTimeline[] | undefined, display: DbDisplayData, skinName?: string,
+): DbFfdTimeline | undefined {
+  const name = display.name || display.path;
+  return tracks?.find((track) => name && track.name === name && track.skin === (skinName || 'default'))
+    ?? tracks?.find((track) => (!track.name || track.name === display.name || track.name === display.path)
+      && (!track.skin || track.skin === skinName || (track.skin === 'default' && !skinName)));
+}
+
+export function ffdTimelineOf(
+  animation: DbAnimationData, slot: string, target?: FfdDisplayTarget,
+): DbFfdTimeline | null {
+  if (!target) return animation.ffd?.find((timeline) => timeline.slot === slot) ?? null;
+  const tracks = animation.ffd?.filter((timeline) => timeline.slot === slot);
+  return findFfdTimelineForDisplay(tracks, target.display, target.skinName) ?? null;
+}
+
+function ensureTimeline(animation: DbAnimationData, slot: string, target?: FfdDisplayTarget): DbFfdTimeline {
+  const existing = ffdTimelineOf(animation, slot, target);
+  if (existing && !target) return existing;
+  const name = target?.display.name || target?.display.path;
+  const skin = target ? target.skinName || 'default' : undefined;
+  if (existing && existing.name === name && existing.skin === skin) return existing;
+
+  // 旧轨道可能同时用于多个附件或皮肤。复制已有变形，再对当前附件写入。
+  const created: DbFfdTimeline = existing ? structuredClone(existing) : { slot, frame: [] };
+  if (target) Object.assign(created, { name, skin });
+  (animation.ffd ??= []).push(created);
   return created;
 }
 
@@ -59,10 +82,11 @@ export function readFfdVertex(
  */
 export function setFfdVertex(
   animation: DbAnimationData, slot: string, position: number, vertex: number,
-  dx: number, dy: number, vertexCount: number,
+  dx: number, dy: number, vertexCount: number, target?: FfdDisplayTarget,
 ): boolean {
   if (vertex < 0 || vertex >= vertexCount) return false;
-  const timeline = ensureTimeline(animation, slot);
+  if (target && !target.display.name && !target.display.path) return false;
+  const timeline = ensureTimeline(animation, slot, target);
   const floatCount = vertexCount * 2;
   const offset = timeline.offset ?? 0;
   const values = Array.from(sampleFfd(timeline, position, offset, floatCount) ?? new Array(floatCount).fill(0));
@@ -119,8 +143,10 @@ export function setFfdVertex(
 }
 
 /** 当前播放头是不是这条 FFD 轨道上某个带偏移的帧的起点。没有 vertices 的占位帧不算键。 */
-export function ffdKeyAt(animation: DbAnimationData | null | undefined, slot: string, position: number): boolean {
-  const timeline = animation ? ffdTimelineOf(animation, slot) : null;
+export function ffdKeyAt(
+  animation: DbAnimationData | null | undefined, slot: string, position: number, target?: FfdDisplayTarget,
+): boolean {
+  const timeline = animation ? ffdTimelineOf(animation, slot, target) : null;
   if (!timeline?.frame?.length) return false;
   const starts = startPositions(timeline.frame);
   const index = starts.findIndex((start) => Math.abs(start - position) < EPS);
@@ -146,15 +172,25 @@ function dropFrame(frames: DbFfdFrame[], index: number): void {
  * 删掉当前帧的 FFD 键，时长并进相邻帧。轨道被掏空就整条去掉。
  * 只清偏移会让帧还在，旗杆会一直亮。
  */
-export function removeFfdKeyframe(animation: DbAnimationData, slot: string, position: number): boolean {
-  const timeline = ffdTimelineOf(animation, slot);
-  if (!timeline?.frame?.length) return false;
-  const starts = startPositions(timeline.frame);
+export function removeFfdKeyframe(
+  animation: DbAnimationData, slot: string, position: number, target?: FfdDisplayTarget,
+): boolean {
+  if (target && !target.display.name && !target.display.path) return false;
+  const source = ffdTimelineOf(animation, slot, target);
+  if (!source?.frame?.length) return false;
+  const starts = startPositions(source.frame);
   const index = starts.findIndex((start) => Math.abs(start - position) < EPS);
-  if (index < 0 || (timeline.frame[index].vertices?.length ?? 0) === 0) return false;
-  dropFrame(timeline.frame, index);
-  if (timeline.frame.length === 0 || timeline.frame.every((frame) => (frame.vertices?.length ?? 0) === 0)) {
-    removeFfdTrack(animation, slot);
+  if (index < 0 || (source.frame[index].vertices?.length ?? 0) === 0) return false;
+  const timeline = ensureTimeline(animation, slot, target);
+  const frames = timeline.frame!;
+  dropFrame(frames, index);
+  if (frames.every((frame) => (frame.vertices?.length ?? 0) === 0)) {
+    const tracks = animation.ffd!;
+    const remaining = tracks.filter((track) => track !== timeline && track.slot === slot);
+    // 保留空的专属轨道，避免渲染回退到仍供其他附件使用的旧轨道。
+    if (!target || !findFfdTimelineForDisplay(remaining, target.display, target.skinName)) {
+      tracks.splice(tracks.indexOf(timeline), 1);
+    }
   }
   return true;
 }

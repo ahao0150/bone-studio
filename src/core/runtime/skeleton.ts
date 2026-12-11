@@ -14,6 +14,7 @@ import {
 } from './animation';
 import { solveIk } from './ik';
 import { SurfaceRuntime, composeSurfaceChild } from './surface';
+import { findFfdTimelineForDisplay } from '../ffdEdit';
 import { blendModePixi } from '../slotEdit';
 
 export interface ImageRenderItem {
@@ -601,9 +602,7 @@ export class Skeleton {
       const tint = colorToTint(slot.color);
 
       if (display.vertices && display.triangles && display.uvs && display.uvs.length > 0) {
-        const ffd = index?.ffd.get(slot.name)?.find((track) =>
-          (!track.name || track.name === display.name || track.name === display.path)
-          && (!track.skin || track.skin === this.skinName || (track.skin === 'default' && !this.skinName)));
+        const ffd = findFfdTimelineForDisplay(index?.ffd.get(slot.name), display, this.skinName);
         const item = this.buildMesh(slot, display, region, alpha, tint, blend, ffd, position);
         if (item) { items.push(item); itemSlot.push(slotIndex); }
         continue;

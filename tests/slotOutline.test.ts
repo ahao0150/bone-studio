@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Player } from '../src/core/player';
+import { addMeshVertexOnEdge, classifyMeshEdges, findMeshForPlayer } from '../src/core/meshEdit';
 import { computeSlotOutline, quadAngleDeg, quadToEdges } from '../src/core/slotOutline';
 import type { DbTextureAtlasData } from '../src/core/types';
 
@@ -63,7 +64,7 @@ describe('slotOutline (oriented selection & hover rectangles)', () => {
   it('returns an axis-aligned 0° quad matching region dimensions for unrotated image slots', () => {
     const player = makeSlotTestPlayer({});
     const item = player.renderItems().find((i) => i.slot === 'slotA');
-    const geom = computeSlotOutline(player.skeleton.armature, item);
+    const geom = computeSlotOutline(item);
 
     expect(geom.rect).toBeUndefined();
     expect(geom.edges).toBeUndefined();
@@ -77,7 +78,7 @@ describe('slotOutline (oriented selection & hover rectangles)', () => {
       displayTransform: { x: 10, y: -5, skX: -12, skY: -12 },
     });
     const item = player.renderItems().find((i) => i.slot === 'slotA');
-    const geom = computeSlotOutline(player.skeleton.armature, item);
+    const geom = computeSlotOutline(item);
 
     expect(geom.rect).toBeUndefined();
     expect(geom.quad).toBeDefined();
@@ -100,7 +101,7 @@ describe('slotOutline (oriented selection & hover rectangles)', () => {
       displayTransform: { skX: 30, skY: 15 },
     });
     const item = player.renderItems().find((i) => i.slot === 'slotA')!;
-    const geom = computeSlotOutline(player.skeleton.armature, item);
+    const geom = computeSlotOutline(item);
 
     expect(geom.rect).toBeUndefined();
     expect(geom.quad).toBeDefined();
@@ -112,12 +113,43 @@ describe('slotOutline (oriented selection & hover rectangles)', () => {
   it('returns boundary edges and points (not quad) for mesh slots', () => {
     const player = makeSlotTestPlayer({ boneSkX: 45, mesh: true });
     const item = player.renderItems().find((i) => i.slot === 'slotA');
-    const geom = computeSlotOutline(player.skeleton.armature, item);
+    const geom = computeSlotOutline(item);
 
     expect(geom.quad).toBeUndefined();
     expect(geom.rect).toBeUndefined();
     expect(geom.edges).toHaveLength(4);
     expect(geom.points).toHaveLength(4);
+  });
+
+  it('follows the active display when a slot switches between different mesh layouts', () => {
+    const player = makeSlotTestPlayer({ mesh: true });
+    const slot = player.skeleton.armature.slot![0];
+    const displays = player.skeleton.skinSlots.get('slotA')!.display!;
+    displays.push({
+      ...displays[0],
+      vertices: [-40, -20, 40, -20, -40, 20, 40, 20],
+      uvs: [0, 0, 1, 0, 0, 1, 1, 1],
+      triangles: [0, 1, 2, 1, 3, 2],
+    });
+    slot.displayIndex = 1;
+
+    const item = player.renderItems().find((i) => i.slot === 'slotA');
+    const mesh = findMeshForPlayer(player, 'slotA')!;
+    expect(mesh).toBe(displays[1]);
+    expect(classifyMeshEdges(mesh).auto).toEqual([[1, 2]]);
+    expect(computeSlotOutline(item).edges).toEqual([
+      [-40, -20, 40, -20],
+      [-40, -20, -40, 20],
+      [40, -20, 40, 20],
+      [-40, 20, 40, 20],
+    ]);
+    expect(addMeshVertexOnEdge(player.skeleton.armature, 'slotA', 1, 2, 0.5, undefined, mesh)).toBe(4);
+    expect(displays[0].vertices).toHaveLength(8);
+    expect(displays[1].vertices).toHaveLength(10);
+
+    slot.displayIndex = -1;
+    player.applyPose();
+    expect(findMeshForPlayer(player, 'slotA')).toBeNull();
   });
 
   it('splits quad into 4 closed perimeter edges', () => {

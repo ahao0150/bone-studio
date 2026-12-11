@@ -46,9 +46,8 @@ export function findMesh(armature: DbArmatureData, slotName: string): DbDisplayD
   return null;
 }
 
-/** Spine 同一个槽位可以切换多个网格，舞台拾取必须使用当前皮肤附件。 */
+/** 获取当前皮肤和帧实际显示的网格。 */
 export function findMeshForPlayer(player: Player, slotName: string): DbDisplayData | null {
-  if (!player.nativeSpine) return findMesh(player.skeleton.armature, slotName);
   const slot = player.skeleton.slots.find((entry) => entry.name === slotName);
   const display = player.skeleton.skinSlots.get(slotName)?.display?.[slot?.displayIndex ?? -1];
   return display && isMeshDisplay(display) ? display : null;
@@ -348,8 +347,9 @@ export function moveMeshVertex(
 }
 
 /** Drop a vertex: every triangle that used it goes away and survivors are renumbered. */
-export function removeMeshVertex(armature: DbArmatureData, slotName: string, vertex: number): boolean {
-  const display = findMesh(armature, slotName);
+export function removeMeshVertex(
+  armature: DbArmatureData, slotName: string, vertex: number, display = findMesh(armature, slotName),
+): boolean {
   if (!display) return false;
   const count = meshVertexCount(display);
   if (vertex < 0 || vertex >= count || count <= 3) return false;
@@ -466,9 +466,8 @@ function appendBlendedWeights(display: DbDisplayData, entries: Array<[number, nu
  */
 export function addMeshVertexOnEdge(
   armature: DbArmatureData, slotName: string, a: number, b: number, t: number,
-  context?: MeshEditContext,
+  context?: MeshEditContext, display = findMesh(armature, slotName),
 ): number | null {
-  const display = findMesh(armature, slotName);
   if (!display) return null;
   const count = meshVertexCount(display);
   if (a < 0 || b < 0 || a >= count || b >= count || a === b) return null;
@@ -577,8 +576,9 @@ export function findUserEdgeIndex(display: DbDisplayData, a: number, b: number):
 }
 
 /** Draw one edge between two existing vertices; false when it already exists or is invalid. */
-export function addUserEdge(armature: DbArmatureData, slotName: string, a: number, b: number): boolean {
-  const display = findMesh(armature, slotName);
+export function addUserEdge(
+  armature: DbArmatureData, slotName: string, a: number, b: number, display = findMesh(armature, slotName),
+): boolean {
   if (!display || isBakedMesh(display)) return false;
   const count = meshVertexCount(display);
   if (a < 0 || b < 0 || a >= count || b >= count || a === b) return false;
@@ -589,8 +589,9 @@ export function addUserEdge(armature: DbArmatureData, slotName: string, a: numbe
 }
 
 /** Erase one drawn edge; false when it was not drawn. */
-export function removeUserEdge(armature: DbArmatureData, slotName: string, a: number, b: number): boolean {
-  const display = findMesh(armature, slotName);
+export function removeUserEdge(
+  armature: DbArmatureData, slotName: string, a: number, b: number, display = findMesh(armature, slotName),
+): boolean {
   if (!display || isBakedMesh(display)) return false;
   const index = findUserEdgeIndex(display, a, b);
   if (index < 0) return false;
@@ -604,7 +605,7 @@ export function removeUserEdge(armature: DbArmatureData, slotName: string, a: nu
  * verified element-for-element against the official Rooster/Bicycle samples, while the vendor's
  * storage order differs (documented in 格式规范). Returned sorted by (a, b).
  */
-export function outlineEdges(display: DbDisplayData): Array<[number, number]> {
+export function outlineEdges(display: { triangles?: ArrayLike<number> }): Array<[number, number]> {
   const seen = new Map<string, [number, number] | null>();
   const add = (a: number, b: number) => {
     const lo = Math.min(a, b);
@@ -710,8 +711,8 @@ export function addMeshVertexInsideTriangle(
   x: number,
   y: number,
   context?: MeshEditContext,
+  display = findMesh(armature, slotName),
 ): number | null {
-  const display = findMesh(armature, slotName);
   if (!display) return null;
   const count = meshVertexCount(display);
   const { vertices, triangles } = readMesh(display);
@@ -803,8 +804,8 @@ export function deleteMeshVerticesSmart(
   armature: DbArmatureData,
   slotName: string,
   indices: number[],
+  display = findMesh(armature, slotName),
 ): boolean {
-  const display = findMesh(armature, slotName);
   if (!display) return false;
   const count = meshVertexCount(display);
   const unique = [...new Set(indices)]
@@ -814,7 +815,7 @@ export function deleteMeshVerticesSmart(
 
   if (isBakedMesh(display)) {
     for (const v of unique) {
-      if (!removeMeshVertex(armature, slotName, v)) return false;
+      if (!removeMeshVertex(armature, slotName, v, display)) return false;
     }
     return true;
   }
@@ -877,7 +878,7 @@ export function deleteMeshVerticesSmart(
   if (snapEdges !== undefined) display.edges = snapEdges;
   if (snapUserEdges !== undefined) display.userEdges = snapUserEdges;
   for (const v of unique) {
-    if (!removeMeshVertex(armature, slotName, v)) return false;
+    if (!removeMeshVertex(armature, slotName, v, display)) return false;
   }
   return true;
 }
@@ -890,12 +891,12 @@ export function constrainMeshEdge(
   slotName: string,
   a: number,
   b: number,
+  display = findMesh(armature, slotName),
 ): boolean {
-  const display = findMesh(armature, slotName);
   if (!display || isBakedMesh(display)) return false;
   const count = meshVertexCount(display);
   if (a < 0 || b < 0 || a >= count || b >= count || a === b) return false;
-  if (!addUserEdge(armature, slotName, a, b)) return false;
+  if (!addUserEdge(armature, slotName, a, b, display)) return false;
   const { vertices, triangles } = readMesh(display);
   const triList: Tri[] = [];
   for (let i = 0; i + 2 < triangles.length; i += 3) {

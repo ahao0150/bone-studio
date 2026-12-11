@@ -15,11 +15,12 @@ export interface WeightSlice {
 }
 
 /** 每个顶点一组扇区，顺序与 `display.weights` 一致；没有权重的顶点是空数组。 */
-export function vertexWeightPies(armature: DbArmatureData, slotName: string): WeightSlice[][] {
-  const display = findMesh(armature, slotName);
+export function vertexWeightPies(
+  armature: DbArmatureData, slotName: string, display = findMesh(armature, slotName),
+): WeightSlice[][] {
   if (!display) return [];
   const colorByBone = new Map<number, number>();
-  meshWeightBones(armature, slotName).forEach((name, index) => {
+  meshWeightBones(armature, slotName, display).forEach((name, index) => {
     const bone = armature.bone.findIndex((entry) => entry.name === name);
     if (bone >= 0) colorByBone.set(bone, WEIGHT_COLORS[index % WEIGHT_COLORS.length]);
   });
@@ -42,10 +43,11 @@ export function vertexWeightPies(armature: DbArmatureData, slotName: string): We
 }
 
 /** 某个顶点在每根绑定骨骼上的权重（0..1）。没分到的骨骼是 0。 */
-export function vertexWeightByBone(armature: DbArmatureData, slotName: string, vertex: number): Record<string, number> {
+export function vertexWeightByBone(
+  armature: DbArmatureData, slotName: string, vertex: number, display = findMesh(armature, slotName),
+): Record<string, number> {
   const shares: Record<string, number> = {};
-  for (const name of meshWeightBones(armature, slotName)) shares[name] = 0;
-  const display = findMesh(armature, slotName);
+  for (const name of meshWeightBones(armature, slotName, display)) shares[name] = 0;
   if (!display || vertex < 0) return shares;
   const raw = display.weights ?? [];
   let cursor = 0;

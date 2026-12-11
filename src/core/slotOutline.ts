@@ -6,9 +6,8 @@
  *   不再退化为轴对齐包围盒（AABB）。
  * - 网格插槽：绘制变形后的外轮廓边线与轮廓顶点。
  */
-import type { DbArmatureData } from './types';
 import type { RenderItem } from './runtime/skeleton';
-import { findMesh, outlineEdges } from './meshEdit';
+import { outlineEdges } from './meshEdit';
 
 /** 按外环顺时针/逆时针依次排列的 4 个角点：`[x0,y0, x1,y1, x2,y2, x3,y3]`（TL → TR → BR → BL）。 */
 export type Quad2D = [number, number, number, number, number, number, number, number];
@@ -36,13 +35,9 @@ export function quadAngleDeg(quad: Quad2D): number {
 }
 
 /** 计算单个渲染插槽的世界空间轮廓几何。 */
-export function computeSlotOutline(
-  armature: DbArmatureData,
-  item: RenderItem | undefined,
-): SlotOutlineGeometry {
+export function computeSlotOutline(item: RenderItem | undefined): SlotOutlineGeometry {
   if (!item || item.positions.length < 6) return {};
-  const mesh = findMesh(armature, item.slot);
-  const outline = mesh ? outlineEdges(mesh) : [];
+  const outline = item.kind === 'mesh' ? outlineEdges(item) : [];
   if (outline.length > 0) {
     const edges: Array<[number, number, number, number]> = [];
     const points: Array<[number, number]> = [];

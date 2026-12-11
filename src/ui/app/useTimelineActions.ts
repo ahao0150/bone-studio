@@ -23,7 +23,7 @@ import {
   copyKeys, deleteKeys, distributeKeys, moveKeys, pasteKeys, scaleKeys,
   type KeyClipboard, type KeySelectionEntry,
 } from '../../core/keyEdit';
-import { findMesh, meshVertexCount } from '../../core/meshEdit';
+import { findMeshForPlayer, meshVertexCount } from '../../core/meshEdit';
 import { assertWritable } from '../../core/readonlyGuard';
 import {
   colorKeyAt, displayKeyAt, removeSlotColorKeyframe, removeSlotDisplayKeyframe,
@@ -310,23 +310,29 @@ export function useTimelineActions(params: UseTimelineActionsParams) {
       }
       return;
     }
-    const mesh = findMesh(current.skeleton.armature, target);
+    const mesh = findMeshForPlayer(current, target);
     if (!mesh) return;
     const count = meshVertexCount(mesh);
     if (count < 1) return;
     pushHistory();
     const at = current.position;
-    const changed = ffdKeyAt(current.animation, target, at)
-      ? removeFfdKeyframe(current.animation, target, at)
-      : setFfdVertex(current.animation, target, at, 0, 0, 0, count);
+    const attachment = { display: mesh, skinName: current.skeleton.skinName };
+    const keyed = ffdKeyAt(current.animation, target, at, attachment);
+    const changed = keyed
+      ? removeFfdKeyframe(current.animation, target, at, attachment)
+      : setFfdVertex(current.animation, target, at, 0, 0, 0, count, attachment);
     if (!changed) return;
     setModelVersion((value) => value + 1);
     refresh();
-    flash(ffdKeyAt(current.animation, target, at) ? '已打 FFD 关键帧' : '已删除 FFD 关键帧');
+    flash(keyed ? '已删除 FFD 关键帧' : '已打 FFD 关键帧');
   }, [flash, playerRef, pushHistory, refresh, requireAnimationMode, runSlotEdit, selectedSlot, setModelVersion]);
 
+  const ffdMesh = player && selectedSlot && !player.nativeSpine ? findMeshForPlayer(player, selectedSlot) : null;
   const ffdKeyed = !!(player?.animation && selectedSlot && (player.nativeSpine
-    ? spineMeshDeformKeyed(player, selectedSlot) : ffdKeyAt(player.animation, selectedSlot, player.position)));
+    ? spineMeshDeformKeyed(player, selectedSlot)
+    : ffdMesh && ffdKeyAt(player.animation, selectedSlot, player.position, {
+      display: ffdMesh, skinName: player.skeleton.skinName,
+    })));
 
   const moveSelectedKeys = useCallback((delta: number) => {
     if (!assertWritable('moveSelectedKeys')) return;

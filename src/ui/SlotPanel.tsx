@@ -11,6 +11,7 @@ import type { DbColorTransform } from '../core/types';
 import type { Player } from '../core/player';
 import { BLEND_MODES, blendModeIndex, byteToChannel, channelToByte, colorKeyAt, readSlotColor, slotColorAt, slotData } from '../core/slotEdit';
 import { meshWeightBones } from '../core/editing';
+import { findMeshForPlayer } from '../core/meshEdit';
 import { WEIGHT_HEX } from '../core/weightPie';
 import { ColorPickerDialog } from './ColorPickerDialog';
 import { Icon } from './icons';
@@ -100,7 +101,8 @@ export function SlotPanel({
   const cancelPreviewRef = useRef(onCancelColorPreview);
   cancelPreviewRef.current = onCancelColorPreview;
   const weightRowRef = useRef<HTMLDivElement | null>(null);
-  const weightBoneKey = player && slotName ? meshWeightBones(player.skeleton.armature, slotName).join('\0') : '';
+  const weightBoneKey = player && slotName
+    ? meshWeightBones(player.skeleton.armature, slotName, findMeshForPlayer(player, slotName)).join('\0') : '';
   useEffect(() => {
     setDraft(slotName ?? '');
     setSelectedWeightBone(null);
@@ -156,7 +158,7 @@ export function SlotPanel({
   const weightSig = current?.weights
     ? `${current.weights.length}:${current.weights.reduce((acc, value, index) => acc + value * ((index % 7) + 1), 0).toFixed(4)}`
     : '';
-  const weightBones = kind.label === '网格' ? meshWeightBones(player.skeleton.armature, slotName) : [];
+  const weightBones = kind.label === '网格' ? meshWeightBones(player.skeleton.armature, slotName, current) : [];
 
   const commitColor = (patch: Partial<DbColorTransform>) => onColor({ ...color, ...patch });
 
