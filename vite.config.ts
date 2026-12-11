@@ -117,17 +117,10 @@ export default defineConfig({
       ignored: ['**/.*.tmpdir/**', '**/*.tmp', '**/.build-tmp/**', '**/.verify-projects/**', '**/.agent-data/**', '**/release/**', '**/dist/**', '**/dist-mcp/**', '**/dist-desktop/**', '**/work/**'],
     },
   },
-  /**
-   * Spine 导入器是动态 `import('@esotericsoftware/spine-core')`：不预打包时 Vite 会在
-   * 第一次打开 Spine 工程时才优化依赖，随后把已发出的旧 chunk URL 判成过期，报
-   * `Failed to fetch dynamically imported module: /node_modules/.vite/deps/...spine-core.js`。
-   * 提前声明成预打包依赖，dev server 启动即完成优化，这个报错就不会再出现。
-   */
-  optimizeDeps: {
-    include: ['@esotericsoftware/spine-core', 'spine-core-41', 'spine-core-43', '@pixi-spine/runtime-3.8', '@pixi-spine/base'],
-  },
-  // build:mcp 把 spine-core 打进 dist-mcp/server.js：只拉代码没 npm install 新依赖时 server 也能启动
-  ssr: { noExternal: ['@esotericsoftware/spine-core', 'spine-core-41', 'spine-core-43', /^@pixi(?:-spine)?\//, 'ismobilejs', 'eventemitter3', 'earcut'] },
+  // build:mcp 把 pixi 的 CJS 依赖打进 dist-mcp/server.js：只拉代码没 npm install 新依赖时 server 也能启动
+  ssr: { noExternal: [/^@pixi\//, 'ismobilejs', 'eventemitter3', 'earcut'] },
+  // 只扫应用入口：默认会 glob 全仓 index.html，把 work/ 下的取证仓库当入口，报一堆无关的依赖解析失败
+  optimizeDeps: { entries: ['index.html'] },
   build: {
     target: 'es2022',
     // 首屏体积预算（M6）：把渲染器与框架从入口 chunk 里拆出去，入口只留应用本身。
@@ -136,8 +129,6 @@ export default defineConfig({
         manualChunks(id: string) {
           if (id.includes('node_modules/pixi.js')) return 'pixi';
           if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) return 'react';
-          // Spine 导入器按需加载官方运行时：单独成 chunk，入口 bundle 不增长
-          if (id.includes('node_modules/@esotericsoftware/spine-core')) return 'spine-core';
           return undefined;
         },
       },
