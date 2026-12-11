@@ -3,7 +3,8 @@
 ## ⚙️ 工具行为
 
 - `mesh_create { slot, cols, rows }`：把图片显示对象转成 `cols × rows` 均匀矩形网格（轮廓顶点在前）。
-- `mesh_auto { slot, density?, interior?, padding?, tolerance? }`：**自动生成网格**（与编辑器「编辑网格 → 自动生成」同源）：按贴图 Alpha 通道追踪轮廓（`density` 1~5，默认 3）、可选生成六角交错内部控制点（`interior`，默认 `true`）、轮廓外扩 `padding`（默认 `1.5` px，避免半透明抗锯齿边缘被裁切）并做约束 Delaunay 三角剖分。支持图片或已有网格（重新生成会清空旧权重与该槽位 FFD 轨道，保持世界位置不变，可 `history_undo` 撤销）。
+- `mesh_auto { slot, density?, interior?, padding?, tolerance? }`：**自动生成网格**（与编辑器「编辑网格 → 自动生成」同源）：按贴图 Alpha 通道追踪轮廓（取最大八连通区域，`density` 1~5，默认 3）、可选生成六角交错内部控制点（`interior`，默认 `true`）、轮廓外扩 `padding`（默认 `1.5` px，避免半透明抗锯齿边缘被裁切）并做约束 Delaunay 三角剖分。支持图片或已有网格（重新生成会清空旧权重与该槽位 FFD 轨道，保持世界位置不变，可 `history_undo` 撤销）。
+- `mesh_bind_joint { slot, parent, child, out, angles?, inline? }`：将一张跨肘、膝等关节的连续贴图绑定到两根父子骨骼，自动建网格并渲染联系表。先定位关节，再让同一张贴图跨过关节；刚性装备和需要明确断开的部位可保持独立。用 `inline:true` 检查绑定前、绑定后及弯曲姿势（默认 45°、90°）。观察外侧是否露出缺口、内侧是否折叠，并检查实际动画的最大弯曲帧。整次绑定只占一个撤销步骤。
 - `weights_auto { slot, bones, maxInfluences?, falloff? }`：按**绑定姿态**下顶点到骨骼线段的距离计算权重。所以要在骨骼都放到正确位置**之后**再调；骨骼还堆在原点时算出来的权重没有意义。
 - `bones` 里的每根骨骼都会“拉”顶点。传进一根静止骨骼（如 `root`）会把附近顶点钉住 —— 想要的就是钉住时没问题，否则只传真正驱动这块布料/肉体的骨骼。
 - `weights_set` 精修单个顶点；`weld_joints` 在关节处做贴图延伸或权重平滑；`fit_contour` / `snap_to_reference` 让部件贴合参考图轮廓；`mesh_stretch`、`region_erase` 用于补洞和做重叠。

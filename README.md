@@ -70,13 +70,13 @@ AI 正在回复时也能继续发消息：直接回车是**加入队列**，等�
 
 ![AI · MCP 服务中心：一键接入 Cursor、Claude Code 和 Codex CLI](docs/screenshot-desktop-mcp.png)
 
-桌面版自己带 MCP 2.0，不需要再装一套 Node，也不用单独安装 Skill——骨骼动画的操作指南（坐标约定、绑定、动画、预览、导出流程）直接内置在服务里，接上就能用。欢迎页进入 **AI · MCP 中心**，当前引擎提供 71 个工具，可以一键写入：
+桌面版自己带 MCP 2.0，不需要再装一套 Node，也不用单独安装 Skill——骨骼动画的操作指南（坐标约定、绑定、动画、预览、导出流程）直接内置在服务里，接上就能用。欢迎页进入 **AI · MCP 中心**，当前引擎提供 72 个工具，可以一键写入：
 
 - Cursor（`~/.cursor/mcp.json`）
 - Claude Code
 - Codex CLI
 
-接上之后，代理能新建工程、摆骨骼、打关键帧、换皮、把图片转成网格，渲染单帧或联系表，并导出 DragonBones / Spine。工具和参数见 [`docs/MCP.md`](docs/MCP.md)。
+接上之后，代理能新建工程、摆骨骼、打关键帧、换皮、把图片转成网格、给跨肘或膝关节的单片贴图做双骨蒙皮，渲染单帧或联系表，并导出 DragonBones / Spine。工具和参数见 [`docs/MCP.md`](docs/MCP.md)。
 
 ![AI 正在协作的工程标签会被锁定，舞台上显示当前工具](docs/screenshot-ai-tab-collab.png)
 

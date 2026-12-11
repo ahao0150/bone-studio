@@ -35,6 +35,63 @@ function jumpFromFile(file: string) {
 }
 
 describe.skipIf(!existsSync(SERVER))('MCP over stdio', () => {
+  it('binds a continuous arm, returns a bend preview, and persists one undoable edit', () => withJumpProject(async (mcp, dir, file) => {
+    const width = 240, height = 56;
+    const rgba = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const capX = Math.min(213, Math.max(26, x));
+      if (Math.hypot(x - capX, y - 28) <= 22) rgba.set([230, 154, 63, 255], (y * width + x) * 4);
+    }
+    for (const [x, y] of [[20, 2], [21, 2], [20, 3]]) rgba[(y * width + x) * 4 + 3] = 4;
+    const asset = join(dir, 'arm.png');
+    writeFileSync(asset, encodePng({ width, height, rgba }));
+    await mcp.call('bone_create', { name: 'upper_arm', parent: 'root', length: 120 });
+    await mcp.call('bone_create', { name: 'forearm', parent: 'upper_arm', x: 120, length: 120 });
+    await mcp.call('image_add', { file: asset, slot: 'arm', bone: 'upper_arm', x: 120 });
+    await mcp.call('set_current_animation', { animation: 'jump' });
+
+    const before = readFileSync(file, 'utf8');
+    const history = await mcp.call('history_status');
+    const out = join(dir, 'joint.png');
+    const args = { slot: 'arm', parent: 'upper_arm', child: 'forearm', out };
+    await expect(mcp.call('mesh_bind_joint', { ...args, parent: 'root' })).rejects.toThrow(/直接父子骨骼/);
+    expect(existsSync(out)).toBe(false);
+    await expect(mcp.call('mesh_bind_joint', { ...args, out: asset })).rejects.toThrow(/EEXIST/);
+    expect(await mcp.call('history_status')).toEqual(history);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+
+    const result = await mcp.request('tools/call', { name: 'mesh_bind_joint', arguments: { ...args, inline: true } });
+    expect(result.isError, JSON.stringify(result.content[0])).not.toBe(true);
+    const receipt = JSON.parse(result.content[0].text);
+    expect(receipt).toMatchObject({
+      slot: 'arm', bones: ['upper_arm', 'forearm'], angles: [null, 0, 45, 90], cellSize: [256, 256],
+      synced: dirname(file), undoDepth: history.undoDepth + 1,
+    });
+    expect(receipt.setupIoU).toBeGreaterThan(0.98);
+    expect(result.content[1]).toMatchObject({ type: 'image', mimeType: 'image/png' });
+    expect(Buffer.from(result.content[1].data, 'base64')).toEqual(readFileSync(out));
+    const sheet = decodePng(readFileSync(out));
+    expect([sheet.width, sheet.height]).toEqual([1024, 256]);
+    const [x0, y0, x1, y1] = receipt.bounds;
+    const scale = Math.min(240 / (x1 - x0), 240 / (y1 - y0));
+    const x = Math.floor((124 - x0) * scale + (256 - (x1 - x0) * scale) / 2);
+    const y = Math.floor((-5 - y0) * scale + (256 - (y1 - y0) * scale) / 2);
+    expect(sheet.rgba[(y * sheet.width + 768 + x) * 4 + 3]).toBe(255);
+
+    const after = readFileSync(file, 'utf8');
+    const saved = JSON.parse(after).armature[0];
+    expect(saved.animation).toEqual(JSON.parse(before).armature[0].animation);
+    expect((await mcp.call('animations_list')).current).toBe('jump');
+    expect(saved.skin[0].slot[0].display[0]).toMatchObject({ type: 'mesh', weights: expect.any(Array) });
+    await mcp.call('history_undo');
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    await mcp.call('history_redo');
+    expect(readFileSync(file, 'utf8')).toBe(after);
+    await mcp.call('session_release');
+    await mcp.call('project_open', { name: 'pirate-fixture' });
+    expect((await mcp.call('mesh_detail', { slot: 'arm' })).weightBones).toEqual(['upper_arm', 'forearm']);
+  }));
+
   it('骨骼关键帧保存为数字，整批撤销或回滚', () => withJumpProject(async (mcp, _dir, file) => {
     const before = readFileSync(file, 'utf8');
     const written = await mcp.call('bone_keys', {

@@ -34,9 +34,41 @@ const N8: Array<[number, number]> = [
   [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0],
 ];
 
+/** 扫描每个八连通分量。像素数相同时保留先遇到的分量。 */
+function largestComponentStart(binary: Uint8Array, width: number, height: number): number {
+  const count = width * height;
+  const visited = new Uint8Array(count);
+  const queue = new Uint32Array(count);
+  let largestStart = -1;
+  let largestSize = 0;
+  for (let start = 0; start < count; start++) {
+    if (binary[start] !== 1 || visited[start]) continue;
+    visited[start] = 1;
+    queue[0] = start;
+    let size = 1;
+    for (let head = 0; head < size; head++) {
+      const x = queue[head] % width;
+      const y = Math.floor(queue[head] / width);
+      for (const [dx, dy] of N8) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const next = ny * width + nx;
+        if (binary[next] !== 1 || visited[next]) continue;
+        visited[next] = 1;
+        queue[size++] = next;
+      }
+    }
+    if (size > largestSize) {
+      largestSize = size;
+      largestStart = start;
+    }
+  }
+  return largestStart;
+}
+
 /**
- * Moore 邻域边界跟踪：返回**有序**的边界像素坐标（取最长的那条轮廓）。
- * 起点按扫描顺序取「实心且上方是背景」的像素，保证从轮廓的左上角开始。
+ * Moore 邻域边界跟踪：从最大实心分量的左上像素出发，避免先碰到孤立的抗锯齿碎块。
  */
 export function traceLongestOutline(
   binary: Uint8Array,
@@ -46,14 +78,10 @@ export function traceLongestOutline(
   const at = (x: number, y: number) =>
     (x < 0 || y < 0 || x >= width || y >= height) ? 0 : binary[y * width + x];
 
-  let sx = -1;
-  let sy = -1;
-  for (let y = 0; y < height && sx < 0; y++) {
-    for (let x = 0; x < width; x++) {
-      if (at(x, y) === 1 && at(x, y - 1) === 0) { sx = x; sy = y; break; }
-    }
-  }
-  if (sx < 0) return [];
+  const start = largestComponentStart(binary, width, height);
+  if (start < 0) return [];
+  const sx = start % width;
+  const sy = Math.floor(start / width);
 
   const contour: OutlinePoint[] = [];
   let cx = sx;

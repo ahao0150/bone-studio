@@ -50,11 +50,11 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () =
 process.stdin.on('end', () => { shutdown(); process.exit(0); });
 
 /** 会改工程的工具：当前工程是工作区工程时，先抢写锁（被别的活会话锁住 → 报错，不改内存） */
-const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'mesh_auto', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'ffd_key', 'ffd_keys', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
+const WRITE_TOOLS = new Set(['project_new', 'project_import', 'project_save', 'image_add', 'layers_add', 'slot_create', 'slot_update', 'mesh_create', 'mesh_auto', 'mesh_bind_joint', 'weights_auto', 'weights_set', 'animation_create', 'animation_update', 'bone_key', 'bone_keys', 'slot_key', 'ffd_key', 'ffd_keys', 'event_key', 'bone_keyframe_set', 'ai_apply', 'history_undo', 'history_redo', 'bone_create', 'bone_delete', 'bone_update', 'ik_set', 'snap_to_reference', 'weld_joints', 'fit_contour', 'mesh_stretch', 'region_erase', 'draw_order_key', 'skin_set', 'skin_clone', 'region_swap', 'paint_layer_add', 'paint_mask_stroke', 'paint_layer_update', 'paint_layer_remove', 'paint_bake']);
 const RENDER_TOOLS = new Set(['render_frame', 'render_animation', 'editor_url', 'editor_screenshot']);
 const READ_ONLY_TOOLS = new Set(['skill_guide', 'skeleton_summary', 'bones_list', 'bones_tree', 'slots_list', 'animations_list', 'animation_detail', 'mesh_detail', 'ffd_get', 'bone_transform_get', 'history_status', 'ai_plan', 'project_list', 'editor_tabs', 'ik_list', 'skin_list', 'paint_inspect']);
 const DESTRUCTIVE_TOOLS = new Set(['bone_delete', 'region_erase', 'paint_layer_remove']);
-const INLINE_IMAGE_TOOLS = new Set(['render_frame', 'render_animation', 'editor_screenshot', 'paint_preview']);
+const INLINE_IMAGE_TOOLS = new Set(['mesh_bind_joint', 'render_frame', 'render_animation', 'editor_screenshot', 'paint_preview']);
 const workspaceProject = (): string | null => (state.name && state.autoSync ? safeTargetKey(state.name) : null);
 
 interface ToolAnnotations {
@@ -500,6 +500,21 @@ const STUDIO_TOOLS: ToolDef[] = [
       skin: str('可选：皮肤名（默认当前皮肤）'),
     }, ['slot']),
     run: (a) => studio.meshAuto(state, a as never),
+  },
+  {
+    name: 'mesh_bind_joint',
+    description: '单片连续弯曲（肘、膝、软袖）：将一张跨关节的图片或未加权网格绑定到直接父子骨骼。校验原轮廓并输出绑定前、绑定后和测试角度的 PNG 联系表，可 inline:true 看图。只写一个撤销步骤，预览不写入动画。用之前先检查插槽和骨骼位置。',
+    inputSchema: obj({
+      slot: str('当前皮肤下跨关节的单片插槽'),
+      parent: str('关节近端骨骼，如上臂'),
+      child: str('关节远端骨骼，须是 parent 的直接子骨骼，如前臂'),
+      out: str('联系表 PNG 路径，须为新文件'),
+      angles: { type: 'array', items: { type: 'number', minimum: -180, maximum: 180 }, minItems: 1, maxItems: 4, description: '子骨骼相对绑定姿态的非零角度，顺时针为正，默认 [45, 90]' },
+      density: num('轮廓网格密度 1~5，默认 5'),
+      tolerance: num('轮廓 Alpha 容差 0~254，默认 1'),
+      inline: bool('在 MCP 响应里附上联系表 PNG'),
+    }, ['slot', 'parent', 'child', 'out']),
+    run: (a) => studio.meshBindJoint(state, a as never),
   },
   { name: 'weights_auto', description: '按顶点到骨骼线段的距离给网格自动蒙皮（每顶点最多 maxInfluences 根）。', inputSchema: obj({ slot: str('网格插槽'), bones: arr('参与蒙皮的骨骼'), maxInfluences: num('默认 2'), falloff: num('距离衰减指数，默认 2') }, ['slot', 'bones']), run: (a) => studio.weightsAuto(state, a as never) },
   { name: 'ik_set', description: 'IK 约束：新建/修改/删除。bone=链末端骨骼（如前臂/小腿），chain 1=双骨（含父骨骼）0=单骨，target=目标骨骼（不能在链子树里），bendPositive 弯曲方向（DB y 向下坐标，true=顺时针侧），weight 0-1。同名已存在则修改；remove:true 删除。导出 Spine 4.2 为 ik 约束(mix=weight)，DragonBones 原样保留。', inputSchema: loose({ name: str('约束名'), bone: str('链末端骨骼'), target: str('目标骨骼'), chain: num('1=双骨(默认) 0=单骨'), bendPositive: bool('弯曲方向'), weight: num('0-1'), remove: bool('删除') }, []), run: (a) => studio.ikSet(state, a as never) },

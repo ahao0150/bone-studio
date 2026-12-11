@@ -114,6 +114,21 @@ describe('MCP mesh_auto (自动生成网格)', () => {
     expect(detail.triangleCount).toBe(res.triangles);
   });
 
+  it('traces the main alpha component even when a faint fragment appears first', () => {
+    const file = makeBlobPng(dir, 'noisy', 96, 96, [220, 110, 70]);
+    const image = decodePng(readFileSync(file));
+    for (const [x, y] of [[4, 2], [5, 2], [4, 3]]) image.rgba[(y * image.width + x) * 4 + 3] = 4;
+    writeFileSync(file, encodePng(image));
+    studio.imageAdd(s, { file, slot: 'noisy', bone: 'root' });
+    const view = { setup: true, width: 160, height: 160, background: 'transparent', bounds: [-52, -52, 52, 52] as [number, number, number, number] };
+    const before = join(dir, 'noisy_before.png');
+    const after = join(dir, 'noisy_after.png');
+    studio.renderFrame(s, { ...view, out: before });
+    studio.meshAuto(s, { slot: 'noisy' });
+    studio.renderFrame(s, { ...view, out: after });
+    expect(alphaIoU(decodePng(readFileSync(before)).rgba, decodePng(readFileSync(after)).rgba)).toBeGreaterThan(0.95);
+  });
+
   it('scales vertex density 1..5, supports interior=false, re-runs on weighted mesh, clears FFD, and undoes in 1 step', () => {
     const d1 = studio.meshAuto(s, { slot: 'body', density: 1, interior: true }) as { vertices: number; hull: number };
     const d5 = studio.meshAuto(s, { slot: 'body', density: 5, interior: true }) as { vertices: number; hull: number };

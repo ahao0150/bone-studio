@@ -7,7 +7,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Player } from '../core/player';
@@ -29,7 +29,7 @@ import { sampleFfd, sampleSlotTimeline } from '../core/runtime/animation';
 import { emptySkeleton } from '../core/project/newProject';
 import { displayPivotOffset, Skeleton } from '../core/runtime/skeleton';
 import { apply, invert, matFromTransform, multiply, type Mat2D } from '../core/runtime/math';
-import { animationBounds, animationContentBounds, drawBoneOverlay, renderPlayer, type Bounds } from '../core/render/softRaster';
+import { animationBounds, animationContentBounds, drawBoneOverlay, itemsBounds, renderItems, renderPlayer, type Bounds } from '../core/render/softRaster';
 import type { DbAnimationData, DbArmatureData, DbBoneTimeline, DbColorTransform, DbDisplayData, DbSkeletonData, DbSlotData, DbTextureAtlasData } from '../core/types';
 import { blitRaster, cropRaster, decodePng, encodePng, type RasterImage } from '../tools/png';
 import { importCharacter } from '../tools/pipelineImport';
@@ -655,7 +655,7 @@ function existingMeshPixelToLocal(
  * 按插槽贴图 Alpha 通道追踪轮廓（密度 1~5）→ 可选六角交错内部控制点 → 约束 Delaunay 三角剖分。
  * 支持图片或已有网格（替换并清空旧权重与该槽位 FFD 轨道），保持世界位置/缩放/旋转不变。
  */
-export function meshAuto(s: StudioState, args: {
+type MeshAutoArgs = {
   slot: string;
   density?: number;
   interior?: boolean;
@@ -663,7 +663,26 @@ export function meshAuto(s: StudioState, args: {
   tolerance?: number;
   display?: number | string;
   skin?: string;
-}): unknown {
+};
+
+export function meshAuto(s: StudioState, args: MeshAutoArgs): unknown {
+  return write(s, () => {
+    const { mesh, displays, index, summary } = buildOutlineDisplay(s, args);
+    displays[index] = mesh;
+    let clearedFfdTracks = 0;
+    for (const anim of armatureOf(s).animation ?? []) {
+      const before = anim.ffd?.length ?? 0;
+      if (before > 0) {
+        removeFfdTrack(anim, args.slot);
+        clearedFfdTracks += before - (anim.ffd?.length ?? 0);
+      }
+    }
+
+    return { ...summary, clearedFfdTracks };
+  });
+}
+
+function buildOutlineDisplay(s: StudioState, args: MeshAutoArgs) {
   const p = need(s);
   const arm = p.skeleton.armature;
   if (!s.tex || !s.page) throw new Error('当前工程没有纹理图集，无法基于像素 Alpha 自动生成网格');
@@ -681,104 +700,93 @@ export function meshAuto(s: StudioState, args: {
     throw new Error(`tolerance 须在 0..254 范围内（收到 ${String(args.tolerance)}）`);
   }
 
-  return write(s, () => {
-    const slot = arm.slot.find((x) => x.name === args.slot);
-    if (!slot) throw new Error(`unknown slot: ${args.slot}`);
-    const skins = arm.skin ?? [];
-    const targetSkinName = args.skin ?? p.skeleton.skinName ?? skins[0]?.name ?? '';
-    const skin = skins.find((x) => (x.name ?? '') === targetSkinName) ?? (args.skin === undefined ? skins[0] : undefined);
-    if (!skin) throw new Error(`unknown skin: ${targetSkinName}`);
-    const ss = skin.slot.find((x) => x.name === args.slot);
-    const displays = ss?.display ?? [];
-    const idx = typeof args.display === 'number'
-      ? args.display
-      : typeof args.display === 'string'
-        ? displays.findIndex((x) => x.name === args.display || x.path === args.display)
-        : Math.max(0, slot.displayIndex ?? 0);
-    const d = displays[idx];
-    if (!d) throw new Error(`slot ${args.slot} has no display ${String(args.display ?? idx)}`);
-    const isMesh = d.type === 'mesh' || d.type === 2;
-    const isImage = d.type === undefined || d.type === 'image' || d.type === 0;
-    if (!isMesh && !isImage) {
-      throw new Error(`slot ${args.slot} 的显示对象类型为 "${String(d.type)}"，仅支持图片或网格`);
-    }
-    const regionName = d.path ?? d.name;
-    const sub = regionName ? s.tex!.SubTexture.find((t) => t.name === regionName) : undefined;
-    if (!regionName || !sub || sub.width <= 0 || sub.height <= 0) {
-      throw new Error(`region not found: ${String(regionName ?? '(none)')}`);
-    }
+  const slot = arm.slot.find((x) => x.name === args.slot);
+  if (!slot) throw new Error(`unknown slot: ${args.slot}`);
+  const skins = arm.skin ?? [];
+  const targetSkinName = args.skin ?? p.skeleton.skinName ?? skins[0]?.name ?? '';
+  const skin = skins.find((x) => (x.name ?? '') === targetSkinName) ?? (args.skin === undefined ? skins[0] : undefined);
+  if (!skin) throw new Error(`unknown skin: ${targetSkinName}`);
+  const ss = skin.slot.find((x) => x.name === args.slot);
+  const displays = ss?.display ?? [];
+  const idx = typeof args.display === 'number'
+    ? args.display
+    : typeof args.display === 'string'
+      ? displays.findIndex((x) => x.name === args.display || x.path === args.display)
+      : Math.max(0, slot.displayIndex ?? 0);
+  const d = displays[idx];
+  if (!d) throw new Error(`slot ${args.slot} has no display ${String(args.display ?? idx)}`);
+  const isMesh = d.type === 'mesh' || d.type === 2;
+  const isImage = d.type === undefined || d.type === 'image' || d.type === 0;
+  if (!isMesh && !isImage) {
+    throw new Error(`slot ${args.slot} 的显示对象类型为 "${String(d.type)}"，仅支持图片或网格`);
+  }
+  const regionName = d.path ?? d.name;
+  const sub = regionName ? s.tex!.SubTexture.find((t) => t.name === regionName) : undefined;
+  if (!regionName || !sub || sub.width <= 0 || sub.height <= 0) {
+    throw new Error(`region not found: ${String(regionName ?? '(none)')}`);
+  }
 
-    const cropped = cropRaster(s.page!, sub.x, sub.y, sub.width, sub.height);
-    const alpha = new Uint8Array(sub.width * sub.height);
-    for (let i = 0; i < alpha.length; i++) alpha[i] = cropped.rgba[i * 4 + 3];
+  const cropped = cropRaster(s.page!, sub.x, sub.y, sub.width, sub.height);
+  const alpha = new Uint8Array(sub.width * sub.height);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = cropped.rgba[i * 4 + 3];
 
-    const threshold = MESH_DENSITY_THRESHOLDS[density - 1] ?? 0.5;
-    const points = outlineFromAlpha(alpha, sub.width, sub.height, threshold, tolerance);
-    if (points.length < 3) {
-      throw new Error(`未能从插槽 "${args.slot}" 的贴图 "${regionName}" Alpha 中提取出有效轮廓（全透明或实体过小）`);
-    }
-    const built = buildMeshFromOutline(points, { x: sub.x, y: sub.y, width: sub.width, height: sub.height }, {
-      interiorDensity: interior ? density : 0,
-      padding,
-    });
-    if (built.triangles.length < 3) {
-      throw new Error(`插槽 "${args.slot}" 轮廓三角化失败（顶点数=${built.vertices.length / 2}）`);
-    }
+  const threshold = MESH_DENSITY_THRESHOLDS[density - 1] ?? 0.5;
+  const points = outlineFromAlpha(alpha, sub.width, sub.height, threshold, tolerance);
+  if (points.length < 3) {
+    throw new Error(`未能从插槽 "${args.slot}" 的贴图 "${regionName}" Alpha 中提取出有效轮廓（全透明或实体过小）`);
+  }
+  const built = buildMeshFromOutline(points, { x: sub.x, y: sub.y, width: sub.width, height: sub.height }, {
+    interiorDensity: interior ? density : 0,
+    padding,
+  });
+  if (built.triangles.length < 3) {
+    throw new Error(`插槽 "${args.slot}" 轮廓三角化失败（顶点数=${built.vertices.length / 2}）`);
+  }
 
-    // 把区域像素坐标映射到父骨骼局部坐标：已有网格反算原仿射放置，图片按 pivot + display.transform 烘焙（与 mesh_create 一致）
-    const existingAffine = isMesh ? existingMeshPixelToLocal(arm, slot, d, sub) : null;
-    const fallbackMatrix = matFromTransform(d.transform);
-    const fallbackPivot = displayPivotOffset(d, {
-      name: sub.name,
-      x: sub.x,
-      y: sub.y,
-      width: sub.width,
-      height: sub.height,
-      frameX: sub.frameX ?? 0,
-      frameY: sub.frameY ?? 0,
-      frameWidth: sub.frameWidth ?? sub.width,
-      frameHeight: sub.frameHeight ?? sub.height,
-    });
-    const vertices: number[] = [];
-    for (let i = 0; i + 1 < built.vertices.length; i += 2) {
-      const px = built.vertices[i] + sub.width / 2;
-      const py = built.vertices[i + 1] + sub.height / 2;
-      const [lx, ly] = existingAffine
-        ? apply(existingAffine, px, py)
-        : apply(fallbackMatrix, px - fallbackPivot.x, py - fallbackPivot.y);
-      vertices.push(+lx.toFixed(3), +ly.toFixed(3));
-    }
+  // 把区域像素坐标映射到父骨骼局部坐标：已有网格反算原仿射放置，图片按 pivot + display.transform 烘焙（与 mesh_create 一致）
+  const existingAffine = isMesh ? existingMeshPixelToLocal(arm, slot, d, sub) : null;
+  const fallbackMatrix = matFromTransform(d.transform);
+  const fallbackPivot = displayPivotOffset(d, {
+    name: sub.name,
+    x: sub.x,
+    y: sub.y,
+    width: sub.width,
+    height: sub.height,
+    frameX: sub.frameX ?? 0,
+    frameY: sub.frameY ?? 0,
+    frameWidth: sub.frameWidth ?? sub.width,
+    frameHeight: sub.frameHeight ?? sub.height,
+  });
+  const vertices: number[] = [];
+  for (let i = 0; i + 1 < built.vertices.length; i += 2) {
+    const px = built.vertices[i] + sub.width / 2;
+    const py = built.vertices[i + 1] + sub.height / 2;
+    const [lx, ly] = existingAffine
+      ? apply(existingAffine, px, py)
+      : apply(fallbackMatrix, px - fallbackPivot.x, py - fallbackPivot.y);
+    vertices.push(+lx.toFixed(3), +ly.toFixed(3));
+  }
 
-    const hadWeights = (d.weights?.length ?? 0) > 0;
-    const w = d.width ?? sub.frameWidth ?? sub.width;
-    const h = d.height ?? sub.frameHeight ?? sub.height;
-    const mesh: DbDisplayData = {
-      type: 'mesh',
-      name: d.name,
-      ...(d.path ? { path: d.path } : {}),
-      width: w,
-      height: h,
-      vertices,
-      uvs: built.uvs,
-      triangles: built.triangles,
-      edges: built.edges,
-      userEdges: [],
-    };
-    ss!.display[idx] = mesh;
-
-    // 替换网格时清掉该槽位可能残留的旧 FFD 轨道，避免顶点数变化导致错位
-    let clearedFfdTracks = 0;
-    for (const anim of arm.animation ?? []) {
-      const before = anim.ffd?.length ?? 0;
-      if (before > 0) {
-        removeFfdTrack(anim, args.slot);
-        clearedFfdTracks += before - (anim.ffd?.length ?? 0);
-      }
-    }
-
-    const hull = Math.floor(built.edges.length / 2);
-    const vertexCount = Math.floor(vertices.length / 2);
-    return {
+  const hadWeights = (d.weights?.length ?? 0) > 0;
+  const w = d.width ?? sub.frameWidth ?? sub.width;
+  const h = d.height ?? sub.frameHeight ?? sub.height;
+  const mesh: DbDisplayData = {
+    type: 'mesh',
+    name: d.name,
+    ...(d.path ? { path: d.path } : {}),
+    width: w,
+    height: h,
+    vertices,
+    uvs: built.uvs,
+    triangles: built.triangles,
+    edges: built.edges,
+    userEdges: [],
+  };
+  const hull = Math.floor(built.edges.length / 2);
+  const vertexCount = Math.floor(vertices.length / 2);
+  return {
+    mesh, displays, index: idx,
+    summary: {
       slot: args.slot,
       region: regionName,
       density,
@@ -789,9 +797,8 @@ export function meshAuto(s: StudioState, args: {
       interiorVertices: Math.max(0, vertexCount - hull),
       triangles: Math.floor(built.triangles.length / 3),
       hadWeights,
-      clearedFfdTracks,
-    };
-  });
+    },
+  };
 }
 
 /** 自动权重：按顶点到骨骼线段的距离（反距离平方），每顶点最多 `maxInfluences` 根骨骼 */
@@ -801,47 +808,151 @@ export function weightsAuto(s: StudioState, args: { slot: string; bones: string[
     const slot = arm.slot.find((x) => x.name === args.slot);
     const d = arm.skin?.[0]?.slot.find((x) => x.name === args.slot)?.display?.[Math.max(0, slot?.displayIndex ?? 0)];
     if (!slot || !d || d.type !== 'mesh' || !d.vertices) throw new Error(`${args.slot} is not a mesh (call mesh_create first)`);
-    const W = boneWorlds(arm);
-    const idx = args.bones.map((n) => { const i = arm.bone.findIndex((b) => b.name === n); if (i < 0) throw new Error(`unknown bone: ${n}`); return i; });
-    const slotW = W[arm.bone.findIndex((b) => b.name === slot.parent)];
-    const sp = d.slotPose && d.slotPose.length >= 6 ? d.slotPose as unknown as Mat2D : null;
-    const worldPts: Array<[number, number]> = [];
-    const vc = d.vertices.length / 2;
-    let wk = 0;
-    for (let v = 0; v < vc; v++) {
-      const x = d.vertices[v * 2], y = d.vertices[v * 2 + 1];
-      if (d.weights?.length) { // 已加权：顶点已在 bind 空间
-        worldPts.push(sp ? apply(sp, x, y) : [x, y]);
-        wk += 1 + 2 * d.weights[wk];
-      } else worldPts.push(apply(slotW, x, y));
-    }
-    const segs = idx.map((i) => {
-      const m = W[i];
-      const len = arm.bone[i].length ?? 0;
-      return { a: [m[4], m[5]] as [number, number], b: [m[4] + m[0] * len, m[5] + m[1] * len] as [number, number] };
-    });
-    const dist = (p: [number, number], sg: { a: [number, number]; b: [number, number] }) => {
-      const dx = sg.b[0] - sg.a[0], dy = sg.b[1] - sg.a[1];
-      const l2 = dx * dx + dy * dy;
-      const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - sg.a[0]) * dx + (p[1] - sg.a[1]) * dy) / l2)) : 0;
-      return Math.hypot(p[0] - sg.a[0] - t * dx, p[1] - sg.a[1] - t * dy);
-    };
-    const maxN = Math.max(1, args.maxInfluences ?? 2), pw = args.falloff ?? 2;
-    const weights: number[] = [];
-    for (const p of worldPts) {
-      const ws = segs.map((sg, k) => ({ k, w: 1 / Math.pow(dist(p, sg) + 1, pw) })).sort((a, b) => b.w - a.w).slice(0, maxN);
-      const sum = ws.reduce((t, x) => t + x.w, 0);
-      weights.push(ws.length, ...ws.flatMap((x) => [idx[x.k], +(x.w / sum).toFixed(4)]));
-    }
-    const verts: number[] = [];
-    worldPts.forEach(([x, y]) => verts.push(+x.toFixed(3), +y.toFixed(3)));
-    d.vertices = verts;
-    d.weights = weights;
-    d.slotPose = [1, 0, 0, 1, 0, 0];
-    d.bonePose = [...new Set(idx)].sort((a, b) => a - b).flatMap((i) => [i, ...W[i]]);
-    return { slot: args.slot, vertices: vc, bones: args.bones };
+    applyAutoWeights(arm, slot, d, args.bones, args.maxInfluences ?? 2, args.falloff ?? 2);
+    return { slot: args.slot, vertices: d.vertices.length / 2, bones: args.bones };
   });
 }
+
+function applyAutoWeights(arm: DbArmatureData, slot: DbSlotData, d: DbDisplayData, bones: string[], maxInfluences = 2, pw = 2): void {
+  const W = boneWorlds(arm);
+  const idx = bones.map((n) => { const i = arm.bone.findIndex((b) => b.name === n); if (i < 0) throw new Error(`unknown bone: ${n}`); return i; });
+  const slotW = W[arm.bone.findIndex((b) => b.name === slot.parent)];
+  const sp = d.slotPose && d.slotPose.length >= 6 ? d.slotPose as unknown as Mat2D : null;
+  const worldPts: Array<[number, number]> = [];
+  const source = d.vertices!;
+  const vc = source.length / 2;
+  for (let v = 0; v < vc; v++) {
+    const x = source[v * 2], y = source[v * 2 + 1];
+    if (d.weights?.length) { // 已加权：顶点已在 bind 空间
+      worldPts.push(sp ? apply(sp, x, y) : [x, y]);
+    } else worldPts.push(apply(slotW, x, y));
+  }
+  const segs = idx.map((i) => {
+    const m = W[i];
+    const len = arm.bone[i].length ?? 0;
+    return { a: [m[4], m[5]] as [number, number], b: [m[4] + m[0] * len, m[5] + m[1] * len] as [number, number] };
+  });
+  const dist = (p: [number, number], sg: { a: [number, number]; b: [number, number] }) => {
+    const dx = sg.b[0] - sg.a[0], dy = sg.b[1] - sg.a[1];
+    const l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - sg.a[0]) * dx + (p[1] - sg.a[1]) * dy) / l2)) : 0;
+    return Math.hypot(p[0] - sg.a[0] - t * dx, p[1] - sg.a[1] - t * dy);
+  };
+  const maxN = Math.max(1, maxInfluences);
+  const weights: number[] = [];
+  for (const p of worldPts) {
+    const ws = segs.map((sg, k) => ({ k, w: 1 / Math.pow(dist(p, sg) + 1, pw) })).sort((a, b) => b.w - a.w).slice(0, maxN);
+    const sum = ws.reduce((t, x) => t + x.w, 0);
+    weights.push(ws.length, ...ws.flatMap((x) => [idx[x.k], +(x.w / sum).toFixed(4)]));
+  }
+  const verts: number[] = [];
+  worldPts.forEach(([x, y]) => verts.push(+x.toFixed(3), +y.toFixed(3)));
+  d.vertices = verts;
+  d.weights = weights;
+  d.slotPose = [1, 0, 0, 1, 0, 0];
+  d.bonePose = [...new Set(idx)].sort((a, b) => a - b).flatMap((i) => [i, ...W[i]]);
+}
+
+type JointBindArgs = { slot: string; parent: string; child: string; out: string; angles?: number[]; density?: number; tolerance?: number };
+
+/** 给一张跨关节的贴图绑定父子骨骼，同时输出无需打键的姿势联系表。 */
+export function meshBindJoint(s: StudioState, args: JointBindArgs): unknown {
+  assertWriteTarget(s);
+  const p = need(s);
+  if (p.nativeSpine) throw new Error('当前元件使用 Spine 原生预览，无法通过此工具写入网格');
+  const page = s.page;
+  if (!page) throw new Error('当前工程没有纹理图集');
+  if (typeof args.out !== 'string' || !/\.png$/i.test(args.out)) throw new Error('out 须为 PNG 文件路径');
+  const bends = args.angles ?? [45, 90];
+  if (!Array.isArray(bends) || bends.length < 1 || bends.length > 4
+    || bends.some((angle) => !Number.isFinite(angle) || angle === 0 || Math.abs(angle) > 180)) {
+    throw new Error('angles 须包含 1 至 4 个非零角度，范围为 -180 至 180 度');
+  }
+
+  const arm = p.skeleton.armature;
+  const parent = arm.bone.find((bone) => bone.name === args.parent);
+  const child = arm.bone.find((bone) => bone.name === args.child);
+  if (!parent || !child || child.parent !== parent.name || child === parent) throw new Error('parent 与 child 须为直接父子骨骼');
+  const slot = arm.slot.find((entry) => entry.name === args.slot);
+  const skin = p.skeleton.currentSkin();
+  const skinSlot = skin?.slot.find((entry) => entry.name === args.slot);
+  const displayIndex = slot?.displayIndex ?? 0;
+  const source = skinSlot?.display[displayIndex];
+  if (!slot || !skin || !skinSlot || !source) throw new Error(`当前皮肤的插槽 "${args.slot}" 须有可见附件`);
+  if (!arm.bone.some((bone) => bone.name === slot.parent)) throw new Error('插槽须挂在有效骨骼下');
+  if (source.weights?.length || isBakedMesh(source)
+    || arm.animation?.some((anim) => ffdTimelineOf(anim, args.slot, { display: source, skinName: skin.name })?.frame?.length)) {
+    throw new Error('当前附件已有权重、烘焙网格或 FFD。请选择原始图片或未绑定的网格，保留已有编辑');
+  }
+  const mesh = (source.type === 'mesh' || source.type === 2) && source.vertices?.length
+    ? structuredClone(source)
+    : buildOutlineDisplay(s, { slot: args.slot, density: args.density ?? 5, tolerance: args.tolerance }).mesh;
+  const bones = [parent.name, child.name];
+  applyAutoWeights(arm, slot, mesh, bones);
+
+  const previewArm = { ...arm, slot: [slot], skin: [{ ...skin, slot: [skinSlot] }] };
+  const original = new Skeleton(previewArm, skin.name).getRenderItems(p.atlas, null, 0);
+  const displays = [...skinSlot.display];
+  displays[displayIndex] = mesh;
+  const bound = new Skeleton({ ...previewArm, skin: [{ ...skin, slot: [{ ...skinSlot, display: displays }] }] }, skin.name);
+  const poses = [0, ...bends].map((angle) => {
+    if (angle !== 0) {
+      const base = child.transform;
+      bound.localOverrides.set(child.name, { ...base, skX: (base?.skX ?? 0) + angle, skY: (base?.skY ?? 0) + angle });
+    }
+    bound.update(null, 0);
+    return bound.getRenderItems(p.atlas, null, 0);
+  });
+  if (!poses[0][0] || !original.length) throw new Error('无法渲染当前附件，请检查图集与网格');
+  const setup = poses[0][0].positions;
+  if (!poses.slice(1).some(([item]) => item?.positions.some((value, index) => Math.abs(value - setup[index]) > 0.001))) {
+    throw new Error('测试角度未驱动网格，请检查骨骼位置、长度与 IK 约束');
+  }
+  const bounds = itemsBounds([...original, ...poses.flat()]);
+  const size = 256;
+  const frames = [original, ...poses].map((items) => renderItems(items, [page], { width: size, height: size, bounds }));
+  let alphaIntersection = 0;
+  let alphaUnion = 0;
+  for (let i = 3; i < frames[0].rgba.length; i += 4) {
+    alphaIntersection += Math.min(frames[0].rgba[i], frames[1].rgba[i]);
+    alphaUnion += Math.max(frames[0].rgba[i], frames[1].rgba[i]);
+  }
+  const setupIoU = alphaUnion > 0 ? alphaIntersection / alphaUnion : 0;
+  if (setupIoU < 0.95) {
+    throw new Error(`绑定姿态与原轮廓重合度为 ${(setupIoU * 100).toFixed(1)}%，请调整网格密度或先用 mesh_create 生成规则网格`);
+  }
+
+  const sheet = { width: size * frames.length, height: size, rgba: new Uint8Array(size * size * frames.length * 4) };
+  frames.forEach((frame, index) => blitRaster(sheet, frame, index * size, 0));
+  const preview = encodePng(sheet);
+  const out = resolve(args.out);
+  let previewWritten = false;
+  try {
+    return write(s, () => {
+      mkdirSync(dirname(out), { recursive: true });
+      const file = openSync(out, 'wx');
+      previewWritten = true;
+      try {
+        writeFileSync(file, preview);
+      } finally {
+        closeSync(file);
+      }
+      skinSlot.display[displayIndex] = mesh;
+      return {
+        slot: args.slot, skin: skin.name ?? '', displayIndex, bones,
+        vertices: mesh.vertices!.length / 2, triangles: (mesh.triangles?.length ?? 0) / 3,
+        setupIoU: +setupIoU.toFixed(4), out, cellSize: [size, size], bounds: roundBounds(bounds),
+        angles: [null, 0, ...bends],
+      };
+    });
+  } catch (error) {
+    if (previewWritten) {
+      try { rmSync(out, { force: true }); } catch { /* 保留原始写入错误 */ }
+    }
+    throw error;
+  }
+}
+
 
 /** 精确设置某顶点的权重 {bone: weight}（会归一化） */
 export function weightsSet(s: StudioState, args: { slot: string; vertex: number; weights: Record<string, number> }): unknown {

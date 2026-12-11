@@ -11,7 +11,7 @@ MCP 2.0 已把骨骼动画工作指南直接内置进服务端，接入 MCP 后�
 - **`skill_guide` 工具**：任何只支持 `tools` 的客户端都能按主题取章节（`overview` / `coordinates` / `rigging` / `mesh` / `animation` / `art` / `reskin` / `verify` / `examples` / `all`）或读取参考脚本（`example: "<demo>/<file>"`）。
 - **MCP Resources & Templates**：`bonestudio://skill`、`bonestudio://skill/{topic}`、`bonestudio://examples/{demo}/{file}`、`bonestudio://workspace/projects`、`bonestudio://project/summary`。
 - **MCP Prompts**：`create-character`、`animate-character`、`reskin-character`、`review-animation`（自动嵌入相关指南章节）。
-- **MCP Completions & Tool Annotations & 内联图片**：支持 `completion/complete`、工具 `annotations`（`readOnlyHint` / `destructiveHint` 等），以及 `render_frame` / `render_animation` / `editor_screenshot` / `paint_preview` 的 `inline: true` 直接返回 PNG 图片块。
+- **MCP Completions & Tool Annotations & 内联图片**：支持 `completion/complete`、工具 `annotations`（`readOnlyHint` / `destructiveHint` 等），以及 `render_frame` / `render_animation` / `editor_screenshot` / `paint_preview` / `mesh_bind_joint` 的 `inline: true` 直接返回 PNG 图片块。
 
 ## 启动
 
@@ -79,6 +79,7 @@ agent 改一下，编辑器里就看得到。`&play=1` 自动播放。
 | `image_add` / `layers_add` | 加图（图集整页重排）并挂到插槽 / 批量加分层 PNG（原点 = 画布底边中点） |
 | `slot_create` / `slot_update` | 新建插槽；改父骨骼（保持世界位置）、附件、颜色、混合、绘制顺序 |
 | `mesh_create` / `mesh_auto` | `mesh_create`：图片 → cols×rows 均匀矩形网格；`mesh_auto`：与编辑器「编辑网格 → 自动生成」同源，按贴图 Alpha 追踪轮廓（`density` 1~5）+ 可选六角内点（`interior`）+ 外扩（`padding`）+ 约束三角剖分，支持图片或重生成已有网格 |
+| `mesh_bind_joint` | 一张跨关节的连续贴图绑定两根父子骨骼，同时输出弯曲姿势联系表，见[单片关节蒙皮](#单片关节蒙皮) |
 | `weights_auto` / `weights_set` | 按到骨骼线段的距离自动蒙皮（每顶点 ≤ N 根）/ 精确改某顶点权重 |
 | `animation_create` / `animation_update` | 新建（可复制）/ 改时长、循环、改名、删除 |
 | `bone_key` / `bone_keys` | **通道关键帧**（相对绑定姿态的增量：rotate / x,y / scaleX,scaleY；easing = linear / stepped / 数字 / bezier[4]）。必须显式指定目标动画，批量版失败时整批回滚。 |
@@ -175,6 +176,29 @@ tools/call history_redo        {}          ← 再变回 tail_tip
 tools/call history_undo        {}          ← 撤销新建
 tools/call skeleton_export     { "out": "/tmp/out_ske.dbbin", "type": "binary" }
 ```
+
+## 单片关节蒙皮
+
+连续皮肤、软袖或裤腿可以把上臂和前臂、或大腿和小腿画在同一个透明图层。贴图保留了跨关节的像素后，在绑定姿态下把子骨骼原点放在弯曲轴心，并设置两段骨长。
+
+先用 `project_open` 打开目标工作区项目，再调用 `mesh_bind_joint`。下面示例的 `arm` 是当前皮肤中的可见插槽，`forearm` 是 `upper_arm` 的直接子骨骼。请把 `out` 改成一个新的本地 PNG 路径。
+
+```json
+{
+  "slot": "arm",
+  "parent": "upper_arm",
+  "child": "forearm",
+  "out": "D:/previews/arm-bend.png",
+  "angles": [45, 90, 120],
+  "inline": true
+}
+```
+
+- 工具对图片自动生成轮廓三角网格并计算双骨权重。已有未绑定的网格会复用其拓扑。已有权重、烘焙网格或目标附件的 FFD 会阻止覆盖。
+- 图片使用 `density` 控制轮廓网格密度（1–5，默认 5），`tolerance` 控制 Alpha 容差（0–254，默认 1）。自动轮廓从面积最大的八连通区域开始跟踪，避免先扫到细小的透明碎屑。狭长贴图也可先用 `mesh_create` 生成沿肢体方向细分的规则网格，再绑定。
+- 联系表使用固定取景。每格 256×256，依次是原附件、绑定后的 0°、指定测试角度。`angles` 默认是 `[45, 90]`，可传 1–4 个非零角度，范围 −180° 至 180°，顺时针为正。MCP 回执中的首格角度为 `null`，`inline:true` 同时返回 PNG 图片块。
+- `setupIoU` 是绑定前后 Alpha 轮廓的交并比。低于 0.95 或所有测试角度均未驱动网格时，工具会提示原因并保留原附件。轮廓检查通过后，用联系表看肘外侧是否连续、内侧是否折叠，再用 `render_frame` 检查正式动画的最大弯曲帧。大角度仍可能出现体积挤压，可精修权重或加 FFD。
+- 整次绑定只占一个 `history_undo` 步骤。姿势测试不写关键帧，`synced` 指向已写入的工程目录。旧素材如果已拆成两片，可先用 `weld_joints` 减少切缝，再检查纹理和描边是否接得上。
 
 ## MCP 修图图层
 
