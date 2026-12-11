@@ -858,7 +858,9 @@ export function useMeshEditActions(params: UseMeshEditActionsParams) {
     }
     const mesh = findMeshForPlayer(current, slot);
     if (!mesh) return;
-    if (!setFfdVertex(current.animation, slot, current.position, vertex, dx, dy, meshVertexCount(mesh))) return;
+    if (!setFfdVertex(current.animation, slot, current.position, vertex, dx, dy, meshVertexCount(mesh), {
+      display: mesh, skinName: current.skeleton.skinName,
+    })) return;
     refresh();
   }, [flash, playerRef, refresh, setModelVersion]);
 
