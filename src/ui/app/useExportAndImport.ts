@@ -28,7 +28,7 @@ import { validateFileBaseName, validateWorkspaceProjectName, type PromptRequest 
 import { loadDbprojLibraryFiles, loadImportPackage, mergeIncomingTextureAtlas } from '../packageImport';
 import { decodeImageFileInBrowser, encodePngInBrowser } from '../pngBrowser';
 import {
-  blobToDataUrl, directoryPicker, downloadBinary, downloadBlob, downloadJson, historyTopSig,
+  blobToDataUrl, computeDocumentSignature, directoryPicker, downloadBinary, downloadBlob, downloadJson, historyTopSig,
   writeDirectoryFile, type OpenDocument, type PendingLoad, type WorkspaceSaveResult,
 } from './appHelpers';
 
@@ -608,6 +608,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     const current = playerRef.current;
     if (!current) return false;
     try {
+      const savedContentSignature = computeDocumentSignature(current, textureData, atlasUrl);
       const doc = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
       const image = atlasUrl ? await blobToDataUrl(atlasUrl) : null;
       const targetStem = targetPath.trim().replace(/^.*[/\\]/, '').replace(/\.dbproj$/i, '') || 'project';
@@ -655,6 +656,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
             externalPath: savedPath,
             name: baseName,
             savedSignature: historyTopSig(entry),
+            savedContentSignature,
             dirty: false,
           }
           : entry
@@ -693,11 +695,12 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     if (workspace && !asNew) {
       void (async () => {
         try {
+          const savedContentSignature = computeDocumentSignature(current, textureData, atlasUrl);
           const skeleton = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
           const saved = await postWorkspaceSave(workspace, skeleton, textureData, atlasUrl, true);
           if (!saved.ok) { noticeSaveFailure(saved); return; }
           setDocuments((prev) => prev.map((entry) => (
-            entry.id === activeDocId ? { ...entry, savedSignature: historyTopSig(entry), dirty: false } : entry
+            entry.id === activeDocId ? { ...entry, savedSignature: historyTopSig(entry), savedContentSignature, dirty: false } : entry
           )));
           flash(`已保存到项目 ${workspace}`);
         } catch (error) {
@@ -720,6 +723,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     }
     void (async () => {
       try {
+        const savedContentSignature = computeDocumentSignature(current, textureData, atlasUrl);
         const doc = JSON.parse(serializeSkeletonData(current.doc)) as Record<string, unknown>;
         const armatures = (doc.armature ?? []) as Array<{ name?: string }>;
         const base = nameOverride || (asNew ? '' : projectNameRef.current) || armatures[0]?.name || 'project';
@@ -754,11 +758,11 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         if (!asNew || nameOverride) {
           projectNameRef.current = base;
           setDocuments((prev) => prev.map((entry) => (
-            entry.id === activeDocId ? { ...entry, project, projectName: base, name: base, savedSignature: historyTopSig(entry), dirty: false } : entry
+            entry.id === activeDocId ? { ...entry, project, projectName: base, name: base, savedSignature: historyTopSig(entry), savedContentSignature, dirty: false } : entry
           )));
         } else {
           setDocuments((prev) => prev.map((entry) => (
-            entry.id === activeDocId ? { ...entry, savedSignature: historyTopSig(entry), dirty: false } : entry
+            entry.id === activeDocId ? { ...entry, savedSignature: historyTopSig(entry), savedContentSignature, dirty: false } : entry
           )));
         }
         flash(`已保存 ${base}.dbproj（含 library 贴图资源）`);
@@ -801,6 +805,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         if (workspace) {
           void (async () => {
             try {
+              const savedContentSignature = computeDocumentSignature(active, textureData, atlasUrl);
               const skeleton = JSON.parse(serializeSkeletonData(active.doc)) as Record<string, unknown>;
               const saved = await postWorkspaceSave(name, skeleton, textureData, atlasUrl, false);
               if (!saved.ok) {
@@ -816,7 +821,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
               projectNameRef.current = name;
               setDocuments((prev) => prev.map((doc) => (
                 doc.id === activeDocId
-                  ? { ...doc, collabKey: name, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai', savedSignature: historyTopSig(doc), dirty: false }
+                  ? { ...doc, collabKey: name, workspaceName: name, projectName: name, name, sampleDir: name, dirSource: 'ai', savedSignature: historyTopSig(doc), savedContentSignature, dirty: false }
                   : doc
               )));
               await refreshAiProjects();

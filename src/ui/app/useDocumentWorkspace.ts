@@ -421,7 +421,14 @@ export function useDocumentWorkspace({
   );
 
   const requestCloseWindow = useCallback((onProceed: () => void) => {
-    const dirtyDocs = documents.filter((doc) => docNeedsSave(doc));
+    const dirtyDocs = documents.filter((doc) => {
+      if (isDocLockedRef.current(doc)) return false;
+      if (doc.savedContentSignature === undefined) return docNeedsSave(doc);
+      const active = doc.id === activeDocId;
+      return doc.savedContentSignature !== computeDocumentSignature(
+        doc.player, active ? textureData : doc.texture, active ? atlasUrl : doc.atlasUrl,
+      );
+    });
     if (dirtyDocs.length === 0) {
       onProceed();
       return;
@@ -435,7 +442,7 @@ export function useDocumentWorkspace({
       tone: 'warn',
       onConfirm: onProceed,
     });
-  }, [docNeedsSave, documents, setConfirmAsk]);
+  }, [activeDocId, atlasUrl, docNeedsSave, documents, setConfirmAsk, textureData]);
 
   useEffect(() => {
     if (!activeDocId) return;
@@ -584,6 +591,7 @@ export function useDocumentWorkspace({
         projectName: next.projectName,
         workspaceName: next.workspaceName,
         savedSignature: baseline ?? '',
+        savedContentSignature: computeDocumentSignature(instance, next.texture ?? null, next.imageUrl ?? null),
         dirty: false,
         externalPath: next.externalPath,
       };

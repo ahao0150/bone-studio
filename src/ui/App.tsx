@@ -588,8 +588,16 @@ export function App() {
   useEffect(() => {
     const bridge = getDesktopBridge();
     if (bridge) {
-      return bridge.onCloseRequested(() => {
-        requestCloseWindow(() => { void bridge.forceClose(); });
+      return bridge.onCloseRequested((reason) => {
+        requestCloseWindow(() => {
+          if (reason === 'update') {
+            void bridge.installUpdate?.().then((started) => {
+              if (!started) flash('无法启动更新，请重试');
+            }).catch(() => flash('无法启动更新，请重试'));
+          } else {
+            void bridge.forceClose();
+          }
+        });
       });
     }
     if (!hasDirtyDocuments) return;
@@ -599,7 +607,7 @@ export function App() {
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [hasDirtyDocuments, requestCloseWindow]);
+  }, [flash, hasDirtyDocuments, requestCloseWindow]);
 
   // 舞台默认棋盘底跟随亮暗（用户选了其它背景则不动）
   useEffect(() => {

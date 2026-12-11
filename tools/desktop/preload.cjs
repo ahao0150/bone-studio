@@ -16,9 +16,18 @@ contextBridge.exposeInMainWorld('boneStudioDesktop', {
   },
   onCloseRequested: (callback) => {
     if (typeof callback !== 'function') return () => {};
-    const listener = () => callback();
+    const listener = (_event, reason) => callback(reason === 'update' ? 'update' : 'close');
     ipcRenderer.on('window:close-requested', listener);
     return () => ipcRenderer.removeListener('window:close-requested', listener);
+  },
+  getUpdateState: () => ipcRenderer.invoke('update:status'),
+  startUpdate: (version) => ipcRenderer.invoke('update:start', version),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  onUpdateState: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('update:changed', listener);
+    return () => ipcRenderer.removeListener('update:changed', listener);
   },
   pickWorkspaceDir: () => ipcRenderer.invoke('dialog:pickWorkspaceDir'),
   openProjectFiles: () => ipcRenderer.invoke('dialog:openProjectFiles'),

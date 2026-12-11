@@ -6,6 +6,7 @@ import {
   APP_VERSION, checkForUpdates, GITHUB_REPO_URL, GITHUB_RELEASES_URL, type UpdateCheckResult,
 } from '../core/appVersion';
 import { Icon } from './icons';
+import { getDesktopBridge, type DesktopUpdateState } from './app/desktopBridge';
 
 export type HelpTopic = 'shortcuts' | 'about' | 'updates';
 
@@ -46,6 +47,30 @@ export function HelpDialog({
 }) {
   const [checking, setChecking] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(initialUpdate ?? null);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateState>({ status: 'unsupported' });
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.onUpdateState || !bridge.getUpdateState) return;
+    let current = true;
+    let receivedEvent = false;
+    const off = bridge.onUpdateState((state) => {
+      receivedEvent = true;
+      setDesktopUpdate(state);
+    });
+    void bridge.getUpdateState().then((state) => {
+      if (current && !receivedEvent) setDesktopUpdate(state);
+    }).catch(() => {});
+    return () => { current = false; off(); };
+  }, []);
+
+  const startUpdate = (version: string) => {
+    void getDesktopBridge()?.startUpdate?.(version).catch(() => {
+      setDesktopUpdate({ status: 'error', version, message: '无法连接桌面更新服务，请重试' });
+    });
+  };
+  const busy = desktopUpdate.status === 'downloading' || desktopUpdate.status === 'installing';
+  const latestVersion = updateInfo?.latestVersion;
 
   const runCheck = useCallback(async () => {
     setChecking(true);
@@ -65,7 +90,7 @@ export function HelpDialog({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || document.querySelector('[data-confirm-dialog]')) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -168,7 +193,7 @@ export function HelpDialog({
                       type="button"
                       className="btn btn-primary"
                       data-check-update=""
-                      disabled={checking}
+                      disabled={checking || busy}
                       onClick={() => { void runCheck(); }}
                     >
                       <Icon name="refresh" size={12} /> {checking ? '检查中…' : '检查更新'}
@@ -195,7 +220,7 @@ export function HelpDialog({
                         <pre className="help-update-notes">{updateInfo.notes.slice(0, 420)}</pre>
                       )}
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        {updateInfo.downloadUrl && (
+                        {desktopUpdate.status === 'unsupported' && updateInfo.downloadUrl && (
                           <a
                             className="btn btn-primary"
                             data-update-download=""
@@ -205,6 +230,13 @@ export function HelpDialog({
                           >
                             <Icon name="export" size={12} /> 下载安装包{updateInfo.assetName ? `（${updateInfo.assetName}）` : ''}
                           </a>
+                        )}
+                        {desktopUpdate.status === 'idle' && latestVersion && (
+                          <button type="button" className="btn btn-primary" data-update-install=""
+                            title="下载完成后自动安装并重启"
+                            onClick={() => startUpdate(latestVersion)}>
+                            <Icon name="export" size={12} /> 立即更新
+                          </button>
                         )}
                         <a className="btn" href={updateInfo.releaseUrl} target="_blank" rel="noreferrer">
                           查看更新说明
@@ -226,6 +258,29 @@ export function HelpDialog({
                     <span style={{ color: 'var(--warn)' }}>
                       检查更新失败：{updateInfo.error ?? '网络或接口异常'}（可点击 Releases 按钮手动查看）。
                     </span>
+                  )}
+                </div>
+                <div data-auto-update-status={desktopUpdate.status} role="status"
+                  hidden={desktopUpdate.status === 'idle' || desktopUpdate.status === 'unsupported'}>
+                  {desktopUpdate.status === 'downloading' && (
+                    <div style={{ display: 'grid', gap: 6 }}>
+                      <span>正在下载更新 v{desktopUpdate.version}（{desktopUpdate.percent}%）</span>
+                      <progress aria-label="更新下载进度" value={desktopUpdate.percent} max={100} style={{ width: '100%' }} />
+                    </div>
+                  )}
+                  {desktopUpdate.status === 'ready' && (
+                    <button type="button" className="btn btn-primary" data-update-restart=""
+                      onClick={() => startUpdate(desktopUpdate.version)}>
+                      <Icon name="refresh" size={12} /> 重启并安装 v{desktopUpdate.version}
+                    </button>
+                  )}
+                  {desktopUpdate.status === 'installing' && <span>正在退出并安装 v{desktopUpdate.version}…</span>}
+                  {desktopUpdate.status === 'error' && (
+                    <div style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
+                      <span style={{ color: 'var(--warn)' }}>更新失败：{desktopUpdate.message}</span>
+                      <button type="button" className="btn" data-update-retry="" disabled={checking}
+                        onClick={() => startUpdate(latestVersion ?? desktopUpdate.version)}>重试更新</button>
+                    </div>
                   )}
                 </div>
               </div>

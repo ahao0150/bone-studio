@@ -43,6 +43,7 @@ cpSync(DIST, join(APP, 'dist'), { recursive: true });
 copyFileSync(join(ROOT, 'tools', 'desktop', 'main.cjs'), join(APP, 'tools', 'desktop', 'main.cjs'));
 copyFileSync(join(ROOT, 'tools', 'desktop', 'launchGuard.cjs'), join(APP, 'tools', 'desktop', 'launchGuard.cjs'));
 copyFileSync(join(ROOT, 'tools', 'desktop', 'preload.cjs'), join(APP, 'tools', 'desktop', 'preload.cjs'));
+copyFileSync(join(ROOT, 'tools', 'desktop', 'updater.cjs'), join(APP, 'tools', 'desktop', 'updater.cjs'));
 const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 writeFileSync(join(APP, 'package.json'), JSON.stringify({
   name: 'bone-studio-desktop',

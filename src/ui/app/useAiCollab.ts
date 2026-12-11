@@ -368,6 +368,9 @@ export function useAiCollab({
 
       const isMirror = isCollabKey(doc.collabKey);
       const nextSavedSig = isMirror ? doc.savedSignature : historyTopSig(doc);
+      const savedContentSignature = isMirror
+        ? doc.savedContentSignature
+        : computeDocumentSignature(doc.player, nextTex, nextAtlasUrl);
       const nextDirty = isMirror ? true : false;
 
       setDocuments((prev) => prev.map((entry) => (
@@ -377,6 +380,7 @@ export function useAiCollab({
             texture: nextTex,
             atlasUrl: nextAtlasUrl,
             savedSignature: nextSavedSig,
+            savedContentSignature,
             dirty: nextDirty,
           }
           : entry
@@ -428,6 +432,7 @@ export function useAiCollab({
     }
     try {
       ensurePreAiCheckpoint(target.id);
+      const savedContentSignature = computeDocumentSignature(target.player, target.texture, target.atlasUrl);
       const skeleton = JSON.parse(serializeSkeletonData(target.player.doc)) as Record<string, unknown>;
       const image = target.atlasUrl ? await blobToDataUrl(target.atlasUrl) : null;
       const res = await fetch('/api/editor/sync-reply', {
@@ -445,7 +450,7 @@ export function useAiCollab({
       });
       if (res.ok && !isCollabKey(target.collabKey)) {
         const sig = historyTopSig(target);
-        setDocuments((prev) => prev.map((d) => (d.id === target.id ? { ...d, savedSignature: sig, dirty: false } : d)));
+        setDocuments((prev) => prev.map((d) => (d.id === target.id ? { ...d, savedSignature: sig, savedContentSignature, dirty: false } : d)));
       }
     } catch (err) {
       await fetch('/api/editor/sync-reply', {

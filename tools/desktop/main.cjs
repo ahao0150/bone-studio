@@ -14,10 +14,11 @@ if (isMcpLaunchArgv(process.argv)) {
   process.exit(1);
 }
 
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, net, shell } = require('electron');
 const { existsSync, statSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { registerUpdateIpc } = require('./updater.cjs');
 
 const APP_ROOT = join(__dirname, '..', '..');
 let mainWin = null;
@@ -215,6 +216,10 @@ if (!gotLock) {
       }
       serverHandle = handle;
       registerIpc();
+      registerUpdateIpc({
+        app, ipcMain, net, getWindow: () => mainWin,
+        localUrl: handle.url, canInstall: () => !isQuitting,
+      });
       createWindow(serverHandle.url, assets.iconPath);
     } catch (err) {
       dialog.showErrorBox('BoneStudio 启动失败', err instanceof Error ? err.stack || err.message : String(err));

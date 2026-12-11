@@ -1,7 +1,6 @@
 import { Player } from '../../core/player';
 import { decodeDbbin } from '../../core/parse/dbbinDecode';
 import { MESH_DENSITY_THRESHOLDS } from '../../core/meshOutline';
-import { serializeSkeletonData } from '../../core/parse/ske';
 import type { DbTextureAtlasData } from '../../core/types';
 import type { MenuDef, ToolId } from '../chrome';
 
@@ -168,14 +167,18 @@ export interface OpenDocument {
   workspaceName?: string;
   /** 最近一次打开或保存时的骨架+图集指纹，用于判断是否有未保存更改 */
   savedSignature?: string;
+  /** 窗口退出前按当前内容复核，覆盖第一次编辑尚未压入撤销栈的情况。 */
+  savedContentSignature?: string;
   dirty?: boolean;
   /** 桌面版外部工程磁盘路径 */
   externalPath?: string;
 }
 
-export function computeDocumentSignature(player: Player | null, texture: DbTextureAtlasData | null): string {
+export function computeDocumentSignature(
+  player: Player | null, texture: DbTextureAtlasData | null, atlasUrl: string | null,
+): string {
   if (!player) return '';
-  return `${serializeSkeletonData(player.doc)}|${texture ? JSON.stringify(texture) : ''}`;
+  return JSON.stringify([player.doc.raw, texture, atlasUrl]);
 }
 
 /**

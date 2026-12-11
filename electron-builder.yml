@@ -12,6 +12,7 @@ files:
   - "tools/desktop/main.cjs"
   - "tools/desktop/launchGuard.cjs"
   - "tools/desktop/preload.cjs"
+  - "tools/desktop/updater.cjs"
   - "tools/desktop/icon.png"
   - "package.json"
   - "!node_modules/**/*"
@@ -35,12 +36,12 @@ win:
   signAndEditExecutable: false
   artifactName: "BoneStudio-Setup-${version}-${arch}.${ext}"
 nsis:
-  script: tools/desktop/installer.nsi
+  include: tools/desktop/installer.nsh
   installerLanguages:
     - zh_CN
     - en_US
   oneClick: false
-  allowToChangeInstallationDirectory: true
+  menuCategory: BoneStudio
   perMachine: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
