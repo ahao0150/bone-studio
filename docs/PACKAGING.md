@@ -150,3 +150,31 @@ FATAL:gin\v8_initializer.cc:675] Error loading V8 startup snapshot file
 - `7za l release/BoneStudio-Setup-*.exe` 能看到同样的文件清单；包内齐全而目录缺失 = 安装时空间不足。
 - 本安装器的 `/S` 静默模式会返回退出码 2（不安装），请用交互安装；复制 `release/win-unpacked`
   整目录到安装目录也能应急，但没有卸载器。
+
+## 8. NSIS 构建失败：工作区低完整性标签（2026-12-11 实测）
+
+`npm run dist:win` 在 `building target=nsis` 之后报：
+
+```
+⨯ release/BoneStudio-Setup-<ver>-x64.exe process failed ERR_ELECTRON_BUILDER_CANNOT_EXECUTE
+```
+
+`release/` 里留下约 263 KB 的 exe（正常安装包约 122 MB），进程弹窗
+`NSIS Error: Error writing temporary file. Make sure your temp folder is valid.`。
+
+- electron-builder 26 生成主安装包前，会**在输出目录执行一个 uninstaller 生成器**。
+- 本仓库工作区（`D:\work\bone-studio`）的文件带 Windows 低完整性标签；从该目录启动的
+  NSIS 辅助程序写不了临时文件。实测同一个 exe：在工作区启动退出码 2 并弹窗，复制到
+  `%LOCALAPPDATA%` 后启动退出码 0。
+- 与 TEMP/TMP 环境变量无关（换成全新空目录、完整环境都一样失败）。
+
+绕开方式：把输出目录指到 `%LOCALAPPDATA%` 的独立目录，打完再复制回来。
+
+```powershell
+$out = "$env:LOCALAPPDATA\BoneStudio-Release"
+npx electron-builder --win nsis --x64 --config.directories.output="$out"
+Copy-Item "$out\BoneStudio-Setup-*-x64.exe", "$out\BoneStudio-Setup-*-x64.exe.blockmap", "$out\latest.yml" release/ -Force
+```
+
+`latest.yml` 里的 `sha512`/`size` 按 exe 内容生成，复制不会失效；README 的 SHA256 用
+`Get-FileHash <exe> -Algorithm SHA256` 重新算。
