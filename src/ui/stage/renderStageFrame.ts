@@ -25,13 +25,15 @@ import {
   type StageStateSnapshot,
 } from './stageTypes';
 
-export interface RenderStageFrameContext {  player: Player;
+export interface RenderStageFrameContext {
+  player: Player;
   renderer: StageRenderer;
   showBones: boolean;
   state: StageStateSnapshot;
   scale: number;
   pan: { x: number; y: number };
   atlasUrl: string | null;
+  textureReady: boolean;
   alphaMaskReady: boolean;
   hiddenBones: Set<string>;
   lockedSlots: Set<string>;
@@ -107,9 +109,10 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
     outlinePointsRef.current = [];
   }
   const hidden = state.hiddenSlots;
-  let items = player.renderItems();
+  // 隐藏图片仍需更新骨架供拾取和骨片绘制，但不需要生成贴图顶点或采样前后帧。
+  if (state.hideImages) player.applyPose();
+  let items = state.hideImages ? [] : player.renderItems();
   if (hidden.size > 0) items = items.filter((item) => !hidden.has(item.slot));
-  if (state.hideImages) items = [];
   itemsRef.current = items;
   renderer.setCamera(scale, pan.x, pan.y);
   syncView();
@@ -119,7 +122,8 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
   let ghostMeshCount = 0;
   const onionPrevOn = state.onionPrev ?? !!state.onion;
   const onionNextOn = state.onionNext ?? !!state.onion;
-  if ((onionPrevOn || onionNextOn) && !player.playing && !player.setupPose && (player.duration ?? 0) > 0) {
+  if (!state.hideImages && ctx.textureReady && (onionPrevOn || onionNextOn)
+    && !player.playing && !player.setupPose && player.duration > 0) {
     const at = player.position;
     const keep = (list: RenderItem[]) => (hidden.size > 0 ? list.filter((entry) => !hidden.has(entry.slot)) : list);
     const batches: Array<{ key: string; items: RenderItem[] }> = [];
@@ -549,11 +553,11 @@ export function renderStageFrame(ctx: RenderStageFrameContext): number {
   renderer.setAnatomyMode(anatomyMode);
   renderer.render();
   const nextFrameMs = ctx.frameMs * 0.85 + (performance.now() - started) * 0.15;
-  // 统计数字由 StageView 的 rAF 循环节流回传（4Hz）：逐帧 setState 会连带重渲染整棵界面树
 
   if (import.meta.env.DEV) {
     const probeNow = performance.now();
-    if (probeSnapshot && probeNow - probeBuiltAt < PROBE_INTERVAL_MS) {
+    // 停止播放或结束拖拽后可能不再重绘，最后一次必须留下完整快照。
+    if (probeSnapshot && (player.playing || drag) && probeNow - probeBuiltAt < PROBE_INTERVAL_MS) {
       // 走快路径：只刷新轻量字段，重字段沿用上一次（≤200ms 旧值）
       probeSnapshot.fps = Number(fps.toFixed(1));
       probeSnapshot.ms = Number(nextFrameMs.toFixed(2));

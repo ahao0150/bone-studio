@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { Texture } from 'pixi.js';
 import type { AlphaMask } from '../core/alphaHit';
 import type { RenderItem } from '../core/runtime/skeleton';
@@ -54,6 +54,10 @@ export function StageView(props: StageViewProps) {
   const handledScaleRef = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
   const [view, setView] = useState({ scale, panX: 0, panY: 0, w: 0, h: 0 });
+  const needsDraw = useRef(true);
+  const invalidate = useCallback(() => { needsDraw.current = true; }, []);
+  // 每次提交合并到下一帧。只改 ref 的指针交互、纹理解码和画布尺寸变化另行通知。
+  useEffect(invalidate);
 
   const syncView = useCallback(() => {
     const host = hostRef.current;
@@ -197,50 +201,54 @@ export function StageView(props: StageViewProps) {
       renderer.resizeToHost();
       setReady(true);
     });
-    const watch = new ResizeObserver(() => renderer.resizeToHost());
-    watch.observe(host);
+    // 网格连线、权重、轮廓和创建骨骼的预览会直接写 ref，不一定触发 React 更新。
+    const events = ['pointerdown', 'pointerup', 'pointercancel', 'pointerleave', 'contextmenu', 'webglcontextrestored'];
+    const onMove = () => {
+      const tool = stateRef.current.tool;
+      if (dragRef.current || tool.startsWith('mesh') || tool === 'weight') invalidate();
+    };
+    host.addEventListener('pointermove', onMove, true);
+    for (const event of events) host.addEventListener(event, invalidate, true);
     return () => {
       disposed = true;
-      watch.disconnect();
+      host.removeEventListener('pointermove', onMove, true);
+      for (const event of events) host.removeEventListener(event, invalidate, true);
       setReady(false);
       rendererRef.current = null;
       renderer.destroy();
     };
     // 后端偏好 / 高性能渲染只在 init 时生效：改设置就重建渲染器（纹理在 then 里重新绑定）
-  }, [rendererPreference, highPerformance]);
+  }, [rendererPreference, highPerformance, invalidate]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let cancelled = false;
-    if (!atlasUrl) {
-      textureRef.current = null;
-      alphaMaskRef.current = null;
-      return;
-    }
-    // 切文档时先断开旧图集：新纹理到位前不画，避免用错配的图集把新文档画成碎块
+    // 切换文档时同时清掉旧图集和旧拾取遮罩，包括没有图集的新文档。
     textureRef.current = null;
+    alphaMaskRef.current = null;
     rendererRef.current?.setTexture(null, 1, 1);
+    if (!atlasUrl) return;
     void loadAlphaMask(atlasUrl).then((mask) => {
-      if (!cancelled) alphaMaskRef.current = mask;
+      if (cancelled) return;
+      alphaMaskRef.current = mask;
+      invalidate();
     });
     void loadTexture(atlasUrl, Boolean(pma)).then((texture) => {
       if (cancelled || !texture) return;
       textureRef.current = texture;
-      const renderer = rendererRef.current;
-      if (renderer) renderer.setTexture(texture, texture.width, texture.height);
+      rendererRef.current?.setTexture(texture, texture.width, texture.height);
+      invalidate();
     });
     return () => { cancelled = true; };
-  }, [atlasUrl, pma]);
+  }, [atlasUrl, pma, invalidate]);
 
-  const fit = useCallback((target?: Player | null) => {
-    const current = target ?? stateRef.current.player;
+  useEffect(() => {
     const host = hostRef.current;
-    if (!host || !current) return;
-    const items = current.renderItems();
+    if (!host || !player) return;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (const item of items) {
+    for (const item of player.renderItems()) {
       for (let i = 0; i < item.positions.length; i += 2) {
         minX = Math.min(minX, item.positions[i]);
         maxX = Math.max(maxX, item.positions[i]);
@@ -248,26 +256,32 @@ export function StageView(props: StageViewProps) {
         maxY = Math.max(maxY, item.positions[i + 1]);
       }
     }
-    const width = host.clientWidth || 640;
-    const height = host.clientHeight || 480;
-    if (!Number.isFinite(minX) || maxX - minX <= 0 || maxY - minY <= 0) {
-      panRef.current = { x: width / 2, y: height / 2 };
-      handledScaleRef.current = 1;
-      prevScaleRef.current = 1;
-      onScaleChange(1);
-      return;
-    }
-    const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.min(width / (maxX - minX), height / (maxY - minY)) * 0.82));
-    panRef.current = {
-      x: width / 2 - ((minX + maxX) / 2) * next,
-      y: height / 2 - ((minY + maxY) / 2) * next,
+    // 只记住点「适应窗口」时的取景范围。手动平移或缩放会替换 pan，之后保留用户的视角。
+    const hasBounds = Number.isFinite(minX) && maxX > minX && maxY > minY;
+    let fittedPan = panRef.current;
+    const fit = () => {
+      const width = host.clientWidth, height = host.clientHeight;
+      if (width < 2 || height < 2 || panRef.current !== fittedPan) return;
+      const ratio = Math.min(width / (maxX - minX), height / (maxY - minY));
+      const next = hasBounds ? Math.max(MIN_SCALE, Math.min(MAX_SCALE, ratio * 0.82)) : 1;
+      fittedPan = {
+        x: (width - (hasBounds ? (minX + maxX) * next : 0)) / 2,
+        y: (height - (hasBounds ? (minY + maxY) * next : 0)) / 2,
+      };
+      panRef.current = fittedPan;
+      handledScaleRef.current = next;
+      prevScaleRef.current = next;
+      onScaleChange(next);
     };
-    handledScaleRef.current = next;
-    prevScaleRef.current = next;
-    onScaleChange(next);
-  }, [onScaleChange]);
-
-  useEffect(() => { fit(); }, [fitToken, fit, player]);
+    fit();
+    const watch = new ResizeObserver(() => {
+      rendererRef.current?.resizeToHost();
+      fit();
+      invalidate();
+    });
+    watch.observe(host);
+    return () => watch.disconnect();
+  }, [fitToken, player, onScaleChange, invalidate]);
 
   useEffect(() => {
     const prev = prevScaleRef.current;
@@ -328,59 +342,39 @@ export function StageView(props: StageViewProps) {
     let last = performance.now();
     let fps = 0;
     let frameMs = 0;
-    // 统计数字只以 4Hz 回流到 React：每帧 setState 会让整棵界面树（面板/场景树/时间轴）
-    // 跟着 60Hz 重渲染，320 骨骼时这项比渲染本身还贵（实测 196ms/帧 → 约 26ms/帧）。
+    let lastPosition = NaN;
+    let wasPlaying = false;
     let statsAt = -Infinity;
+    overlaySigRef.current = frameBorderSigRef.current = 'reset';
     const tick = () => {
       // 渲染器可能在重建（切 GPU 后端 / 高性能开关）期间被销毁：这一帧直接让位，由新实例接管
       if (!renderer.isAlive()) return;
       const now = performance.now();
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      fps = fps * 0.9 + (1 / Math.max(dt, 1e-3)) * 0.1;
+      // 保留轻量时钟，暂停时跳过姿态计算、洋葱皮采样和 GPU 提交。停播末帧仍要绘制。
+      raf = requestAnimationFrame(tick);
+      if (!needsDraw.current && !player.playing && !wasPlaying && player.position === lastPosition) return;
+      needsDraw.current = false;
+      wasPlaying = player.playing;
       player.step(dt);
+      lastPosition = player.position;
+      // 帧率只统计连续播放，避免待机时把浏览器回调频率显示成实际渲染帧率。
+      const stopped = !player.playing && fps > 0;
+      const rate = 1 / Math.max(dt, 1e-3);
+      fps = !player.playing ? 0 : fps > 0 ? fps * 0.9 + rate * 0.1 : rate;
       frameMs = renderStageFrame({
-        player,
-        renderer,
-        showBones,
-        state: stateRef.current,
-        scale: scaleRef.current,
-        pan: panRef.current,
-        atlasUrl: atlasUrlRef.current,
-        alphaMaskReady: alphaMaskRef.current != null,
-        hiddenBones: hiddenBonesRef.current,
-        lockedSlots: lockedSlotsRef.current,
-        selectedSlots: selectedSlotsRef.current,
-        hoverBone: hoverBoneRef.current,
-        hoverSlot: hoverSlotRef.current,
-        externalHover: externalHoverRef.current,
-        anatomyMode: anatomyRef.current,
-        marquee: marqueeRef.current,
-        selectedMeshVertices: selectedMeshVerticesRef.current,
-        drag: dragRef.current,
-        outlinePick: outlinePickRef.current,
-        createPreview: createPreview.current,
-        createFrom: createFrom.current,
-        itemsRef,
-        outlinePointsRef,
-        frameBorderSigRef,
-        frameEdgeCountRef,
-        weightVertexRef,
-        hoverWeightRef,
-        weightPieCountRef,
-        overlaySigRef,
-        meshMarqueeRef,
-        cursorWorldRef,
-        hoverEdgeRef,
-        hoverUserEdgeRef,
-        hoverMeshVertexRef,
-        connectTargetRef,
-        pendingVertexRef,
-        syncView,
-        fps,
-        frameMs,
+        player, renderer, showBones, state: stateRef.current, scale: scaleRef.current, pan: panRef.current,
+        atlasUrl: atlasUrlRef.current, textureReady: !!textureRef.current, alphaMaskReady: !!alphaMaskRef.current,
+        hiddenBones: hiddenBonesRef.current, lockedSlots: lockedSlotsRef.current, selectedSlots: selectedSlotsRef.current,
+        hoverBone: hoverBoneRef.current, hoverSlot: hoverSlotRef.current, externalHover: externalHoverRef.current,
+        anatomyMode: anatomyRef.current, marquee: marqueeRef.current, selectedMeshVertices: selectedMeshVerticesRef.current,
+        drag: dragRef.current, outlinePick: outlinePickRef.current, createPreview: createPreview.current, createFrom: createFrom.current,
+        itemsRef, outlinePointsRef, frameBorderSigRef, frameEdgeCountRef, weightVertexRef, hoverWeightRef, weightPieCountRef,
+        overlaySigRef, meshMarqueeRef, cursorWorldRef, hoverEdgeRef, hoverUserEdgeRef, hoverMeshVertexRef,
+        connectTargetRef, pendingVertexRef, syncView, fps, frameMs,
       });
-      if (now - statsAt >= 150) {
+      if (now - statsAt >= 150 || stopped || (!player.playing && !dragRef.current)) {
         statsAt = now;
         const hud = {
           items: itemsRef.current.length,
@@ -392,11 +386,10 @@ export function StageView(props: StageViewProps) {
         publishStageHud(hud);
         stateRef.current.onStats?.(hud);
       }
-      raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [ready, player, showBones, selectedBone, syncView]);
+  }, [ready, player, showBones, syncView]);
 
   const outlineGizmoPos = (() => {
     if (!outlinePick) return null;

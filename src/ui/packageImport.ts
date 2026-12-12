@@ -11,6 +11,7 @@
  */
 import type { DbArmatureData, DbTextureAtlasData } from '../core/types';
 import { remapArmatureRegionNames } from '../core/armatureEdit';
+import { extractSpineRegion } from '../core/import/spineAtlasImage';
 import { packAtlas, serializeTextureAtlas, type AtlasSource } from '../core/export/atlas';
 import type { SpineJson } from '../core/import/spineCommon';
 import type { readSpineFile } from './spineFileImport';
@@ -27,6 +28,39 @@ import { attachRelativePath, extractProjectLibraryDirs, getRelativePath } from '
 import { decodeImageFileInBrowser, encodePngInBrowser } from './pngBrowser';
 
 export type ParsedAtlas = TextureAtlas;
+
+/** 多个来源在舞台上共用一张图。编辑器把分组随纹理 JSON 保存，切片仍按实际名称拾取。 */
+export interface LibraryGroup { name: string; regions: string[] }
+type LibraryTexture = DbTextureAtlasData & { libraryGroups?: LibraryGroup[] };
+
+export function libraryGroupsFor(
+  texture: LibraryTexture | null, regions: Iterable<string>, fallback?: string,
+): LibraryGroup[] {
+  const remaining = new Set(regions);
+  const groups: LibraryGroup[] = [];
+  if (Array.isArray(texture?.libraryGroups)) {
+    for (const group of texture.libraryGroups) {
+      if (typeof group?.name !== 'string' || !group.name || !Array.isArray(group.regions)) continue;
+      const names = group.regions.filter((name) => remaining.delete(name));
+      if (names.length) groups.push({ name: group.name, regions: names });
+    }
+  }
+  if (remaining.size) {
+    const stem = shortName(texture?.imagePath || '').replace(/\.[^.]+$/, '');
+    const name = fallback || (groups.length ? '散图' : stem || texture?.name || '图集');
+    const existing = groups.find((group) => group.name === name);
+    if (existing) existing.regions.push(...remaining);
+    else groups.push({ name, regions: [...remaining] });
+  }
+  return groups;
+}
+
+/** 普通图片或舞台拖放重排了坐标，原切片的所属分组仍然有效。 */
+export function inheritLibraryGroups(next: LibraryTexture, previous: LibraryTexture | null) {
+  if (previous?.libraryGroups && !next.libraryGroups) {
+    next.libraryGroups = libraryGroupsFor(previous, next.SubTexture.map((region) => region.name));
+  }
+}
 
 export type ImportPackageFormat = 'db-json' | 'db-bin' | 'db-proj' | 'bonestudio' | 'spine' | 'zip' | 'unknown';
 
@@ -251,7 +285,9 @@ function matchDbprojTextures(
 
   for (const texEntry of state.textures) {
     const available = state.images.filter((img) => !usedImages.has(img));
-    const img = findMatchingImage(available, texEntry.data.imagePath, texEntry.file, false);
+    const path = texEntry.data.imagePath || shortName(texEntry.file.name).replace(/\.json$/i, '.png');
+    const img = findMatchingImage(available, path, texEntry.file, false)
+      ?? (!texEntry.data.imagePath && state.textures.length === 1 && available.length === 1 ? available[0] : null);
     if (img) {
       usedImages.add(img);
       matchedAtlases.push({ file: texEntry.file, data: texEntry.data, image: img });
@@ -263,48 +299,72 @@ function matchDbprojTextures(
 }
 
 async function buildCombinedAtlas(
-  matchedAtlases: Array<{ file: File; data: DbTextureAtlasData; image: File }>,
+  matchedAtlases: Array<{ file?: File; data: DbTextureAtlasData; image: Blob; renamed?: Map<string, string> }>,
   looseImages: File[],
   atlasName: string,
   libraryDirs: string[],
   wantedDisplays: Set<string>,
   codecs: ImageCodecs = { decodeImage: decodeImageFileInBrowser, encodePng: encodePngInBrowser },
-): Promise<{ texture: DbTextureAtlasData; imageBlob: Blob } | null> {
+  skeleton?: Record<string, unknown>,
+): Promise<{ texture: LibraryTexture; imageBlob: Blob } | null> {
   if (matchedAtlases.length === 0 && looseImages.length === 0) return null;
   if (matchedAtlases.length === 1 && looseImages.length === 0) {
-    return { texture: matchedAtlases[0].data, imageBlob: matchedAtlases[0].image };
+    const { data, image, file } = matchedAtlases[0];
+    const label = file && shortName(file.name).replace(/\.json$/i, '');
+    const libraryGroups = libraryGroupsFor(data, data.SubTexture.map((s) => s.name), label);
+    return { texture: { ...data, libraryGroups }, imageBlob: image };
   }
 
   const usedNames = new Set<string>();
+  const usedGroups = new Set<string>();
+  const libraryGroups: LibraryGroup[] = [];
   const sources: AtlasSource[] = [];
   const rasters = new Map<string, RasterImage>();
 
   for (const entry of matchedAtlases) {
     const pageRaster = await codecs.decodeImage(entry.image);
     const parsed = parseTextureAtlas(entry.data);
-    for (const region of parsed.regions) {
-      if (usedNames.has(region.name)) continue;
-      usedNames.add(region.name);
-      const cw = Math.max(1, Math.min(region.width, pageRaster.width - region.x));
-      const ch = Math.max(1, Math.min(region.height, pageRaster.height - region.y));
-      sources.push({
-        name: region.name,
-        width: cw,
-        height: ch,
-        frameX: region.frameX,
-        frameY: region.frameY,
-        frameWidth: region.frameWidth,
-        frameHeight: region.frameHeight,
-      });
-      rasters.set(region.name, cropRaster(pageRaster, region.x, region.y, cw, ch));
+    const label = entry.file && shortName(entry.file.name).replace(/\.json$/i, '');
+    const renamed = entry.renamed ?? new Map<string, string>();
+    for (const source of libraryGroupsFor(entry.data, parsed.byName.keys(), label)) {
+      const group = { name: allocateRegionName(usedGroups, source.name), regions: [] as string[] };
+      libraryGroups.push(group);
+      for (const original of source.regions) {
+        const region = parsed.byName.get(original)!;
+        const name = allocateRegionName(usedNames, original);
+        if (name !== original) renamed.set(original, name);
+        group.regions.push(name);
+        const { x, y, width, height, frameX, frameY, frameWidth, frameHeight } = region;
+        const swapped = region.rotate === 90 || region.rotate === 270;
+        if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0
+          || x + (swapped ? height : width) > pageRaster.width || y + (swapped ? width : height) > pageRaster.height) {
+          throw new Error(`图集「${group.name}」的切片「${original}」超出图片范围`);
+        }
+        sources.push({ name, width, height, frameX, frameY, frameWidth, frameHeight });
+        rasters.set(name, region.rotate || entry.data.pma
+          ? extractSpineRegion(pageRaster, { ...region, frameX: 0, frameY: 0, frameWidth: width, frameHeight: height }, entry.data.pma)
+          : cropRaster(pageRaster, x, y, width, height));
+      }
+    }
+    // .dbproj 可用 textureName 区分不同图集的同名显示对象。无明确来源的引用沿用首份图集。
+    if (label && renamed.size && Array.isArray(skeleton?.armature)) {
+      for (const arm of skeleton.armature as DbArmatureData[]) {
+        for (const skin of arm.skin ?? []) for (const slot of skin.slot ?? []) for (const display of slot.display ?? []) {
+          if (!('textureName' in display) || typeof display.textureName !== 'string') continue;
+          if (shortName(display.textureName).replace(/\.json$/i, '') !== label) continue;
+          const replacement = renamed.get(display.path || display.name || '');
+          if (replacement) display.path = replacement;
+        }
+      }
     }
   }
 
   for (const imgFile of looseImages) {
-    const regionName = resolveLooseImageRegionName(imgFile, libraryDirs, wantedDisplays);
-    if (usedNames.has(regionName)) continue;
+    const regionName = allocateRegionName(usedNames, resolveLooseImageRegionName(imgFile, libraryDirs, wantedDisplays));
     const raster = await codecs.decodeImage(imgFile);
-    usedNames.add(regionName);
+    let loose = libraryGroups.find((group) => group.name === '散图');
+    if (!loose) { loose = { name: '散图', regions: [] }; libraryGroups.push(loose); }
+    loose.regions.push(regionName);
     sources.push({ name: regionName, width: raster.width, height: raster.height });
     rasters.set(regionName, raster);
   }
@@ -323,7 +383,28 @@ async function buildCombinedAtlas(
   const safeName = atlasName || 'atlas';
   const json = serializeTextureAtlas(packed, { imagePath: `${safeName}_tex.png`, name: safeName });
   const imageBlob = await codecs.encodePng(page);
-  return { texture: json, imageBlob };
+  return { texture: { ...json, libraryGroups }, imageBlob };
+}
+
+/** 资源窗口一次导入所有散图与配对的纹理，完整校验后才交给调用方替换当前图集。 */
+export async function loadLibraryAssets(
+  files: File[], base: { data: DbTextureAtlasData; image: Blob } | null, codecs?: ImageCodecs,
+) {
+  const state = await analyzeFiles(files);
+  if (state.errors.length) throw new Error(state.errors[0]);
+  const invalid = state.fileRoles.find((entry) => entry.role !== 'image' && entry.role !== 'texture');
+  if (invalid) throw new Error(`${invalid.name} 不是图片或纹理 JSON`);
+  const { matchedAtlases, looseImages } = matchDbprojTextures(state, null, {});
+  const missing = state.textures.find((tex) => !matchedAtlases.some((item) => item.file === tex.file));
+  if (missing) throw new Error(`请同时选择 ${missing.file.name} 配套的图片 ${missing.data.imagePath || missing.file.name.replace(/\.json$/i, '.png')}`);
+  const combined = await buildCombinedAtlas(
+    base ? [base, ...matchedAtlases] : matchedAtlases, looseImages, base?.data.name || 'atlas', [], new Set(), codecs,
+  );
+  const old = new Set(base?.data.SubTexture.map((item) => item.name));
+  const added = combined?.texture.libraryGroups?.flatMap((group) => group.regions.filter((name) => !old.has(name)));
+  if (!combined || !added?.length) throw new Error('没有可导入的图片或切片');
+  if (base?.data.imagePath) combined.texture.imagePath = base.data.imagePath;
+  return { ...combined, added };
 }
 
 async function analyzeFiles(inputFiles: File[]): Promise<AnalyzedPackage> {
@@ -566,6 +647,20 @@ function selectPrimary(state: AnalyzedPackage): {
   if (state.dbbin || state.dbJson) {
     const isBin = Boolean(state.dbbin);
     const chosen = state.dbbin ?? state.dbJson!;
+    if (state.textures.length > 1) {
+      const { matchedAtlases } = matchDbprojTextures(state, null, chosen.skeleton);
+      for (const tex of state.textures) {
+        if (!matchedAtlases.some((item) => item.file === tex.file)) {
+          extraWarnings.push(`${tex.file.name} 缺少配套图片 ${tex.data.imagePath || ''}`);
+        }
+      }
+      return {
+        innerFormat: isBin ? 'db-bin' : 'db-json', primaryFile: chosen.file,
+        armatureNames: armatureNamesOf(chosen.skeleton), hasTexture: matchedAtlases.length > 0,
+        textureSummary: `${matchedAtlases.length} 份图集（共 ${matchedAtlases.reduce((n, a) => n + a.data.SubTexture.length, 0)} 个切片）`,
+        imageSummary: `${matchedAtlases.length} 张贴图`, extraWarnings,
+      };
+    }
     const tex = state.texture?.data ?? null;
     const img = findMatchingImage(state.images, tex?.imagePath);
     if (!tex && !img) {
@@ -760,7 +855,7 @@ export async function loadImportPackage(
     const initialArmature = rawInitial && armatures.includes(rawInitial) ? rawInitial : undefined;
     const { matchedAtlases, looseImages, wantedDisplays, libraryDirs } = matchDbprojTextures(state, project, skeleton);
     const combined = (matchedAtlases.length > 0 || looseImages.length > 0)
-      ? await buildCombinedAtlas(matchedAtlases, looseImages, projectName, libraryDirs, wantedDisplays, options.codecs)
+      ? await buildCombinedAtlas(matchedAtlases, looseImages, projectName, libraryDirs, wantedDisplays, options.codecs, skeleton)
       : null;
     const texture = combined?.texture ?? null;
     const imageBlob = combined?.imageBlob ?? null;
@@ -783,10 +878,15 @@ export async function loadImportPackage(
 
   if (state.dbbin || state.dbJson) {
     const chosen = state.dbbin ?? state.dbJson!;
-    const texture = state.texture?.data ?? null;
-    const imageFile = findMatchingImage(state.images, texture?.imagePath);
     const armatures = armatureNamesOf(chosen.skeleton);
     const docName = typeof chosen.skeleton.name === 'string' ? chosen.skeleton.name : armatures[0];
+    const projectName = deriveProjectName(chosen.file.name, docName);
+    const multi = state.textures.length > 1;
+    const combined = multi ? await buildCombinedAtlas(
+      matchDbprojTextures(state, null, chosen.skeleton).matchedAtlases, [], projectName, [], new Set(), options.codecs, chosen.skeleton,
+    ) : null;
+    const texture = multi ? combined?.texture ?? null : state.texture?.data ?? null;
+    const imageFile = multi ? combined?.imageBlob ?? null : findMatchingImage(state.images, texture?.imagePath);
     return {
       format,
       formatLabel,
@@ -794,7 +894,7 @@ export async function loadImportPackage(
       texture,
       imageBlob: imageFile,
       imageUrl: makeUrl(imageFile),
-      projectName: deriveProjectName(chosen.file.name, docName),
+      projectName,
       armatureNames: armatures,
       warnings,
     };
@@ -852,6 +952,7 @@ function allocateRegionName(used: Set<string>, wanted: string): string {
  */
 export async function mergeIncomingTextureAtlas(params: {
   currentAtlas: ParsedAtlas | null;
+  currentTexture?: DbTextureAtlasData | null;
   currentAtlasUrl: string | null;
   incomingTexture: DbTextureAtlasData;
   incomingImage: Blob;
@@ -864,70 +965,23 @@ export async function mergeIncomingTextureAtlas(params: {
 }> {
   const { currentAtlas, currentAtlasUrl, incomingTexture, incomingImage, incomingArmatures } = params;
 
-  const baseRaster: RasterImage | null = (currentAtlas && currentAtlasUrl)
-    ? await decodeImageFileInBrowser(await (await fetch(currentAtlasUrl)).blob())
-    : null;
-  const incomingRaster = await decodeImageFileInBrowser(incomingImage);
-  const incomingParsed = parseTextureAtlas(incomingTexture);
-
-  const usedNames = new Set<string>();
-  const sources: AtlasSource[] = [];
-  const rasters = new Map<string, RasterImage>();
   const renamedRegions = new Map<string, string>();
-
-  if (currentAtlas && baseRaster) {
-    for (const region of currentAtlas.regions) {
-      usedNames.add(region.name);
-      sources.push({
-        name: region.name,
-        width: region.width,
-        height: region.height,
-        frameX: region.frameX,
-        frameY: region.frameY,
-        frameWidth: region.frameWidth,
-        frameHeight: region.frameHeight,
-      });
-      rasters.set(region.name, cropRaster(baseRaster, region.x, region.y, region.width, region.height));
-    }
+  const pages = [];
+  if (currentAtlas && currentAtlasUrl) {
+    const data = params.currentTexture ?? {
+      name: currentAtlas.name, imagePath: currentAtlas.imagePath, SubTexture: currentAtlas.regions,
+    };
+    pages.push({ data, image: await (await fetch(currentAtlasUrl)).blob() });
   }
-
-  for (const region of incomingParsed.regions) {
-    const finalName = allocateRegionName(usedNames, region.name);
-    if (finalName !== region.name) {
-      renamedRegions.set(region.name, finalName);
-    }
-    sources.push({
-      name: finalName,
-      width: region.width,
-      height: region.height,
-      frameX: region.frameX,
-      frameY: region.frameY,
-      frameWidth: region.frameWidth,
-      frameHeight: region.frameHeight,
-    });
-    rasters.set(finalName, cropRaster(incomingRaster, region.x, region.y, region.width, region.height));
-  }
-
+  pages.push({ data: incomingTexture, image: incomingImage, renamed: renamedRegions });
+  const combined = await buildCombinedAtlas(pages, [], currentAtlas?.name || incomingTexture.name || 'atlas', [], new Set());
+  if (!combined) throw new Error('图集中没有可合并的切片');
   if (renamedRegions.size > 0) {
     remapArmatureRegionNames(incomingArmatures, renamedRegions);
   }
 
-  const packed = packAtlas(sources, { maxWidth: 2048, padding: 2 });
-  const page: RasterImage = {
-    width: Math.max(1, packed.width),
-    height: Math.max(1, packed.height),
-    rgba: new Uint8Array(Math.max(1, packed.width) * Math.max(1, packed.height) * 4),
-  };
-  for (const placement of packed.placements) {
-    const sprite = rasters.get(placement.name);
-    if (sprite) blitRaster(page, sprite, placement.x, placement.y);
-  }
-
-  const json = serializeTextureAtlas(packed, {
-    imagePath: currentAtlas?.imagePath || incomingTexture.imagePath || 'atlas_tex.png',
-    name: currentAtlas?.name || incomingTexture.name || 'atlas',
-  });
-  const pngBlob = await encodePngInBrowser(page);
+  const { texture: json, imageBlob: pngBlob } = combined;
+  json.imagePath = currentAtlas?.imagePath || incomingTexture.imagePath || 'atlas_tex.png';
 
   return {
     atlas: parseTextureAtlas(json),

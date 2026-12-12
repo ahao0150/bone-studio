@@ -7,8 +7,9 @@
  *   - 切片行悬停 1 秒后弹跟随鼠标的浮动大图（官方 `Timer(1000,1)` + `SHOW_TIP_IMAGE`，只对资源叶子生效）；
  *   - 切片行可拖到舞台：骨骼工程加入插槽、序列帧工程追加一帧。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
+import type { LibraryGroup } from './packageImport';
 
 /** 切片在图集里的像素矩形（只取渲染需要的四个字段） */
 export interface RegionRect { x: number; y: number; width: number; height: number }
@@ -30,6 +31,8 @@ export const REGION_DRAG_MIME = 'application/x-bone-studio-region';
  * 图集的切片动辄几十个（FramesAnimation 一个元件 58 个），自动全展开会把树冲垮。
  */
 const expandOnly = (name: string) => new Set([`arm:${name}`]);
+const atlasKey = (armature: string, group: LibraryGroup, index: number) =>
+  index === 0 ? `atlas:${armature}` : `atlas:${armature}:${group.name}`;
 
 export interface SymbolNode {
   name: string;
@@ -73,14 +76,13 @@ export function SlicePreview({ name, x, y, atlasUrl, regionRects }: {
 }
 
 export function SymbolLibraryTree({
-  armatures, current, atlasName, regions, highlight,
+  armatures, current, groups, highlight,
   onSelect, onAddFrame, onHighlight, atlasUrl, regionRects, usedRegions,
   selectedNode, onSelectNode,
 }: {
   armatures: SymbolNode[];
   current: string;
-  atlasName: string | null;
-  regions: string[];
+  groups: LibraryGroup[];
   highlight: string | null;
   onSelect: (name: string) => void;
   onAddFrame: (armature: string, image: string) => void;
@@ -105,6 +107,36 @@ export function SymbolLibraryTree({
     setOpen(expandOnly(current));
   }, [current]);
 
+  const tree = useRef<HTMLDivElement>(null);
+  const previous = useRef({ current, groups, highlight: null as string | null });
+  const pendingLocate = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = { current, groups, highlight };
+    if (!highlight || !current || !groups.some((group) => group.regions.includes(highlight))) return;
+    if (last.current === current && last.highlight === highlight
+      && last.groups.some((group) => group.regions.includes(highlight))) return;
+    // 展开本次导入的新分组和目标切片所在的分组，不打断其他分组的手动折叠状态。
+    const known = new Set(last.groups.map((group) => group.name));
+    setOpen((prev) => {
+      const next = new Set(prev).add(`arm:${current}`).add(`lib:${current}`);
+      groups.forEach((group, index) => {
+        if (!known.has(group.name) || group.regions.includes(highlight)) next.add(atlasKey(current, group, index));
+      });
+      return next;
+    });
+    pendingLocate.current = `img:${current}:${highlight}`;
+  }, [current, groups, highlight]);
+  // 展开是下一次提交才进 DOM，这一帧找不到节点就留着，等节点出现再滚。
+  useLayoutEffect(() => {
+    const key = pendingLocate.current;
+    if (!key) return;
+    const node = tree.current?.querySelector(`[data-library-node="${CSS.escape(key)}"]`);
+    if (!(node instanceof HTMLElement)) return;
+    pendingLocate.current = null;
+    node.scrollIntoView({ block: 'nearest' });
+  });
+
   const openOnly = (name: string) => {
     setOpen(expandOnly(name));
     onSelect(name);
@@ -125,7 +157,7 @@ export function SymbolLibraryTree({
     if (previewTimer.current) { clearTimeout(previewTimer.current); previewTimer.current = null; }
     setPreview(null);
   }, []);
-  useEffect(() => cancelPreview, [cancelPreview]);
+  useEffect(() => cancelPreview, [cancelPreview, atlasUrl, current]);
 
   // 图集整图：预载一份 `HTMLImageElement`，拖拽开始时同步裁出切片当幽灵图（dragstart 里不能异步）。
   const atlasImg = useRef<HTMLImageElement | null>(null);
@@ -237,11 +269,10 @@ export function SymbolLibraryTree({
   );
 
   return (
-    <div className="tree" data-symbol-library="">
+    <div ref={tree} className="tree" data-symbol-library="">
       {armatures.map((arm) => {
         const armKey = `arm:${arm.name}`;
         const libKey = `lib:${arm.name}`;
-        const atlasKey = `atlas:${arm.name}`;
         const expanded = open.has(armKey);
         return (
           <div key={arm.name}>
@@ -263,25 +294,19 @@ export function SymbolLibraryTree({
               onActivate: () => openOnly(arm.name),
             })}
             {expanded && row(libKey, 1, 'library', { branch: true, icon: 'folder', onActivate: () => toggle(libKey) })}
-            {expanded && open.has(libKey) && (
-              atlasName
-                ? row(atlasKey, 2, atlasName, { branch: true, icon: 'layers', onActivate: () => toggle(atlasKey) })
-                : <div className="hint" style={{ paddingLeft: 36 }}>没有图集</div>
-            )}
-            {expanded && open.has(libKey) && open.has(atlasKey) && regions.map((name) => row(
-              `img:${arm.name}:${name}`,
-              3,
-              name,
-              {
-                selected: name === highlight,
-                add: arm.sheet,
-                icon: 'image',
-                used: usedRegions.has(name),
-                region: name,
-                onOpen: () => (arm.sheet ? onAddFrame(arm.name, name) : onHighlight(name)),
-                onActivate: () => onHighlight(name),
-              },
-            ))}
+            {expanded && open.has(libKey) && (groups.length ? groups.map((group, index) => {
+              const key = atlasKey(arm.name, group, index);
+              return (
+                <div key={key} data-library-group={group.name}>
+                  {row(key, 2, group.name, { branch: true, icon: 'layers', onActivate: () => toggle(key) })}
+                  {open.has(key) && group.regions.map((name) => row(`img:${arm.name}:${name}`, 3, name, {
+                    add: arm.sheet, icon: 'image', used: usedRegions.has(name), region: name,
+                    onOpen: () => (arm.sheet ? onAddFrame(arm.name, name) : onHighlight(name)),
+                    onActivate: () => onHighlight(name),
+                  }))}
+                </div>
+              );
+            }) : <div className="hint" style={{ paddingLeft: 36 }}>没有图集</div> )}
           </div>
         );
       })}

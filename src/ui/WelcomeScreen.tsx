@@ -3,7 +3,7 @@
  *   - 左侧导航：本地工作区 / AI 协作工程 / 内置示例 / AI · MCP 中心 + 底部工作区路径与引擎徽标
  *   - 右侧主区：搜索过滤 + 快捷创作工具栏 + 16:10 预览卡片网格（支持悬停播放、资源管理器打开、复制、重命名、删除）
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type HTMLAttributes, type KeyboardEvent } from 'react';
 import type { RecentEntry } from '../core/project/settings';
 import { coverKey } from '../core/project/covers';
 import { Icon } from './icons';
@@ -66,32 +66,42 @@ function isBlankCover(image: HTMLImageElement): boolean {
   }
 }
 
-/** 封面：静止时显示封面图，`playing` 时取第一个动画的帧序列循环播放。 */
-function Cover({ url, label, playing, load }: { url?: string; label: string; playing: boolean; load?: () => ReturnType<PreviewAnimation> }) {
+/** 鼠标短暂经过不启动离屏渲染，离开后取消等待或播放。 */
+function Cover({ url, label, kind, load }: {
+  url?: string; label: string; kind?: Parameters<PreviewAnimation>[0]; load?: PreviewAnimation;
+}) {
   const [anim, setAnim] = useState<{ frames: string[]; interval: number } | null>(null);
   const [frame, setFrame] = useState(0);
   const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState<string>();
   useEffect(() => {
-    if (!playing || !load) { setFrame(0); return; }
+    setAnim(null);
+    setLoading(false);
+    if (!load || !kind) return;
     let alive = true;
     let timer = 0;
-    setLoading(!anim);
-    void load().then((result) => {
-      if (!alive) return;
-      setLoading(false);
-      setAnim(result);
-      if (!result) return;
-      timer = window.setInterval(() => setFrame((index) => (index + 1) % result.frames.length), result.interval);
-    });
-    return () => { alive = false; window.clearInterval(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, load]);
-  const shown = playing && anim ? anim.frames[frame % anim.frames.length] : url;
+    const delay = window.setTimeout(() => {
+      setLoading(true);
+      void load(kind, label).then((result) => {
+        if (!alive) return;
+        setLoading(false);
+        if (!result?.frames.length) return;
+        setAnim(result);
+        setFrame(0);
+        timer = window.setInterval(() => setFrame((index) => (index + 1) % result.frames.length), result.interval);
+      }).catch(() => { if (alive) setLoading(false); });
+    }, 160);
+    return () => {
+      alive = false;
+      window.clearTimeout(delay);
+      window.clearInterval(timer);
+    };
+  }, [kind, label, load]);
+  const shown = anim ? anim.frames[frame] : url;
   return (
-    <div className="wl-cover" data-welcome-playing={playing && anim ? '' : undefined}>
+    <div className="wl-cover" data-welcome-playing={anim ? '' : undefined}>
       {shown && shown !== unavailable ? (
-        <img src={shown} alt={label} draggable={false} onError={() => setUnavailable(shown)}
+        <img src={shown} alt={label} loading="lazy" decoding="async" draggable={false} onError={() => setUnavailable(shown)}
           onLoad={(event) => { if (shown === url && isBlankCover(event.currentTarget)) setUnavailable(shown); }} />
       ) : (
         <span className="wl-cover-empty" data-welcome-cover-empty="">
@@ -99,8 +109,21 @@ function Cover({ url, label, playing, load }: { url?: string; label: string; pla
           无预览
         </span>
       )}
-      {playing && loading && <span className="wl-cover-badge">载入动画…</span>}
-      {playing && anim && <span className="wl-cover-badge">▶ 预览</span>}
+      {loading && <span className="wl-cover-badge">载入动画…</span>}
+      {anim && <span className="wl-cover-badge"><Icon name="play" size={11} />预览</span>}
+    </div>
+  );
+}
+
+/** 悬停状态只属于当前卡片，避免整个工作区列表随指针移动重新渲染。 */
+function PreviewCard({ kind, name, cover, onPreview, children, ...props }: HTMLAttributes<HTMLDivElement> & {
+  kind: Parameters<PreviewAnimation>[0]; name: string; cover?: string; onPreview?: PreviewAnimation;
+}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <div {...props} data-welcome-name={name} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+      <Cover url={cover} label={name} kind={kind} load={hovered ? onPreview : undefined} />
+      {children}
     </div>
   );
 }
@@ -173,15 +196,10 @@ function Card({ kind, name, cover, tag, data, onOpen, onRemove, onPreview }: {
   onRemove?: () => void;
   onPreview?: PreviewAnimation;
 }) {
-  const [hovered, setHovered] = useState(false);
-  const load = useMemo(() => (onPreview ? () => onPreview(kind, name) : undefined), [onPreview, kind, name]);
   return (
-    <div className="wl-card" role="button" tabIndex={0} data-welcome-card={data} data-welcome-name={name}
-      onClick={onOpen}
-      onKeyDown={(event) => openCardOnKey(event, onOpen)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}>
-      <Cover url={cover} label={name} playing={hovered && Boolean(load)} load={load} />
+    <PreviewCard className="wl-card" role="button" tabIndex={0} data-welcome-card={data}
+      kind={kind} name={name} cover={cover} onPreview={onPreview}
+      onClick={onOpen} onKeyDown={(event) => openCardOnKey(event, onOpen)}>
       <div className="wl-meta">
         <span className="wl-name" title={name}>{name}</span>
         <span className="wl-tag">{tag}</span>
@@ -191,7 +209,58 @@ function Card({ kind, name, cover, tag, data, onOpen, onRemove, onPreview }: {
           onClick={(event) => { event.stopPropagation(); onRemove(); }}
           onKeyDown={(event) => event.stopPropagation()}><Icon name="x" size={11} /></button>
       )}
-    </div>
+    </PreviewCard>
+  );
+}
+
+/** 欢迎页的骨骼示意图，保持静态，不占用编辑器的渲染器。 */
+function RigIllustration() {
+  return (
+    <svg className="wl-rig" viewBox="0 0 560 224" fill="none" aria-hidden="true" focusable="false">
+      <g stroke="currentColor">
+        <path opacity=".4" strokeDasharray="4 6" d="M8 177Q279 -54 548 133" />
+        <path opacity=".28" d="M59 205H502M207 45V215M349 12V215M16 104H536" />
+        <path opacity=".7" d="M56 104h10m-5-5v10m146 91v10m-5-5h10m137-5v10m-5-5h10M495 70h10m-5-5v10" />
+      </g>
+      <g fill="#5141ad">
+        <path d="M188 124l51-25 18 43-19 33 4 15-22-8 5-30z" />
+        <path d="M329 96l39 6 34 43 60 24 17-1 11 14-31-1-73-20z" />
+        <path d="M385 58l42-35-3 43z" />
+      </g>
+      <path fill="#9782fa" d="M215 95L146 60 81 53 28 21 53 79 104 114 158 126 203 114z" />
+      <path fill="#dbd6ff" d="M28 21L81 53 102 55 86 69 105 87 74 83 82 99 53 79z" />
+      <path fill="#b6aaff" d="M28 21L86 69 105 87 74 83 82 99 53 79z" />
+      <path fill="#6952d0" d="M104 114L82 99 74 83 105 87 146 60 177 94 205 109 158 126z" />
+      <path fill="#47359f" d="M105 87L158 109 205 109 158 126 104 114z" />
+      <path fill="#8d77f0" d="M174 110L198 82 261 68 327 62 373 51 411 83 372 117 343 135 300 119 254 126 221 145z" />
+      <path fill="#baaaff" d="M174 110L198 82 261 68 281 94 212 116z" />
+      <path fill="#a08dfa" d="M261 68L327 62 373 51 328 83 281 94z" />
+      <path fill="#7254da" d="M221 145L281 94 328 83 300 119 254 126z" />
+      <path fill="#e5deff" d="M300 119L339 95 386 76 411 83 372 117 343 135z" />
+      <path fill="#7860e3" d="M197 90L243 110 221 145 165 160 117 196 88 199 92 189 108 182 154 139 176 130 174 110z" />
+      <path fill="#513eb3" d="M165 160L202 129 243 110 221 145zM88 199L117 196 165 160 111 189z" />
+      <path fill="#9d8aff" d="M174 110L197 90 243 110 202 129 154 139 176 130z" />
+      <path fill="#a794ff" d="M313 97L352 87 390 129 461 117 501 122 514 136 497 137 480 132 392 155 340 133z" />
+      <path fill="#7256da" d="M313 97L390 129 392 155 340 133zM392 155L461 117 480 132z" />
+      <path fill="#e4dfff" d="M461 117L501 122 514 136 497 137 480 132z" />
+      <path fill="#a28bf8" d="M354 73L370 54 359 14 407 46 421 45 440 63 473 75 451 93 422 101 391 95z" />
+      <path fill="#6246c3" d="M370 54L359 14 403 61 387 81 354 73z" />
+      <path fill="#eca1d6" d="M379 53L370 31 397 58z" />
+      <path fill="#c6baff" d="M407 46L421 45 440 63 473 75 432 72z" />
+      <path fill="#faf8ff" d="M391 95L384 68 425 82 473 75 451 93 422 101z" />
+      <path fill="#221b50" d="M459 70L473 75 464 83zM414 62L431 66 428 73 422 72z" />
+      <path fill="#fff" d="M424 66h3v3h-3z" />
+      <g stroke="#e6ffff" strokeLinejoin="round" strokeWidth="1.5" fill="#81e8ea" fillOpacity=".45">
+        <path fill="none" d="M61 66L137 81 207 104 281 94 349 104 391 73M207 104L202 134 157 149 109 188M349 104L391 142 460 126 494 129" />
+        <path d="M207 104L233 95 281 94 235 106zM281 94L309 92 349 104 307 102zM349 104L363 88 391 73 369 96z" />
+        <path d="M207 104L179 101 137 81 182 92zM391 142L372 132 349 104 379 125zM202 134L185 135 157 149 188 143z" />
+      </g>
+      <g fill="#251d54" stroke="#c2ffff" strokeWidth="2.5">
+        {[[61,66],[137,81],[207,104],[281,94],[349,104],[391,73],[202,134],[157,149],[109,188],[391,142],[460,126],[494,129]].map(([x,y]) =>
+          <circle key={`${x},${y}`} cx={x} cy={y} r={x === 207 || x === 349 ? 6 : 4} />)}
+      </g>
+      <circle cx="207" cy="104" r="13" stroke="#8df7eb" strokeWidth="1.5" />
+    </svg>
   );
 }
 
@@ -232,7 +301,6 @@ export function WelcomeScreen({
   const [section, setSection] = useState<HubSection>('workspace');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'updated' | 'name'>('updated');
-  const [hoveredWs, setHoveredWs] = useState<string | null>(null);
   const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const hubScroll = useRef<HTMLDivElement>(null);
 
@@ -245,29 +313,18 @@ export function WelcomeScreen({
 
   useEffect(() => {
     hubScroll.current?.scrollTo(0, 0);
-    setHoveredWs(null);
   }, [section]);
 
   const needle = query.trim().toLowerCase();
   const hasDesktopWorkspace = Boolean(isDesktop || workspaceDir);
   const previewAnimation = reduceMotion ? undefined : onPreviewAnimation;
-  const allWorkspace = useMemo(() => {
-    if (workspaceProjects && workspaceProjects.length > 0) return workspaceProjects;
-    return [] as WorkspaceProjectItem[];
-  }, [workspaceProjects]);
 
   const filteredWorkspace = useMemo(
-    () => allWorkspace.filter((project) => project.name.toLowerCase().includes(needle)).sort((a, b) =>
+    () => (workspaceProjects ?? []).filter((project) => project.name.toLowerCase().includes(needle)).sort((a, b) =>
       (sort === 'updated' ? b.mtime - a.mtime : 0) || a.name.localeCompare(b.name, 'zh-CN', { numeric: true })),
-    [allWorkspace, needle, sort],
+    [workspaceProjects, needle, sort],
   );
-  const filteredAi = useMemo(
-    () => {
-      const base = aiProjects ?? [];
-      return needle ? base.filter((p) => p.name.toLowerCase().includes(needle)) : base;
-    },
-    [aiProjects, needle],
-  );
+  const filteredAi = useMemo(() => filteredWorkspace.filter((p) => p.source === 'ai'), [filteredWorkspace]);
   const filteredSamples = useMemo(
     () => (needle ? samples.filter((s) => s.name.toLowerCase().includes(needle)) : samples),
     [samples, needle],
@@ -307,7 +364,7 @@ export function WelcomeScreen({
         onClick={() => onLoadRecent(entry)}
         onKeyDown={(event) => openCardOnKey(event, () => onLoadRecent(entry))}
       >
-        <Cover url={localCover} label={entry.name} playing={false} />
+        <Cover url={localCover} label={entry.name} />
         <div className="wl-meta">
           <span className="wl-name" title={entry.filePath || entry.name}>{entry.name}</span>
           <span className="wl-tag">{kindLabel} · {ago(entry.at)}</span>
@@ -343,21 +400,16 @@ export function WelcomeScreen({
   const renderWorkspaceCard = (project: WorkspaceProjectItem) => {
     const isAi = project.source === 'ai';
     const locked = project.lockedBy?.displayName ?? null;
-    const isHovered = hoveredWs === project.name;
-    const previewLoad = previewAnimation ? () => previewAnimation('workspace', project.name) : undefined;
     const localCover = covers[coverKey('workspace', project.name)] ?? project.thumb;
 
     return (
-      <div
+      <PreviewCard
         key={project.name}
+        kind="workspace" name={project.name} cover={localCover} onPreview={previewAnimation}
         className={`wl-card wl-workspace-card${isAi ? ' wl-card-ai' : ''}`}
         data-welcome-card={isAi ? 'ai' : 'workspace'}
-        data-welcome-name={project.name}
         onClick={() => onOpenAiProject?.(project.name)}
-        onMouseEnter={() => setHoveredWs(project.name)}
-        onMouseLeave={() => setHoveredWs((cur) => (cur === project.name ? null : cur))}
       >
-        <Cover url={localCover} label={project.name} playing={isHovered} load={previewLoad} />
         <div className="wl-meta">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
             <span className="wl-name" title={project.name}>{project.name}</span>
@@ -374,7 +426,7 @@ export function WelcomeScreen({
           aria-label={`打开项目 ${project.name}`} onKeyDown={(event) => event.stopPropagation()} />
         <WorkspaceCardActions name={project.name} onReveal={onRevealProject} onRename={onRenameProject}
           onCopy={onNewFromAiProject} onDelete={onDeleteAiProject} />
-      </div>
+      </PreviewCard>
     );
   };
 
@@ -394,14 +446,14 @@ export function WelcomeScreen({
         </section>
       )}
 
-      {filteredAi.length > 0 && (
+      {aiProjects && aiProjects.length > 0 && (
         <section className="wl-section" data-welcome-ai="">
           <h2 className="wl-head">
             AI 工程
-            <span className="wl-count">{filteredAi.length}</span>
+            <span className="wl-count">{aiProjects.length}</span>
           </h2>
           <div className="wl-grid">
-            {filteredAi.map((project) => (
+            {aiProjects.map((project) => (
               <div key={project.name} className="wl-card wl-card-ai" role="button" tabIndex={0} data-welcome-card="ai" data-welcome-name={project.name}
                 onClick={() => onOpenAiProject?.(project.name)}
                 onKeyDown={(event) => openCardOnKey(event, () => onOpenAiProject?.(project.name))}>
@@ -432,6 +484,34 @@ export function WelcomeScreen({
         </section>
       )}
     </>
+  );
+
+  const sampleSection = (
+    <section className="wl-section wl-samples">
+      {(!hasDesktopWorkspace || section !== 'samples') && (
+        <div className="wl-section-head">
+          <h2 className="wl-head">内置示例<span className="wl-count">{filteredSamples.length}</span></h2>
+          {filteredSamples.length > 0 && previewAnimation && (
+            <span className="wl-preview-hint"><Icon name="play" size={12} />悬停预览动画</span>
+          )}
+        </div>
+      )}
+      {filteredSamples.length > 0 ? (
+        <div className="wl-grid">
+          {filteredSamples.map((sample) => (
+            <Card key={sample.name} kind="sample" name={sample.name} data="sample"
+              cover={covers[coverKey('sample', sample.name)]}
+              tag={/\.dbbin$/i.test(sample.skeleton) ? 'DBBIN' : 'JSON'}
+              onOpen={() => onLoadSample(sample)} onPreview={previewAnimation} />
+          ))}
+        </div>
+      ) : (
+        <div className="wl-empty-card">
+          <Icon name="layers" size={17} />{needle ? '没有匹配的项目' : '没有发现内置示例'}
+          {!hasDesktopWorkspace && <span>用 BONESTUDIO_SAMPLES 指定示例目录</span>}
+        </div>
+      )}
+    </section>
   );
 
   const projectActions = (
@@ -545,19 +625,7 @@ export function WelcomeScreen({
                     </section>
                   )}
 
-                  {filteredSamples.length > 0 && (
-                    <section className="wl-section">
-                      <h2 className="wl-head">内置示例<span className="wl-count">{filteredSamples.length}</span></h2>
-                      <div className="wl-grid">
-                        {filteredSamples.map((sample) => (
-                          <Card key={sample.name} kind="sample" name={sample.name} data="sample"
-                            cover={covers[coverKey('sample', sample.name)]}
-                            tag={/\.dbbin$/i.test(sample.skeleton) ? '二进制 dbbin' : '原创示例'}
-                            onOpen={() => onLoadSample(sample)} onPreview={previewAnimation} />
-                        ))}
-                      </div>
-                    </section>
-                  )}
+                  {filteredSamples.length > 0 && sampleSection}
                 </>
               )}
 
@@ -580,7 +648,7 @@ export function WelcomeScreen({
                 <section className="wl-section" data-welcome-ai="">
                   {filteredAi.length > 0 ? (
                     <div className="wl-grid">
-                      {allWorkspace.filter((p) => p.source === 'ai' && (!needle || p.name.toLowerCase().includes(needle))).map(renderWorkspaceCard)}
+                      {filteredAi.map(renderWorkspaceCard)}
                     </div>
                   ) : (
                     <div className="wl-empty-card">
@@ -596,33 +664,19 @@ export function WelcomeScreen({
                 </section>
               )}
 
-              {section === 'samples' && (
-                <section className="wl-section">
-                  {filteredSamples.length > 0 ? (
-                    <div className="wl-grid">
-                      {filteredSamples.map((sample) => (
-                        <Card key={sample.name} kind="sample" name={sample.name} data="sample"
-                          cover={covers[coverKey('sample', sample.name)]}
-                          tag={/\.dbbin$/i.test(sample.skeleton) ? '二进制 dbbin' : '原创示例'}
-                          onOpen={() => onLoadSample(sample)} onPreview={previewAnimation} />
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="wl-empty-card"><Icon name="layers" size={17} />{needle ? '没有匹配的项目' : '没有发现内置示例'}</div>
-                  )}
-                </section>
-              )}
+              {section === 'samples' && sampleSection}
             </div>
           </main>
         </div>
       ) : (
         <main className="wl-inner">
           <header className="wl-hero">
+            <RigIllustration />
             <div className="wl-brand">
               <span className="wl-brand-mark" aria-hidden="true"><Icon name="logo" size={32} /></span>
               <div>
                 <h1 className="wl-heading">BoneStudio</h1>
-                <div className="wl-sub">DragonBones 5.x 兼容的 2D 骨骼动画工作室</div>
+                <div className="wl-sub">2D 骨骼动画工作室 · DragonBones / Spine</div>
               </div>
             </div>
             {projectActions}
@@ -630,21 +684,7 @@ export function WelcomeScreen({
 
           {renderLegacyRecentAndAi()}
 
-          <section className="wl-section">
-            <h2 className="wl-head">内置示例<span className="wl-count">{samples.length}</span></h2>
-            {samples.length > 0 ? (
-              <div className="wl-grid">
-                {samples.map((sample) => (
-                  <Card key={sample.name} kind="sample" name={sample.name} data="sample"
-                    cover={covers[coverKey('sample', sample.name)]}
-                    tag={/\.dbbin$/i.test(sample.skeleton) ? '二进制 dbbin' : 'JSON'}
-                    onOpen={() => onLoadSample(sample)} onPreview={previewAnimation} />
-                ))}
-              </div>
-            ) : (
-              <div className="wl-empty">没有发现本地示例（用 BONESTUDIO_SAMPLES 指定目录）</div>
-            )}
-          </section>
+          {sampleSection}
         </main>
       )}
     </div>

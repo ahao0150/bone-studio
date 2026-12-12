@@ -26,7 +26,7 @@ import { getDesktopBridge } from './desktopBridge';
 import type { ConfirmRequest } from '../ConfirmDialog';
 import type { NewProjectKind } from '../NewProjectDialog';
 import { validateWorkspaceProjectName, type PromptRequest } from '../PromptDialog';
-import { loadImportPackage } from '../packageImport';
+import { libraryGroupsFor, loadImportPackage } from '../packageImport';
 import {
   AI_ROOT, blobToDataUrl, computeDocumentSignature, decodeSurfaceBones, fetchSamplePreview,
   isDocumentDirty, makeCollabKey, rootOf, uniqueProjectName, workspaceSaveReason,
@@ -1270,23 +1270,22 @@ export function useDocumentWorkspace({
     () => (player?.doc.armatures ?? []).map((arm) => ({ name: arm.name, sheet: isSheetArmature(arm) })),
     [player, modelVersion],
   );
-  const atlasLabel = useMemo(() => {
-    const path = player?.atlas?.imagePath ?? '';
-    if (!path) return null;
-    const base = path.split(/[/\\]/).pop() ?? path;
-    return base.replace(/\.(png|jpg|jpeg|webp)$/i, '') || base;
-  }, [player]);
-  const atlasRegionNames = useMemo(
-    () => player?.atlas?.regions.map((region) => region.name) ?? [],
-    [player, modelVersion],
-  );
+  // 导入或撤销会替换图集，Player 本身通常保持不变。图集对象还是空的时候，用纹理 JSON 里的切片，避免继续显示「没有图集」。
+  const atlas = player?.atlas;
+  const atlasGroups = useMemo(() => {
+    const live = atlas?.regions.map((region) => region.name) ?? [];
+    const names = live.length > 0 ? live : (textureData?.SubTexture ?? []).map((region) => region.name);
+    return libraryGroupsFor(textureData, names);
+  }, [atlas, textureData, modelVersion]);
   const atlasRegionRects = useMemo(() => {
-    const out: Record<string, { x: number; y: number; width: number; height: number }> = {};
-    for (const region of player?.atlas?.regions ?? []) {
+    const out: Record<string, { x: number; y: number; width: number; height: number }> = Object.create(null);
+    const regions = atlas?.regions.length ? atlas.regions : (textureData?.SubTexture ?? []);
+    for (const region of regions) {
+      if (!region?.name) continue;
       out[region.name] = { x: region.x, y: region.y, width: region.width, height: region.height };
     }
     return out;
-  }, [player, modelVersion]);
+  }, [atlas, textureData, modelVersion]);
   const usedRegions = useMemo(
     () => new Set(slotDisplayUsage(player?.skeleton.currentSkin()?.slot ?? []).keys()),
     [player, modelVersion],
@@ -1444,8 +1443,7 @@ export function useDocumentWorkspace({
     createProject,
     createSymbol,
     libraryArmatures,
-    atlasLabel,
-    atlasRegionNames,
+    atlasGroups,
     atlasRegionRects,
     usedRegions,
     selectLibraryArmature,

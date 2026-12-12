@@ -25,7 +25,8 @@ import { addSlot, addSpineSlots, slotData } from '../../core/slotEdit';
 import type { ExportRequest } from '../exportFormats';
 import type { ImportDataCommit } from '../ImportDataDialog';
 import { validateFileBaseName, validateWorkspaceProjectName, type PromptRequest } from '../PromptDialog';
-import { loadDbprojLibraryFiles, loadImportPackage, mergeIncomingTextureAtlas } from '../packageImport';
+import { inheritLibraryGroups, loadDbprojLibraryFiles, loadImportPackage, loadLibraryAssets, mergeIncomingTextureAtlas } from '../packageImport';
+import { ACCEPT_IMPORT_ASSET, buildAccept, FILE_EXTENSIONS } from '../fileTypes';
 import { decodeImageFileInBrowser, encodePngInBrowser } from '../pngBrowser';
 import {
   blobToDataUrl, computeDocumentSignature, directoryPicker, downloadBinary, downloadBlob, downloadJson, historyTopSig,
@@ -89,6 +90,8 @@ export interface UseExportAndImportParams {
   noticeSaveFailure: (result: Extract<WorkspaceSaveResult, { ok: false }>) => void;
   refreshAiProjects: () => Promise<void>;
   addSheetImage: (armatureName: string, image: string) => void;
+  setLibraryHighlight: Dispatch<SetStateAction<string | null>>;
+  setLibraryNode: Dispatch<SetStateAction<string | null>>;
 }
 
 export function useExportAndImport(params: UseExportAndImportParams) {
@@ -98,7 +101,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     fileInputRef, folderInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
     setModelVersion, recordRecent, openExternalFromDisk, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
-    postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
+    postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage, setLibraryHighlight, setLibraryNode,
   } = params;
 
   const assetInputRef = useRef<HTMLInputElement>(null);
@@ -201,7 +204,12 @@ export function useExportAndImport(params: UseExportAndImportParams) {
 
   const openAssetDialog = useCallback((target: 'stage' | 'library') => {
     assetTargetRef.current = target;
-    assetInputRef.current?.click();
+    const input = assetInputRef.current;
+    if (!input) return;
+    input.accept = target === 'library'
+      ? buildAccept([...FILE_EXTENSIONS.image, ...FILE_EXTENSIONS.texture])
+      : ACCEPT_IMPORT_ASSET;
+    input.click();
   }, []);
 
   const importAssetFiles = useCallback(async (files: FileList | File[] | null, targetOverride?: 'stage' | 'library') => {
@@ -218,6 +226,29 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       const initialAtlas = current.atlas;
       let atlas = current.atlas ?? null;
       const originalPng = atlas && atlasUrl ? await (await fetch(atlasUrl)).blob() : null;
+      if (target === 'library') {
+        if (initialAtlas?.regions.length && (!textureData || !originalPng)) {
+          throw new Error('请先补齐原图集的图片，再导入新资源');
+        }
+        const base = textureData && originalPng ? { data: textureData, image: originalPng } : null;
+        const { texture, imageBlob, added } = await loadLibraryAssets(list, base);
+        if (playerRef.current !== current || current.skeleton.armature !== armature || !assertWritable('importAssetFiles')) return;
+        if (current.atlas !== initialAtlas) throw new Error('图集已更新，请重新导入资源');
+        if (base && initialAtlas) beginAtlasHistory(current, initialAtlas, base.data, base.image);
+        pushHistory();
+        current.atlases[0] = parseTextureAtlas(texture);
+        replaceActiveAtlasUrl(URL.createObjectURL(imageBlob), texture);
+        current.rebuildSkeleton();
+        const last = added[added.length - 1];
+        setLibraryHighlight(last);
+        setLibraryNode(`img:${armature.name}:${last}`);
+        setModelVersion((value) => value + 1);
+        refresh();
+        setNotice(null);
+        const summary = added.length === 1 ? `「${last}」` : `${added.length} 个切片`;
+        flash(`已导入${summary}到资源库（图集切片 ${texture.SubTexture.length} 个）`);
+        return;
+      }
       let baseRaster = originalPng ? await decodeImageFileInBrowser(originalPng) : null;
       if (!baseRaster) atlas = null;
       let lastJson: DbTextureAtlasData | null = null;
@@ -225,7 +256,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       const addedRegions: string[] = [];
       const createdSlots: string[] = [];
 
-      if (target === 'stage' && !isSheet && !spineStage) {
+      if (!isSheet && !spineStage) {
         if (!armature.skin || armature.skin.length === 0) armature.skin = [{ name: '', slot: [] }];
       }
       if (!spineStage) pushHistory();
@@ -238,7 +269,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         lastJson = result.json;
         lastPage = result.page;
         addedRegions.push(result.name);
-        if (target === 'stage' && !isSheet && !spineStage) {
+        if (!isSheet && !spineStage) {
           const bone = current.skeleton.bones[0]?.name ?? armature.bone[0]?.name;
           if (bone) {
             const slotName = addSlot(current, bone, result.name);
@@ -264,29 +295,29 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       }
       current.atlases[0] = atlas;
       const nextUrl = URL.createObjectURL(pngBlob);
+      inheritLibraryGroups(lastJson, textureData);
       replaceActiveAtlasUrl(nextUrl, lastJson);
-      if (target === 'stage' && isSheet) {
+      const lastRegion = addedRegions[addedRegions.length - 1];
+      if (lastRegion) {
+        setLibraryHighlight(lastRegion);
+        setLibraryNode(`img:${armature.name}:${lastRegion}`);
+      }
+      if (isSheet) {
         for (const region of addedRegions) addSheetImage(armature.name, region);
         flash(`已导入 ${addedRegions.length} 张图片到序列帧「${armature.name}」`);
         return;
       }
       current.rebuildSkeleton();
-      if (target === 'stage') {
-        const lastSlot = createdSlots[createdSlots.length - 1] ?? null;
-        if (lastSlot) {
-          setSelectedSlot(lastSlot);
-          setSelectedSlots(new Set(createdSlots));
-          setSelectedBone(null);
-          setSelectedBones(new Set());
-        }
-        flash(createdSlots.length === 1
-          ? `已导入「${addedRegions[0]}」到舞台（新建槽位 ${createdSlots[0]}）`
-          : `已导入 ${addedRegions.length} 张图片到舞台（新建槽位 ${createdSlots.length} 个）`);
-      } else {
-        flash(addedRegions.length === 1
-          ? `已导入「${addedRegions[0]}」到资源库（图集切片 ${atlas.regions.length} 个）`
-          : `已导入 ${addedRegions.length} 张图片到资源库（图集切片 ${atlas.regions.length} 个）`);
+      const lastSlot = createdSlots[createdSlots.length - 1] ?? null;
+      if (lastSlot) {
+        setSelectedSlot(lastSlot);
+        setSelectedSlots(new Set(createdSlots));
+        setSelectedBone(null);
+        setSelectedBones(new Set());
       }
+      flash(createdSlots.length === 1
+        ? `已导入「${addedRegions[0]}」到舞台（新建槽位 ${createdSlots[0]}）`
+        : `已导入 ${addedRegions.length} 张图片到舞台（新建槽位 ${createdSlots.length} 个）`);
       setModelVersion((value) => value + 1);
       refresh();
     } catch (error) {
@@ -294,6 +325,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     }
   }, [
     addSheetImage, atlasUrl, flash, playerRef, pushHistory, refresh, replaceActiveAtlasUrl,
+    setLibraryHighlight, setLibraryNode,
     setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots, textureData,
   ]);
 
@@ -360,7 +392,13 @@ export function useExportAndImport(params: UseExportAndImportParams) {
       }
       current.atlases[0] = atlas;
       const nextUrl = URL.createObjectURL(pngBlob);
+      inheritLibraryGroups(lastJson, textureData);
       replaceActiveAtlasUrl(nextUrl, lastJson);
+      const lastRegion = addedRegions[addedRegions.length - 1];
+      if (lastRegion) {
+        setLibraryHighlight(lastRegion);
+        setLibraryNode(`img:${armature.name}:${lastRegion}`);
+      }
       if (isSheet) {
         for (const region of addedRegions) addSheetImage(armature.name, region);
         flash(`已拖入 ${addedRegions.length} 张图片到序列帧「${armature.name}」`);
@@ -384,6 +422,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
     }
   }, [
     addSheetImage, atlasUrl, flash, playerRef, pushHistory, refresh, replaceActiveAtlasUrl,
+    setLibraryHighlight, setLibraryNode,
     setModelVersion, setNotice, setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots, textureData,
   ]);
 
@@ -443,6 +482,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
         onProgress('正在合并纹理图集…');
         mergedAtlas = await mergeIncomingTextureAtlas({
           currentAtlas: current.atlas,
+          currentTexture: textureData,
           currentAtlasUrl: atlasUrl,
           incomingTexture: loaded.texture,
           incomingImage: loaded.imageBlob,
@@ -484,7 +524,7 @@ export function useExportAndImport(params: UseExportAndImportParams) {
   }, [
     atlasUrl, buildPlayer, coverTargetRef, flash, pending, playerRef, pushHistory, recordRecent, refresh,
     replaceActiveAtlasUrl, setModelVersion, setNotice, setSelectedBone, setSelectedBones,
-    setSelectedSlot, setSelectedSlots,
+    setSelectedSlot, setSelectedSlots, textureData,
   ]);
 
   const runExport = useCallback(async (request: ExportRequest): Promise<boolean> => {

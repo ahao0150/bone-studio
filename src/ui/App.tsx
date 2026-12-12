@@ -533,7 +533,7 @@ export function App() {
     loadSample, onOpenFiles, openExternalFromDisk, openRecentEntry, recordRecent, removeRecentEntry, clearRecentEntries,
     openWorkspaceTab, openAiProject, newFromAiProject, deleteAiProject, previewAnimation,
     openNewProject, createProject, createSymbol,
-    libraryArmatures, atlasLabel, atlasRegionNames, atlasRegionRects, usedRegions,
+    libraryArmatures, atlasGroups, atlasRegionRects, usedRegions,
     selectLibraryArmature, refreshLibrary, deleteLibrarySelection,
   } = useDocumentWorkspace({
     player, playerRef, documents, setDocuments, activeDocId, setActiveDocId, showWelcome, setWelcomeActive, docSeq,
@@ -676,7 +676,7 @@ export function App() {
     pending, coverTargetRef, projectRef, projectNameRef, workspaceRef, externalPathRef, fileInputRef, folderInputRef,
     setSelectedBone, setSelectedBones, setSelectedSlot, setSelectedSlots,
     setModelVersion, recordRecent, openExternalFromDisk, buildPlayer, pushHistory, refresh, flash, setNotice, setPromptAsk,
-    postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage,
+    postWorkspaceSave, noticeSaveFailure, refreshAiProjects, addSheetImage, setLibraryHighlight, setLibraryNode,
   });
   importImagesRef.current = (files) => { void importAssetFiles(files, 'stage'); };
   attachLibraryRef.current = openLibraryFolderDialog;
@@ -866,20 +866,11 @@ export function App() {
   };
 
   const libraryTree = (
-    <SymbolLibraryTree
-      armatures={libraryArmatures}
-      current={player?.skeleton.armature.name ?? ''}
-      atlasName={atlasLabel}
-      regions={atlasRegionNames}
-      highlight={libraryHighlight}
-      onSelect={selectLibraryArmature}
-      onAddFrame={addSheetImage}
-      onHighlight={setLibraryHighlight}
-      atlasUrl={atlasUrl}
-      regionRects={atlasRegionRects}
-      usedRegions={usedRegions}
-      selectedNode={libraryNode}
-      onSelectNode={setLibraryNode}
+    <SymbolLibraryTree key={activeDocId} armatures={libraryArmatures} current={player?.skeleton.armature.name ?? ''}
+      groups={atlasGroups} atlasUrl={atlasUrl} regionRects={atlasRegionRects} usedRegions={usedRegions}
+      highlight={libraryHighlight} onHighlight={setLibraryHighlight}
+      onSelect={selectLibraryArmature} onAddFrame={addSheetImage}
+      selectedNode={libraryNode} onSelectNode={setLibraryNode}
     />
   );
 
@@ -1487,14 +1478,11 @@ export function App() {
             title="拖动调整「场景树 / 层级」与下方面板的高度"
           />
           )}
-          {/*
-            右下停靠区（官方 `LayoutTemplate` 的差异所在）：资源库只出现在**骨架装配**布局，
-            动画制作布局换成动画面板 —— 也就是动画制作模式下资源窗口收起（见 §117）。
-          */}
+          {/* 右下停靠区：骨架装配时显示资源库，动画制作时显示动画面板（§117）。 */}
           {editMode === 'armature' && !sheetEditing && (
           <Panel title="资源" icon="image" bodyClassName="dock-body" className="h-0" actions={libraryTools}>
             <div className="library-bar">
-              <button className="chip" data-library-import="" title="把 PNG 并进当前图集" onClick={() => openAssetDialog('library')}>导入到库</button>
+              <button className="chip" data-library-import="" title="选择图片，或同时选择纹理 JSON 和配套图片" onClick={() => openAssetDialog('library')}>导入到库</button>
             </div>
             {libraryTree}
           </Panel>

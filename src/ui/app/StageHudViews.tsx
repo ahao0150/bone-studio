@@ -29,7 +29,7 @@ export function StageStatsMetrics() {
   return (
     <span className="metric stage-render-metric" data-stage-render-metric=""
       title={`绘制 ${hud.items} 个对象 · 每帧 ${hud.ms.toFixed(1)} ms`}>
-      渲染 {hud.fps.toFixed(0)} fps
+      {hud.fps > 0 ? `渲染 ${hud.fps.toFixed(0)} fps` : '按需渲染'}
     </span>
   );
 }

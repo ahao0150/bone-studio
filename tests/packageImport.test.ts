@@ -21,7 +21,7 @@ import { serializeDbproj, wrapSkeletonAsProject } from '../src/core/project/dbpr
 import { Player } from '../src/core/player';
 import { restoreArmature, snapshotArmature } from '../src/core/editing';
 import { attachRelativePath } from '../src/ui/folderFiles';
-import { inspectImportFiles, loadDbprojLibraryFiles, loadImportPackage, type ImageCodecs } from '../src/ui/packageImport';
+import { inspectImportFiles, libraryGroupsFor, loadDbprojLibraryFiles, loadImportPackage, loadLibraryAssets, type ImageCodecs } from '../src/ui/packageImport';
 import { EXPORT_DATA_TYPES, exportFileNames } from '../src/ui/exportFormats';
 import type { DbArmatureData, DbSkeletonData, DbTextureAtlasData } from '../src/core/types';
 
@@ -498,5 +498,47 @@ describe('packageImport (inspectImportFiles & loadImportPackage) & exportFileNam
     expect(attached).not.toBeNull();
     expect(attached!.regionCount).toBe(1);
     expect(attached!.texture.SubTexture[0].name).toBe('parts/head');
+  });
+
+  it('keeps a group per texture json when a skeleton has more than one atlas', async () => {
+    const ske = emptySkeleton({ name: 'Multi' });
+    const pngBytes = Uint8Array.from(atob(TINY_PNG_DATA_URL.split(',')[1]), (c) => c.charCodeAt(0));
+    const body = { name: 'body', imagePath: 'body_tex.png', width: 1, height: 1, SubTexture: [{ name: 'torso', x: 0, y: 0, width: 1, height: 1 }] };
+    const head = { name: 'head', imagePath: 'head_tex.png', width: 1, height: 1, SubTexture: [{ name: 'face', x: 0, y: 0, width: 1, height: 1 }] };
+    const codecs: ImageCodecs = {
+      decodeImage: async () => ({ width: 4, height: 4, rgba: new Uint8Array(64).fill(255) }),
+      encodePng: async (raster) => new Blob([raster.rgba as unknown as BlobPart], { type: 'image/png' }),
+    };
+    const files = [
+      new File([JSON.stringify(ske)], 'multi_ske.json', { type: 'application/json' }),
+      new File([JSON.stringify(body)], 'body_tex.json', { type: 'application/json' }),
+      new File([pngBytes as unknown as BlobPart], 'body_tex.png', { type: 'image/png' }),
+      new File([JSON.stringify(head)], 'head_tex.json', { type: 'application/json' }),
+      new File([pngBytes as unknown as BlobPart], 'head_tex.png', { type: 'image/png' }),
+    ];
+    const preview = await inspectImportFiles(files);
+    expect(preview.errors).toEqual([]);
+    expect(preview.textureSummary).toContain('2 份图集');
+    const loaded = await loadImportPackage(files, { codecs });
+    const groups = (loaded.texture as { libraryGroups?: { name: string; regions: string[] }[] } | null)?.libraryGroups;
+    expect(groups).toEqual([
+      { name: 'body_tex', regions: ['torso'] },
+      { name: 'head_tex', regions: ['face'] },
+    ]);
+    expect(loaded.texture?.SubTexture?.map((region) => region.name).sort()).toEqual(['face', 'torso']);
+  });
+
+  it('puts the first images of an empty library into one loose group', async () => {
+    const codecs: ImageCodecs = {
+      decodeImage: async () => ({ width: 4, height: 4, rgba: new Uint8Array(64).fill(255) }),
+      encodePng: async (raster) => new Blob([raster.rgba as unknown as BlobPart], { type: 'image/png' }),
+    };
+    const loaded = await loadLibraryAssets([
+      new File([Uint8Array.from([1, 2, 3]) as unknown as BlobPart], 'wing.png', { type: 'image/png' }),
+    ], null, codecs);
+    expect(loaded.added).toEqual(['wing']);
+    expect(loaded.texture.libraryGroups).toEqual([{ name: '散图', regions: ['wing'] }]);
+    expect(libraryGroupsFor(loaded.texture, [])).toEqual([]);
+    expect(libraryGroupsFor(loaded.texture, loaded.added)).toEqual([{ name: '散图', regions: ['wing'] }]);
   });
 });
