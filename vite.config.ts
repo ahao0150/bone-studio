@@ -4,9 +4,22 @@ import { mcpInfoPlugin } from './tools/mcpInfoPlugin';
 import { livePlugin } from './tools/livePlugin';
 import { projectAdminPlugin } from './tools/projectAdminPlugin';
 import { agentPlugin } from './tools/agentPlugin';
+import { localGuardPlugin } from './tools/localGuardPlugin';
+import { realpathSync } from 'node:fs';
 import { resolveProjectsDir, resolveSamplesDir } from './tools/mcpInfoCore';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+
+/** 目标文件必须真实位于 root 内：解析符号链接后再比较，防止工程目录里的软链接指向外部文件 */
+function realInside(root: string, target: string): boolean {
+  try {
+    const realRoot = realpathSync(resolve(root));
+    const realTarget = realpathSync(target);
+    return realTarget === realRoot || realTarget.toLowerCase().startsWith((realRoot.endsWith(sep) ? realRoot : realRoot + sep).toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 const pkgVersion = (JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { version?: string }).version ?? '1.0.0';
 
@@ -41,7 +54,7 @@ function staticDirPlugin(name: string, route: string, root: () => string | null)
         const url = decodeURIComponent((req.url ?? '').split('?')[0]);
         if (/(^|[\\/])\./.test(url)) { next(); return; }
         const target = resolve(join(dir, normalize(url).replace(/^([/\\])+/, '')));
-        if (!target.startsWith(resolve(dir)) || !existsSync(target) || !statSync(target).isFile()) { next(); return; }
+        if (!target.startsWith(resolve(dir)) || !realInside(dir, target) || !existsSync(target) || !statSync(target).isFile()) { next(); return; }
         res.setHeader('Content-Type', MIME[extname(target).toLowerCase()] ?? 'application/octet-stream');
         res.setHeader('Cache-Control', 'no-store');
         createReadStream(target).pipe(res);
@@ -64,7 +77,7 @@ function localSamplesPlugin(): Plugin {
       server.middlewares.use('/dbsamples', (req, res, next) => {
         const url = decodeURIComponent((req.url ?? '').split('?')[0]);
         const target = resolve(join(root, normalize(url).replace(/^([/\\])+/, '')));
-        if (!target.startsWith(resolve(root)) || !existsSync(target) || !statSync(target).isFile()) {
+        if (!target.startsWith(resolve(root)) || !realInside(root, target) || !existsSync(target) || !statSync(target).isFile()) {
           next();
           return;
         }
@@ -107,7 +120,7 @@ export default defineConfig({
   },
   // 相对资源路径：Web 静态托管与桌面 `file://` 加载都能用（桌面外壳见 tools/desktop/main.cjs）。
   base: './',
-  plugins: [react(), localSamplesPlugin(), localPluginsPlugin(), staticDirPlugin('bone-studio-ai-projects', '/aiprojects', aiProjectsRoot), mcpInfoPlugin(projectsInfo), livePlugin(aiProjectsRoot), projectAdminPlugin({ projectsRoot: aiProjectsRoot, samplesRoot }), agentPlugin({ projectsRoot: aiProjectsRoot })],
+  plugins: [localGuardPlugin(), react(), localSamplesPlugin(), localPluginsPlugin(), staticDirPlugin('bone-studio-ai-projects', '/aiprojects', aiProjectsRoot), mcpInfoPlugin(projectsInfo), livePlugin(aiProjectsRoot), projectAdminPlugin({ projectsRoot: aiProjectsRoot, samplesRoot }), agentPlugin({ projectsRoot: aiProjectsRoot })],
   server: {
     host: '127.0.0.1',
     port: 5178,

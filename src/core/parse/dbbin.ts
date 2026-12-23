@@ -73,8 +73,19 @@ export function parseDbbin(input: ArrayBuffer | Uint8Array): DbbinDocument {
     : [];
   const arraysStart = JSON_START + jsonLength;
   const arrays: BinaryArraySection[] = SECTIONS.map(([name, kind], index) => {
-    const byteOffset = offsets[index * 2] ?? 0;
-    const byteLength = offsets[index * 2 + 1] ?? 0;
+    const rawOffset = offsets[index * 2] ?? 0;
+    const rawLength = offsets[index * 2 + 1] ?? 0;
+    const width = BYTES_PER_ELEMENT[kind];
+    // 偏移表来自文件内嵌 JSON，不可信：负数 / 非整数 / 未按元素宽度对齐的值会让
+    // subarray 读到 JSON 区甚至文件头（静默得到错乱数据），或让 TypedArray 构造抛 RangeError。
+    if (!Number.isInteger(rawOffset) || !Number.isInteger(rawLength) || rawOffset < 0 || rawLength < 0) {
+      throw new Error(`dbbin: 段 ${name} 的偏移表无效（offset=${rawOffset}, length=${rawLength}）`);
+    }
+    if (rawOffset % width !== 0 || rawLength % width !== 0) {
+      throw new Error(`dbbin: 段 ${name} 未按 ${width} 字节对齐（offset=${rawOffset}, length=${rawLength}）`);
+    }
+    const byteOffset = rawOffset;
+    const byteLength = rawLength;
     return { name, kind, byteOffset, byteLength, elementCount: byteLength / BYTES_PER_ELEMENT[kind] };
   });
   return { json, meta: { binaryVersion, jsonLength, jsonStart: JSON_START, arraysStart, offsets, arrays } };

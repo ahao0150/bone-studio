@@ -7,7 +7,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { spawn } from 'node:child_process';
 import {
-  copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readFileSync,
+  realpathSync, copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readFileSync,
   readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -28,6 +28,7 @@ import {
 import { readExternalProjectFromDisk, writeDbprojPackageToDisk } from './dbprojDisk';
 import { installMcpForClient, resolveMcpRuntime, runMcpSelfCheck, type McpClientId, type McpSelfCheckResult } from './mcpInstaller';
 import { createAgentRouter } from '../agent/httpRoutes';
+import { rejectCrossSiteRequest } from './requestGuard';
 
 export interface DesktopServerOptions {
   distDir: string;
@@ -75,6 +76,16 @@ function inside(root: string, target: string): boolean {
   const abs = resolve(target);
   const prefix = base.endsWith(sep) ? base : base + sep;
   return abs === base || abs.toLowerCase().startsWith(prefix.toLowerCase());
+}
+
+
+/** 目标文件真实路径（解析符号链接后）必须仍在 root 内 */
+function realInside(root: string, target: string): boolean {
+  try {
+    return inside(realpathSync(root), realpathSync(target));
+  } catch {
+    return false;
+  }
 }
 
 function cleanProjectName(raw: unknown): string | null {
@@ -192,7 +203,7 @@ function serveStaticFile(res: ServerResponse, rootDir: string, reqPath: string, 
   if (/(^|[\\/])\./.test(cleanPath)) return false;
   const rel = normalize(cleanPath).replace(/^([/\\])+/, '');
   let target = resolve(join(rootDir, rel || 'index.html'));
-  if (!inside(rootDir, target) || !existsSync(target) || statSync(target).isDirectory()) {
+  if (!inside(rootDir, target) || !existsSync(target) || statSync(target).isDirectory() || !realInside(rootDir, target)) {
     if (!fallbackHtml || !existsSync(fallbackHtml)) return false;
     target = fallbackHtml;
   }
@@ -550,6 +561,9 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
     const rawUrl = req.url ?? '/';
     const urlPath = rawUrl.split('?')[0];
     const method = req.method ?? 'GET';
+
+    // 跨站网页 / DNS rebinding 不得调用本机接口（见 requestGuard.ts）
+    if (rejectCrossSiteRequest(req, res)) return;
 
     try {
       // ---- 工作区信息与切换 ----

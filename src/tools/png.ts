@@ -11,6 +11,11 @@ import { blitRaster, cropRaster, type RasterImage } from '../core/raster';
 export { blitRaster, cropRaster };
 export type { RasterImage };
 
+/** 单边最大像素 */
+export const MAX_PNG_DIMENSION = 32768;
+/** 总像素上限（RGBA 约 512 MB） */
+export const MAX_PNG_PIXELS = 128 * 1024 * 1024;
+
 const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 const CRC_TABLE = (() => {
   const table = new Int32Array(256);
@@ -71,6 +76,11 @@ export function decodePng(bytes: Uint8Array): RasterImage {
   if (bitDepth !== 8) throw new Error('png: only 8-bit samples are supported');
   if (interlace !== 0) throw new Error('png: interlaced images are not supported');
   if (colorType !== 2 && colorType !== 6) throw new Error('png: only RGB/RGBA are supported');
+  // IHDR 尺寸不可信：超大尺寸会一次性分配 width*height*4 字节，直接把进程撑爆
+  if (width <= 0 || height <= 0 || width > MAX_PNG_DIMENSION || height > MAX_PNG_DIMENSION
+    || width * height > MAX_PNG_PIXELS) {
+    throw new Error(`png: invalid or oversized dimensions ${width}x${height}`);
+  }
   const channels = colorType === 6 ? 4 : 3;
   const merged = new Uint8Array(chunks.reduce((total, part) => total + part.length, 0));
   let at = 0;
