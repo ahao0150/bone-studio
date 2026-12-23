@@ -11,15 +11,15 @@ Windows 上的 2D 骨骼动画编辑器。支持 DragonBones 5.x 骨架、图集
 
 ## 下载
 
-Windows 安装包：[BoneStudio-Setup-1.4.0-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.4.0/BoneStudio-Setup-1.4.0-x64.exe)（116.9 MB）
+Windows 安装包：[BoneStudio-Setup-1.5.0-x64.exe](https://github.com/ahao0150/bone-studio/releases/download/v1.5.0/BoneStudio-Setup-1.5.0-x64.exe)（117.2 MB）
 
 支持自动更新的 Windows 安装版可在「帮助 → 检查更新」中点击「立即更新」。安装包下载并校验后会覆盖安装并重新打开 BoneStudio。如果有未保存的工程，可以取消退出，保存后再点「重启并安装」。从旧版升级时，首次需要手动安装一个支持自动更新的版本。网页版和免安装版可从 Releases 手动下载。
 
 | 项 | 值 |
 |---|---|
 | 系统 | Windows 10 / 11 x64 |
-| 大小 | 122,593,487 字节 |
-| SHA256 | `e3c20a2667dc195b04e752c39b1ba8a56d2b9af5944bbdf6d439bc13bbf8a89b` |
+| 大小 | 122,938,642 字节 |
+| SHA256 | `5b8b569a657d17a1afce1fe0a4eb07d0dcd45649448984692a9821f561108922` |
 
 装好打开就是编辑器，不需要另外装 Node。源码构建见 [从源码运行](#从源码运行)。
 
