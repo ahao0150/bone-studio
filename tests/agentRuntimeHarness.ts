@@ -92,6 +92,7 @@ export function makeRuntime(): {
   const mcpHub = {
     sync: async () => undefined,
     listAgentTools: () => [],
+    callTool: async () => undefined,
     dispose: async () => undefined,
   } as unknown as McpHub;
   const runtime = new AgentRuntime({

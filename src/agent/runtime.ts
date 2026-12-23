@@ -765,11 +765,12 @@ export class AgentRuntime {
     const exposedMcp: ExposedMcpTool[] = this.options.mcpHub.listAgentTools();
     // 每轮开工把当前任务同步到编辑器「AI 协作」面板；会话名由 McpHub 固定为项目名，模型改不了
     const taskLine = prompt.replace(/\s+/g, ' ').trim();
-    void this.options.mcpHub
-      .callTool(BUILTIN_MCP_ID, 'session_set', {
+    // 同步调用也可能抛（hub 未就绪 / 测试替身缺方法）：面板同步失败不能打断本轮对话
+    void Promise.resolve()
+      .then(() => this.options.mcpHub.callTool(BUILTIN_MCP_ID, 'session_set', {
         name: BUILTIN_AGENT_SESSION_NAME,
         task: taskLine ? (taskLine.length > 40 ? `${taskLine.slice(0, 40)}…` : taskLine) : '附件处理',
-      })
+      }))
       .catch(() => { /* 面板同步失败不影响对话 */ });
     const mcpByName = new Map(exposedMcp.map((m) => [m.tool.name, m]));
     const allTools: AgentTool<any>[] = [

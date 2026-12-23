@@ -218,6 +218,11 @@ export function useAppHotkeys(params: UseAppHotkeysParams) {
         return;
       }
       if (target?.closest('.agent-dock')) return;
+      // 焦点在按钮 / 链接等可激活控件上时，Enter / 空格应触发该控件本身，而不是开始播放
+      if ((event.key === 'Enter' || event.key === ' ')
+        && target?.closest('button, a[href], summary, [role="button"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="switch"]')) {
+        return;
+      }
       const key = event.key.toLowerCase();
       const meta = event.ctrlKey || event.metaKey;
       const shift = event.shiftKey;
