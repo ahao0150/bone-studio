@@ -260,7 +260,7 @@ export function locateFrame<T extends { duration: number }>(
 const DEFAULT_TRANSFORM: Required<DbTransform> = { x: 0, y: 0, skX: 0, skY: 0, scX: 1, scY: 1 };
 
 /** 把 BoneAll 帧的 `transform` 按字段做「沿用上一帧」展开（官方帧语义）。 */
-function carryForwardTransforms(frames: DbBoneFrame[]): DbTransform[] {
+export function carryForwardTransforms(frames: DbBoneFrame[]): DbTransform[] {
   const out: DbTransform[] = [];
   let last: DbTransform = {};
   for (const frame of frames) {
@@ -505,7 +505,7 @@ function sampleFields<T extends { duration: number }>(
  * by whole turns. Returns degrees, matching the rest of the component sampler.
  * Evidence: 格式规范
  */
-function expandRotations(frames: DbBoneRotateFrame[]): number[] {
+export function expandRotations(frames: DbBoneRotateFrame[]): number[] {
   const out: number[] = [];
   let clockwise = 0;
   let previous = 0;

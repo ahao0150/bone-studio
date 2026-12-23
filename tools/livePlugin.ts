@@ -21,14 +21,13 @@ import {
   type SessionStatus,
 } from '../src/mcp/session';
 import { createCollabBridge } from '../src/mcp/collabBridge';
+import { scanWorkspaceManifest, type ManifestEntry } from '../src/mcp/workspace';
 import { Player } from '../src/core/player';
 import { animationBounds, renderPlayer } from '../src/core/render/softRaster';
 import { decodePng, encodePng } from '../src/tools/png';
 
-interface ManifestEntry { name: string; skeleton: string; texture: string; image: string; rev?: number; source?: string }
-
 function manifest(dir: string): ManifestEntry[] {
-  try { return (JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as { samples?: ManifestEntry[] }).samples ?? []; } catch { return []; }
+  return scanWorkspaceManifest(dir);
 }
 
 export function aggregate(dir: string, now = Date.now()) {

@@ -1,4 +1,4 @@
-import { curvePercent, parseCurve } from './spineNative/util';
+import { curveBezierY, curvePercent, parseCurve } from './spineNative/util';
 
 export type SpineBoneKey = Record<string, unknown>;
 export type SpineBoneTracks = Record<string, SpineBoneKey[]>;
@@ -48,9 +48,12 @@ export function sampleSpineBoneTrack(keys: SpineBoneKey[], track: string, field:
   if (curve === 'stepped') return start;
   const end = spineBoneKeyValue(next, track, field);
   if (Array.isArray(key.curve) && !/^3\./.test(version) && curve && end === start) {
-    // 等值端点也可以有非水平控制点，用相对值直接求值。
+    // 等值端点（p0 = p3 = start）也可以有非水平控制点，不能复用 p3 = 1 的 curvePercent。
     const axis = field === 'y' ? 4 : 0;
-    return start + curvePercent([curve[0], key.curve[axis + 1] - start, curve[2], key.curve[axis + 3] - start], rate);
+    const cy1 = Number(key.curve[axis + 1]);
+    const cy2 = Number(key.curve[axis + 3]);
+    if (!Number.isFinite(cy1) || !Number.isFinite(cy2)) return start;
+    return curveBezierY(curve[0], cy1, curve[2], cy2, start, start, rate);
   }
   return start + (end - start) * curvePercent(curve, rate);
 }

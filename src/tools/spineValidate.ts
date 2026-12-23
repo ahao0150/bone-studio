@@ -27,7 +27,7 @@ export function validateSpineExport(
 ): SpineValidation {
   const runtime = readNativeSpineRuntime(json as never);
   const sk = runtime.create() as unknown as NativeSkeleton;
-  const player = new Player(JSON.parse(JSON.stringify(dbDoc)), dbTex);
+  const player = new Player(structuredClone(dbDoc) as never, dbTex);
   const tol = opts.tolerance ?? 1.0;
   const result: SpineValidation = {
     ok: true, spineRuntime: runtime.data.version ?? '自研解析内核',

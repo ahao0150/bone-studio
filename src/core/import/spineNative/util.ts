@@ -58,15 +58,16 @@ export function parseCurve(value: unknown): [number, number, number, number] | n
  * Spine 的曲线求值：给定 key 索引与段内时间比例 t（0..1），返回缓动后的比例。
  * 语义与 Spine 运行时一致（三次贝塞尔；`stepped` 单独处理）。
  */
-export function curvePercent(curve: [number, number, number, number] | null, t: number): number {
-  if (!curve) return t;
-  const [cx1, cy1, cx2, cy2] = curve;
-  if (t <= 0) return 0;
-  if (t >= 1) return 1;
-  // 三次贝塞尔：先解 x(t)=目标值，再取 y
-  const bezier = (p0: number, p1: number, p2: number, p3: number, u: number) => {
+/** 三次贝塞尔求值：给定归一化 x 控制点 (cx1, cx2)、任意端点 y (p0, p3) 与 y 控制点 (cy1, cy2)，解 x(u)=t 处的 y。 */
+export function curveBezierY(
+  cx1: number, cy1: number, cx2: number, cy2: number,
+  p0: number, p3: number, t: number,
+): number {
+  if (t <= 0) return p0;
+  if (t >= 1) return p3;
+  const bezier = (a: number, b: number, c: number, d: number, u: number) => {
     const v = 1 - u;
-    return v * v * v * p0 + 3 * v * v * u * p1 + 3 * v * u * u * p2 + u * u * u * p3;
+    return v * v * v * a + 3 * v * v * u * b + 3 * v * u * u * c + u * u * u * d;
   };
   const dx = (u: number) => bezier(0, cx1, cx2, 1, u) - t;
   let lo = 0;
@@ -76,7 +77,12 @@ export function curvePercent(curve: [number, number, number, number] | null, t: 
     if (dx(mid) < 0) lo = mid;
     else hi = mid;
   }
-  return bezier(0, cy1, cy2, 1, (lo + hi) / 2);
+  return bezier(p0, cy1, cy2, p3, (lo + hi) / 2);
+}
+
+export function curvePercent(curve: [number, number, number, number] | null, t: number): number {
+  if (!curve) return t;
+  return curveBezierY(curve[0], curve[1], curve[2], curve[3], 0, 1, t);
 }
 
 /** 时间轴曲线：每帧后携带下一段曲线，`getCurvePercent(frame, percent)` 与官方同名方法语义一致。 */

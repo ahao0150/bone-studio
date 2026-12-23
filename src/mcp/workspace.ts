@@ -3,7 +3,7 @@
  * dev server 把同一个目录挂在 `/aiprojects/...`（BONESTUDIO_PROJECTS > <repo>/projects），编辑器读到同一份文件；
  * BoneStudio 的软件内协作中枢（useAiCollab）通过 SSE `/api/live` 在项目标签页中实时原地同步，无需独立预览链接。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,10 +30,43 @@ export function projectsDir(): string {
   return dir;
 }
 
-export function readManifest(): { samples: ManifestEntry[] } {
-  const file = join(projectsDir(), 'manifest.json');
-  if (!existsSync(file)) return { samples: [] };
-  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return { samples: [] }; }
+/** 扫描工作区目录：合并本地 manifest.json（若存在）与磁盘上所有含 *_ske.json / .dbbin 的工程子目录。 */
+export function scanWorkspaceManifest(dir: string): ManifestEntry[] {
+  const byName = new Map<string, ManifestEntry>();
+  const file = join(dir, 'manifest.json');
+  if (existsSync(file)) {
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as { samples?: ManifestEntry[] };
+      for (const item of raw.samples ?? []) {
+        if (!item?.name || !item.skeleton) continue;
+        if (existsSync(join(dir, item.skeleton))) byName.set(item.name, item);
+      }
+    } catch { /* ignore broken manifest */ }
+  }
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || byName.has(entry.name)) continue;
+      const sub = join(dir, entry.name);
+      const files = readdirSync(sub);
+      const ske = files.find((f) => f.endsWith('_ske.json') || f.endsWith('.dbbin'));
+      const tex = files.find((f) => f.endsWith('_tex.json'));
+      const img = files.find((f) => f.endsWith('_tex.png'));
+      if (ske && tex && img) {
+        byName.set(entry.name, {
+          name: entry.name,
+          skeleton: `${entry.name}/${ske}`,
+          texture: `${entry.name}/${tex}`,
+          image: `${entry.name}/${img}`,
+          rev: Math.round(statSync(join(sub, ske)).mtimeMs),
+        });
+      }
+    }
+  } catch { /* ignore */ }
+  return [...byName.values()];
+}
+
+export function readManifest(dir = projectsDir()): { samples: ManifestEntry[] } {
+  return { samples: scanWorkspaceManifest(dir) };
 }
 
 export function safeName(name: string): string {

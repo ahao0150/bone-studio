@@ -12,12 +12,12 @@
  * 坐标系：DragonBones y 向下、顺时针为正；Spine y 向上、逆时针为正 → 世界与局部坐标 y 取反、角度取反。
  */
 import type {
-  DbAnimationData, DbArmatureData, DbBoneData, DbColorTransform, DbDisplayData, DbSkeletonData,
+  DbAnimationData, DbArmatureData, DbBoneData, DbBoneFrame, DbColorTransform, DbDisplayData, DbSkeletonData,
   DbTextureAtlasData, DbTransform,
 } from '../types';
 import { Skeleton } from '../runtime/skeleton';
-import { apply, invert, matFromTransform, multiply, type Mat2D } from '../runtime/math';
-import { frameProgress, sampleFfd } from '../runtime/animation';
+import { apply, DEG2RAD, invert, matFromTransform, multiply, normalizeRadian, RAD2DEG, type Mat2D } from '../runtime/math';
+import { carryForwardTransforms, expandRotations, frameProgress, sampleFfd } from '../runtime/animation';
 
 export type SpineTargetVersion = '4.2' | '4.1';
 
@@ -71,6 +71,7 @@ export function normalizedCurve(frame: { tweenEasing?: number | null; curve?: nu
 /** 一组通道的 Spine 4 曲线：`[cx1,cy1,cx2,cy2]×通道` */
 function spine4Curve(norm: number[] | 'stepped' | null, t0: number, t1: number, from: number[], to: number[]): unknown {
   if (norm === null) return undefined;
+  if (from.every((v, i) => v === to[i])) return undefined;
   if (norm === 'stepped') return 'stepped';
   const out: number[] = [];
   for (let i = 0; i < from.length; i++) {
@@ -123,7 +124,7 @@ function emitKeys(keys: Key[], names: string[]): Record<string, unknown>[] {
     if (k.time) o.time = k.time;
     names.forEach((n, j) => { if (k.values[j] !== 0 || n === 'value' || true) o[n] = r(k.values[j]); });
     const next = keys[i + 1];
-    if (next && k.bake) {
+    if (next && k.bake && !k.values.every((v, q) => v === next.values[q])) {
       // 逐帧烘焙：每个整数帧一个线性键，值 = 编辑器运行时的缓动进度
       const out = [o];
       for (let j = 1; j < k.bake.frames; j++) {
@@ -140,15 +141,28 @@ function emitKeys(keys: Key[], names: string[]): Record<string, unknown>[] {
 }
 
 function keysOf<F extends { duration?: number; tweenEasing?: number | null; curve?: number[] }>(
-  frames: F[] | undefined, fps: number, values: (f: F) => number[],
+  frames: F[] | undefined, fps: number, values: (f: F, index: number) => number[],
 ): Key[] {
   const out: Key[] = [];
   let t = 0;
+  let i = 0;
   for (const f of frames ?? []) {
     const norm = normalizedCurve(f);
     const progress = bakeFor(f, norm);
-    out.push({ time: t / fps, values: values(f), norm, ...(progress ? { bake: { frames: Math.round(f.duration ?? 0), fps, progress } } : {}) });
+    out.push({ time: t / fps, values: values(f, i), norm, ...(progress ? { bake: { frames: Math.round(f.duration ?? 0), fps, progress } } : {}) });
     t += f.duration ?? 0;
+    i++;
+  }
+  return out;
+}
+
+/** 将角度序列按最短弧（|Δ| <= 180°）展开，与 DB 运行时 lerpAngle 方向一致。 */
+function unwrapAnglesDeg(angles: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < angles.length; i++) {
+    const cur = angles[i];
+    if (i === 0) out.push(cur);
+    else out.push(out[i - 1] + normalizeRadian((cur - out[i - 1]) * DEG2RAD) * RAD2DEG);
   }
   return out;
 }
@@ -161,17 +175,24 @@ function boneTimelines(anim: DbAnimationData, fps: number): Record<string, unkno
     if (comp) {
       if (tl.translateFrame?.length) e.translate = emitKeys(keysOf(tl.translateFrame, fps, (f) => [f.x ?? 0, -(f.y ?? 0)]), ['x', 'y']);
       if (tl.rotateFrame?.length) {
-        e.rotate = emitKeys(keysOf(tl.rotateFrame, fps, (f) => [-(f.rotate ?? 0)]), ['value']);
+        // DB 旋转轨道默认走最短弧并支持 clockwise 整圈；先按运行时规则展开再取反，保证 Spine 4.x 线性/曲线插值方向与 DB 完全一致
+        const expanded = tl.rotateExpanded
+          ? tl.rotateFrame.map((f) => f.rotate ?? 0)
+          : expandRotations(tl.rotateFrame);
+        e.rotate = emitKeys(keysOf(tl.rotateFrame, fps, (_f, i) => [-expanded[i]]), ['value']);
         if (tl.rotateFrame.some((f) => (f.skew ?? 0) !== 0)) e.sheary = emitKeys(keysOf(tl.rotateFrame, fps, (f) => [-(f.skew ?? 0)]), ['value']);
       }
       if (tl.scaleFrame?.length) e.scale = emitKeys(keysOf(tl.scaleFrame, fps, (f) => [f.x ?? 1, f.y ?? 1]), ['x', 'y']);
     } else if (tl.frame?.length) {
-      const fr = tl.frame as Array<{ duration?: number; transform?: DbTransform; tweenEasing?: number | null; curve?: number[] }>;
-      const tf = (f: { transform?: DbTransform }) => f.transform ?? {};
-      e.translate = emitKeys(keysOf(fr, fps, (f) => [tf(f).x ?? 0, -(tf(f).y ?? 0)]), ['x', 'y']);
-      e.rotate = emitKeys(keysOf(fr, fps, (f) => [-(tf(f).skY ?? 0)]), ['value']);
-      if (fr.some((f) => (tf(f).skX ?? 0) !== (tf(f).skY ?? 0))) e.sheary = emitKeys(keysOf(fr, fps, (f) => [-((tf(f).skX ?? 0) - (tf(f).skY ?? 0))]), ['value']);
-      e.scale = emitKeys(keysOf(fr, fps, (f) => [tf(f).scX ?? 1, tf(f).scY ?? 1]), ['x', 'y']);
+      const fr = tl.frame as DbBoneFrame[];
+      const carried = carryForwardTransforms(fr);
+      const unwrappedSkY = unwrapAnglesDeg(carried.map((t) => t.skY ?? 0));
+      e.translate = emitKeys(keysOf(fr, fps, (_f, i) => [carried[i].x ?? 0, -(carried[i].y ?? 0)]), ['x', 'y']);
+      e.rotate = emitKeys(keysOf(fr, fps, (_f, i) => [-unwrappedSkY[i]]), ['value']);
+      if (carried.some((t) => (t.skX ?? 0) !== (t.skY ?? 0))) {
+        e.sheary = emitKeys(keysOf(fr, fps, (_f, i) => [-((carried[i].skX ?? 0) - (carried[i].skY ?? 0))]), ['value']);
+      }
+      e.scale = emitKeys(keysOf(fr, fps, (_f, i) => [carried[i].scX ?? 1, carried[i].scY ?? 1]), ['x', 'y']);
     }
     if (Object.keys(e).length) out[tl.name] = e;
   }

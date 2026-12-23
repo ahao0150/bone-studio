@@ -7,6 +7,7 @@ import { agentPlugin } from './tools/agentPlugin';
 import { localGuardPlugin } from './tools/localGuardPlugin';
 import { realpathSync } from 'node:fs';
 import { resolveProjectsDir, resolveSamplesDir } from './tools/mcpInfoCore';
+import { scanWorkspaceManifest } from './src/mcp/workspace';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
@@ -52,6 +53,12 @@ function staticDirPlugin(name: string, route: string, root: () => string | null)
         const dir = root();
         if (!dir) { next(); return; }
         const url = decodeURIComponent((req.url ?? '').split('?')[0]);
+        if (route === '/aiprojects' && (url === '/manifest.json' || url === 'manifest.json')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(JSON.stringify({ samples: scanWorkspaceManifest(dir) }));
+          return;
+        }
         if (/(^|[\\/])\./.test(url)) { next(); return; }
         const target = resolve(join(dir, normalize(url).replace(/^([/\\])+/, '')));
         if (!target.startsWith(resolve(dir)) || !realInside(dir, target) || !existsSync(target) || !statSync(target).isFile()) { next(); return; }
