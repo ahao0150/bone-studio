@@ -24,6 +24,7 @@ import * as studio from './studio';
 import { isCollabKey, lockHolder, LockedError, readEditorState, Session } from './session';
 import { projectsDir, requestEditorSync, safeTargetKey, setWriteGuard } from './workspace';
 import { SLOT_COLOR_CHANNELS } from '../core/parse/ske';
+import { validateToolArgs } from './argValidate';
 import type { StudioState } from './studio';
 import { readFileSync as readFile, existsSync as exists } from 'node:fs';
 import { dirname as dirOf, join as joinPath } from 'node:path';
@@ -396,6 +397,11 @@ async function handle(message: Record<string, unknown>): Promise<void> {
     const args = (params?.arguments ?? {}) as Record<string, unknown>;
     const tool = TOOLS.find((entry) => entry.name === name);
     if (!tool) { replyError(id, -32602, `unknown tool: ${name}`); return; }
+    const argErrors = validateToolArgs(tool.inputSchema, params?.arguments ?? {});
+    if (argErrors.length > 0) {
+      reply(id, { content: [{ type: 'text', text: `参数无效（${name}）：${argErrors.join('；')}。未做任何修改。` }], isError: true });
+      return;
+    }
     session.noteTool(name, args);
     try {
       const current = workspaceProject();
